@@ -1,0 +1,80 @@
+import 'package:material_ui/material_ui.dart';
+import '../theme/app_colors.dart';
+
+/// Available semantic types for the status badge.
+enum StatusType {
+  optimal,
+  attention,
+  alert,
+  neutral,
+  accent,
+}
+
+/// StatusBadge is a reusable compact badge used to indicate batch stages,
+/// quality ratings, and alert statuses throughout the cooperative app.
+///
+/// Flutter Concept - Composition:
+/// Building reusable atomic UI components like StatusBadge keeps the codebase DRY
+/// (Don't Repeat Yourself) and makes screen files cleaner and easier to read.
+class StatusBadge extends StatelessWidget {
+  final String label;
+  final StatusType type;
+  final IconData? icon;
+
+  const StatusBadge({
+    super.key,
+    required this.label,
+    this.type = StatusType.neutral,
+    this.icon,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final (bgColor, fgColor) = _getColors();
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(
+        color: bgColor,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: fgColor.withValues(alpha: 0.25),
+          width: 0.8,
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (icon != null) ...[
+            Icon(icon, size: 12, color: fgColor),
+            const SizedBox(width: 4),
+          ],
+          Text(
+            label,
+            style: TextStyle(
+              color: fgColor,
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              letterSpacing: 0.1,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  (Color, Color) _getColors() {
+    switch (type) {
+      case StatusType.optimal:
+        return (AppColors.successLight, AppColors.success);
+      case StatusType.attention:
+        return (AppColors.warningLight, AppColors.warning);
+      case StatusType.alert:
+        return (AppColors.alertLight, AppColors.alert);
+      case StatusType.accent:
+        return (AppColors.surfaceVariant, AppColors.accentDark);
+      case StatusType.neutral:
+        return (AppColors.surfaceVariant, AppColors.textSecondary);
+    }
+  }
+}

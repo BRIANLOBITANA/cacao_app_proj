@@ -3,6 +3,7 @@ import 'core/theme/app_theme.dart';
 import 'features/splash/presentation/splash_screen.dart';
 import 'features/home/presentation/home_screen.dart';
 import 'features/inventory/presentation/inventory_screen.dart';
+import 'features/process/presentation/process_screen.dart';
 import 'features/monitoring/presentation/monitoring_screen.dart';
 import 'features/suppliers/presentation/suppliers_screen.dart';
 import 'features/forecast/presentation/forecast_screen.dart';
@@ -32,7 +33,7 @@ class CacaoApp extends StatelessWidget {
       title: 'Cacao Origin',
       debugShowCheckedModeBanner: false,
 
-      // Apply our centralized Material 3 light theme
+      // Apply our centralized Material 3 theme
       theme: AppTheme.lightTheme,
 
       // Initial route starts at the animated Splash / Login screen
@@ -43,6 +44,7 @@ class CacaoApp extends StatelessWidget {
         '/': (context) => const SplashScreen(),
         '/home': (context) => const HomeScreen(),
         '/inventory': (context) => const InventoryScreen(),
+        '/process': (context) => const ProcessScreen(),
         '/monitoring': (context) => const MonitoringScreen(),
         '/suppliers': (context) => const SuppliersScreen(),
         '/forecast': (context) => const ForecastScreen(),

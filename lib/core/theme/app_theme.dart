@@ -22,8 +22,8 @@ class AppTheme {
         onPrimary: AppColors.surface,
         primaryContainer: AppColors.surfaceVariant,
         onPrimaryContainer: AppColors.primaryDark,
-        secondary: AppColors.accent,
-        onSecondary: AppColors.primaryDark,
+        secondary: AppColors.buttonGold,
+        onSecondary: AppColors.primary,
         secondaryContainer: AppColors.accentLight,
         onSecondaryContainer: AppColors.accentDark,
         surface: AppColors.surface,
@@ -32,52 +32,56 @@ class AppTheme {
         onError: Colors.white,
       ),
 
-      // AppBar styling: Warm cream background, clean 0 elevation, bold cacao title
+      // AppBar styling: Warm light brown (#6D4C41) with warm cream title and icons
       appBarTheme: const AppBarTheme(
-        backgroundColor: AppColors.background,
-        foregroundColor: AppColors.primary,
+        backgroundColor: AppColors.appBarBg,
+        foregroundColor: AppColors.onAppBar,
         elevation: 0,
         scrolledUnderElevation: 0,
         centerTitle: false,
         titleTextStyle: TextStyle(
           fontSize: 20,
           fontWeight: FontWeight.w700,
-          color: AppColors.primary,
+          color: AppColors.onAppBar,
           letterSpacing: -0.3,
         ),
         iconTheme: IconThemeData(
-          color: AppColors.primary,
+          color: AppColors.onAppBar,
         ),
       ),
 
-      // CardThemeData: Friendly rounded cards (18px) with subtle warm borders
+      // CardThemeData: Friendly rounded cards (18px) in light cream (#FFF8EC) with 1.8px thick border
       cardTheme: CardThemeData(
-        color: AppColors.surface,
+        color: AppColors.cardSurface,
         elevation: 0,
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(18),
           side: const BorderSide(
             color: AppColors.border,
-            width: 1,
+            width: 1.8,
           ),
         ),
       ),
 
-      // ElevatedButton styling: Deep cacao brown with generous padding
+      // ElevatedButton styling: Gold (#C9A227) background with deep dark brown (#3E2312) text and 1.8px border
       elevatedButtonTheme: ElevatedButtonThemeData(
         style: ElevatedButton.styleFrom(
-          backgroundColor: AppColors.primary,
-          foregroundColor: AppColors.surface,
+          backgroundColor: AppColors.buttonGold,
+          foregroundColor: AppColors.primary,
           elevation: 0,
           minimumSize: const Size.fromHeight(52),
           padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(14),
+            side: const BorderSide(
+              color: AppColors.accentDark,
+              width: 1.8,
+            ),
           ),
           textStyle: const TextStyle(
             fontSize: 16,
-            fontWeight: FontWeight.w600,
+            fontWeight: FontWeight.w700,
             letterSpacing: 0.2,
           ),
         ),
@@ -94,10 +98,10 @@ class AppTheme {
         ),
       ),
 
-      // InputDecoration: Modern rounded inputs with soft filled background
+      // InputDecoration: Modern rounded inputs with soft cream filled background and 1.8px thick border
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: AppColors.surface,
+        fillColor: AppColors.cardSurface,
         contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
         hintStyle: const TextStyle(
           color: AppColors.textMuted,
@@ -109,21 +113,21 @@ class AppTheme {
         ),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
-          borderSide: const BorderSide(color: AppColors.border),
+          borderSide: const BorderSide(color: AppColors.border, width: 1.8),
         ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
-          borderSide: const BorderSide(color: AppColors.border),
+          borderSide: const BorderSide(color: AppColors.border, width: 1.8),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
-          borderSide: const BorderSide(color: AppColors.primary, width: 1.5),
+          borderSide: const BorderSide(color: AppColors.primary, width: 2.0),
         ),
       ),
 
-      // Chip styling for filters & tags
+      // Chip styling for filters & tags with 1.8px thick outline
       chipTheme: ChipThemeData(
-        backgroundColor: AppColors.surface,
+        backgroundColor: AppColors.cardSurface,
         selectedColor: AppColors.primary,
         disabledColor: AppColors.surfaceVariant,
         labelStyle: const TextStyle(
@@ -139,26 +143,27 @@ class AppTheme {
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(20),
-          side: const BorderSide(color: AppColors.border),
+          side: const BorderSide(color: AppColors.border, width: 1.8),
         ),
       ),
 
-      // Floating Action Button
+      // Floating Action Button with 1.8px thick outline
       floatingActionButtonTheme: const FloatingActionButtonThemeData(
-        backgroundColor: AppColors.primary,
-        foregroundColor: AppColors.surface,
+        backgroundColor: AppColors.buttonGold,
+        foregroundColor: AppColors.primary,
         elevation: 3,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.all(Radius.circular(16)),
+          side: BorderSide(color: AppColors.accentDark, width: 1.8),
         ),
       ),
 
-      // Bottom Navigation Bar
+      // Bottom Navigation Bar: Warm brown background (#6D4C41) with gold active accent and cream text
       bottomNavigationBarTheme: const BottomNavigationBarThemeData(
-        backgroundColor: AppColors.surface,
-        selectedItemColor: AppColors.primary,
-        unselectedItemColor: AppColors.textMuted,
-        selectedLabelStyle: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+        backgroundColor: AppColors.bottomPanelBg,
+        selectedItemColor: AppColors.buttonGold,
+        unselectedItemColor: Color(0xFFD7CCC8),
+        selectedLabelStyle: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
         unselectedLabelStyle: TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
         type: BottomNavigationBarType.fixed,
         elevation: 8,

@@ -38,8 +38,8 @@ class StatusBadge extends StatelessWidget {
         color: bgColor,
         borderRadius: BorderRadius.circular(12),
         border: Border.all(
-          color: fgColor.withValues(alpha: 0.25),
-          width: 0.8,
+          color: fgColor.withValues(alpha: 0.35),
+          width: 1.5,
         ),
       ),
       child: Row(
@@ -49,13 +49,17 @@ class StatusBadge extends StatelessWidget {
             Icon(icon, size: 12, color: fgColor),
             const SizedBox(width: 4),
           ],
-          Text(
-            label,
-            style: TextStyle(
-              color: fgColor,
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-              letterSpacing: 0.1,
+          Flexible(
+            child: Text(
+              label,
+              style: TextStyle(
+                color: fgColor,
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                letterSpacing: 0.1,
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
             ),
           ),
         ],

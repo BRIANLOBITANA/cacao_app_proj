@@ -7,12 +7,10 @@ import '../theme/app_colors.dart';
 /// Flutter Concept - StatefulWidget & Interactive Animation:
 /// We use a StatefulWidget to track when the user touches down on the card.
 /// Flutter's [AnimatedScale] widget automatically animates between scale 1.0 (normal)
-/// and 0.96 (pressed), providing instant tactile feedback without boilerplate.
+/// and 0.97 (pressed), providing instant tactile feedback without boilerplate.
 class CabinetCard extends StatefulWidget {
   final IconData icon;
   final String title;
-  final String description;
-  final String stat;
   final Color? iconColor;
   final VoidCallback onTap;
 
@@ -20,8 +18,6 @@ class CabinetCard extends StatefulWidget {
     super.key,
     required this.icon,
     required this.title,
-    required this.description,
-    required this.stat,
     required this.onTap,
     this.iconColor,
   });
@@ -55,141 +51,64 @@ class _CabinetCardState extends State<CabinetCard> {
       onTapUp: _handleTapUp,
       onTapCancel: _handleTapCancel,
       child: AnimatedScale(
-        scale: _isPressed ? 0.96 : 1.0,
+        scale: _isPressed ? 0.97 : 1.0,
         duration: const Duration(milliseconds: 120),
         curve: Curves.easeOutCubic,
         child: Container(
+          margin: const EdgeInsets.only(bottom: 12),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
           decoration: BoxDecoration(
-            color: AppColors.surface,
-            borderRadius: BorderRadius.circular(20),
+            color: AppColors.cardSurface,
+            borderRadius: BorderRadius.circular(18),
             border: Border.all(
-              color: _isPressed ? AppColors.accent : AppColors.border,
-              width: _isPressed ? 1.5 : 1.0,
+              color: _isPressed ? AppColors.buttonGold : AppColors.border,
+              width: _isPressed ? 2.2 : 1.8,
             ),
             boxShadow: [
               BoxShadow(
                 color: AppColors.shadow,
-                blurRadius: _isPressed ? 4 : 14,
-                offset: _isPressed ? const Offset(0, 2) : const Offset(0, 6),
+                blurRadius: _isPressed ? 4 : 10,
+                offset: _isPressed ? const Offset(0, 2) : const Offset(0, 4),
               ),
             ],
           ),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(20),
-            child: Stack(
-              children: [
-                // Cabinet Drawer "Handle / Pull Notch" styling at top edge
-                Positioned(
-                  top: 0,
-                  left: 0,
-                  right: 0,
-                  child: Center(
-                    child: Container(
-                      width: 44,
-                      height: 4,
-                      decoration: const BoxDecoration(
-                        color: AppColors.accentLight,
-                        borderRadius: BorderRadius.vertical(
-                          bottom: Radius.circular(4),
-                        ),
-                      ),
-                    ),
-                  ),
+          child: Row(
+            children: [
+              // Icon container with soft tinted background
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: AppColors.surfaceVariant,
+                  borderRadius: BorderRadius.circular(12),
                 ),
-
-                // Card Content layout
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      // Top row: Icon inside rounded badge & subtle chevron
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.all(7),
-                            decoration: BoxDecoration(
-                              color: AppColors.surfaceVariant,
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: Icon(
-                              widget.icon,
-                              size: 22,
-                              color: effectiveIconColor,
-                            ),
-                          ),
-                          Icon(
-                            Icons.arrow_forward_ios_rounded,
-                            size: 13,
-                            color: AppColors.textMuted.withValues(alpha: 0.6),
-                          ),
-                        ],
-                      ),
-
-                      const SizedBox(height: 6),
-
-                      // Title & Description (flexible to adapt without overflowing)
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Text(
-                              widget.title,
-                              style: const TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w700,
-                                color: AppColors.textPrimary,
-                                height: 1.2,
-                              ),
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              widget.description,
-                              style: const TextStyle(
-                                fontSize: 11,
-                                color: AppColors.textSecondary,
-                                height: 1.2,
-                              ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ],
-                        ),
-                      ),
-
-                      const SizedBox(height: 6),
-
-                      // Bottom "Drawer Stat" pill
-                      Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 5,
-                        ),
-                        decoration: BoxDecoration(
-                          color: AppColors.surfaceVariant.withValues(alpha: 0.6),
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Text(
-                          widget.stat,
-                          style: const TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w600,
-                            color: AppColors.primaryLight,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                    ],
-                  ),
+                child: Icon(
+                  widget.icon,
+                  size: 24,
+                  color: effectiveIconColor,
                 ),
-              ],
-            ),
+              ),
+              const SizedBox(width: 16),
+              // Cabinet title
+              Expanded(
+                child: Text(
+                  widget.title,
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.textPrimary,
+                    letterSpacing: -0.2,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              // Forward chevron
+              Icon(
+                Icons.arrow_forward_ios_rounded,
+                size: 16,
+                color: AppColors.textMuted.withValues(alpha: 0.7),
+              ),
+            ],
           ),
         ),
       ),

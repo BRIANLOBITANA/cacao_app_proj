@@ -43,7 +43,7 @@ class _SplashScreenState extends State<SplashScreen>
     // and the 600ms login form fade-in.
     _controller = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 1400),
+      duration: const Duration(milliseconds: 3000),
     );
 
     // Seed scale animation: Shrinks from 1.0 (100%) to 0.70 (70%)
@@ -142,17 +142,18 @@ class _SplashScreenState extends State<SplashScreen>
                           const CacaoSeedWidget(size: 160),
                           const SizedBox(height: 16),
                           Text(
-                            'CACAO ORIGIN',
+                            'CACAO MONITORING',
                             style: TextStyle(
                               fontSize: 22,
                               fontWeight: FontWeight.w800,
                               letterSpacing: 3.0,
                               color: AppColors.primary,
+
                             ),
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            'Cooperative Management Portal',
+                            'Cacao Management Portal',
                             style: TextStyle(
                               fontSize: 13,
                               fontWeight: FontWeight.w500,
@@ -297,7 +298,7 @@ class _SplashScreenState extends State<SplashScreen>
                                   ),
                                   const SizedBox(width: 6),
                                   Text(
-                                    'San Pedro Growers Association • v1.0',
+                                    'SIA project • v1.0',
                                     style: TextStyle(
                                       fontSize: 11,
                                       color: AppColors.textMuted,

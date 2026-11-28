@@ -7,10 +7,10 @@ void main() {
     await tester.pumpWidget(const CacaoApp());
 
     // Advance time past the initial 1-second delay and animation
-    await tester.pump(const Duration(milliseconds: 2500));
+    await tester.pump(const Duration(milliseconds: 3500));
 
     // Verify that the title and login elements exist
-    expect(find.text('CACAO ORIGIN'), findsOneWidget);
+    expect(find.text('CACAO MONITORING APP'), findsOneWidget);
     expect(find.text('Log in'), findsOneWidget);
   });
 }

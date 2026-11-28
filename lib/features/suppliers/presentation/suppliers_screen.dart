@@ -4,7 +4,7 @@ import '../../../core/widgets/status_badge.dart';
 
 /// Supplier Quality Screen.
 ///
-/// Displays cooperative farm quality audits, certification tiers, and defect ratings.
+/// Displays cooperative farm quality audits, performance ratings, and defect rates.
 ///
 /// Flutter Concept - Custom Card Layouts:
 /// Combining Row, Column, and flexible Expanded widgets allows creating informative
@@ -23,7 +23,7 @@ class SuppliersScreen extends StatelessWidget {
       'defects': '0.8% defect rate',
       'defectCount': 'Very Low',
       'batchesCount': 28,
-      'certifications': 'Organic • Fair Trade',
+      'description': 'Reliable supplier of well-fermented Criollo beans, consistently delivers on schedule.',
       'initials': 'MR',
     },
     {
@@ -36,7 +36,7 @@ class SuppliersScreen extends StatelessWidget {
       'defects': '1.2% defect rate',
       'defectCount': 'Low',
       'batchesCount': 22,
-      'certifications': 'Rainforest Alliance',
+      'description': 'High-elevation shade-grown cacao with excellent bean uniformity and low moisture.',
       'initials': 'ER',
     },
     {
@@ -49,7 +49,7 @@ class SuppliersScreen extends StatelessWidget {
       'defects': '1.9% defect rate',
       'defectCount': 'Low',
       'batchesCount': 35,
-      'certifications': 'Fair Trade',
+      'description': 'Top producer of aromatic Trinitario lots with consistent post-harvest protocol adherence.',
       'initials': 'SR',
     },
     {
@@ -62,7 +62,7 @@ class SuppliersScreen extends StatelessWidget {
       'defects': '3.4% defect rate',
       'defectCount': 'Moderate',
       'batchesCount': 14,
-      'certifications': 'In Transition',
+      'description': 'Steady harvest volumes; currently transitioning farm practices to reduce slaty beans.',
       'initials': 'CM',
     },
     {
@@ -75,7 +75,7 @@ class SuppliersScreen extends StatelessWidget {
       'defects': '0.5% defect rate',
       'defectCount': 'Minimal',
       'batchesCount': 19,
-      'certifications': 'Bird Friendly • Organic',
+      'description': 'Award-winning agroforestry collective delivering hand-sorted, export-grade micro-lots.',
       'initials': 'BV',
     },
   ];
@@ -99,16 +99,11 @@ class SuppliersScreen extends StatelessWidget {
         ],
       ),
       body: SingleChildScrollView(
-        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // 1. Cooperative Quality Benchmark Overview Card
-            const _QualityOverviewCard(),
-
-            const SizedBox(height: 18),
-
-            // 2. Section Header
+            // 1. Section Header (starts right under the app bar)
             const Row(
               children: [
                 Expanded(
@@ -137,7 +132,7 @@ class SuppliersScreen extends StatelessWidget {
 
             const SizedBox(height: 12),
 
-            // 3. Supplier Cards List
+            // 2. Supplier Cards List
             ListView.separated(
               shrinkWrap: true,
               physics: const NeverScrollableScrollPhysics(),
@@ -152,96 +147,6 @@ class SuppliersScreen extends StatelessWidget {
             const SizedBox(height: 24),
           ],
         ),
-      ),
-    );
-  }
-}
-
-/// Header card showing aggregate cooperative quality metrics
-class _QualityOverviewCard extends StatelessWidget {
-  const _QualityOverviewCard();
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: AppColors.primary,
-        borderRadius: BorderRadius.circular(18),
-        boxShadow: const [
-          BoxShadow(
-            color: AppColors.shadow,
-            blurRadius: 10,
-            offset: Offset(0, 4),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              const Expanded(
-                child: Row(
-                  children: [
-                    Icon(
-                      Icons.workspace_premium_rounded,
-                      color: AppColors.accent,
-                      size: 20,
-                    ),
-                    SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        'Cooperative Quality Standard',
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: AppColors.accentLight,
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(
-                  color: AppColors.accent.withValues(alpha: 0.25),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: const Text(
-                  'ISO / Fine Flavor',
-                  style: TextStyle(
-                    fontSize: 10,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.accentLight,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          const Text(
-            '98.2% Export-Grade Acceptance',
-            style: TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.w800,
-              color: AppColors.surface,
-              letterSpacing: -0.3,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            'All suppliers meet the maximum 3% mold/slaty bean tolerance threshold.',
-            style: TextStyle(
-              fontSize: 12,
-              color: AppColors.surfaceVariant.withValues(alpha: 0.8),
-            ),
-          ),
-        ],
       ),
     );
   }
@@ -262,7 +167,7 @@ class _SupplierCard extends StatelessWidget {
       decoration: BoxDecoration(
         color: AppColors.surface,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: AppColors.border),
+        border: Border.all(color: AppColors.border, width: 1.8),
         boxShadow: const [
           BoxShadow(
             color: AppColors.shadow,
@@ -283,7 +188,7 @@ class _SupplierCard extends StatelessWidget {
                 decoration: BoxDecoration(
                   color: AppColors.surfaceVariant,
                   shape: BoxShape.circle,
-                  border: Border.all(color: AppColors.border),
+                  border: Border.all(color: AppColors.border, width: 1.5),
                 ),
                 alignment: Alignment.center,
                 child: Text(
@@ -390,25 +295,18 @@ class _SupplierCard extends StatelessWidget {
             ),
           ),
 
-          const SizedBox(height: 8),
+          const SizedBox(height: 10),
 
-          // Certification badges footer
-          Row(
-            children: [
-              const Icon(
-                Icons.verified_outlined,
-                size: 13,
-                color: AppColors.accentDark,
-              ),
-              const SizedBox(width: 4),
-              Text(
-                'Certifications: ${supplier['certifications']}',
-                style: const TextStyle(
-                  fontSize: 11,
-                  color: AppColors.textSecondary,
-                ),
-              ),
-            ],
+          // Supplier description (max 2 lines with ellipsis)
+          Text(
+            supplier['description'] as String,
+            style: const TextStyle(
+              fontSize: 12,
+              color: AppColors.textSecondary,
+              height: 1.35,
+            ),
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
           ),
         ],
       ),

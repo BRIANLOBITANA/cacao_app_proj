@@ -43,12 +43,16 @@ service cloud.firestore {
 
     function validHeader(data) {
       return data.keys().hasOnly(['requisitionNo','triggerType','preparedBy','preparedByName',
-        'notes','createdAt','status','itemIds','revision'])
+        'notes','createdAt','status','itemIds','revision','assignmentIds','openAssignmentCount','lastAssignmentId'])
         && data.notes is string && data.createdAt is timestamp
         && data.preparedBy is string && data.preparedByName is string
         && data.itemIds is list && data.itemIds.size() > 0
         && data.itemIds.toSet().size() == data.itemIds.size()
         && data.revision is int && data.revision > 0
+        && data.get('assignmentIds', []) is list
+        && data.get('assignmentIds', []).toSet().size() == data.get('assignmentIds', []).size()
+        && data.get('openAssignmentCount', 0) is int && data.get('openAssignmentCount', 0) >= 0
+        && data.get('lastAssignmentId', '') is string
         && data.triggerType in ['low_stock_alert','urgent_request','lean_season_stockpile','weekly_schedule'];
     }
 
@@ -61,6 +65,38 @@ service cloud.firestore {
     }
 
     match /requisitions/{id} {
+      function assignmentPath(a) {
+        return /databases/$(database)/documents/requisitions/$(id)/assignments/$(a);
+      }
+      function assignedTogether() {
+        let a = request.resource.data.lastAssignmentId;
+        let after = getAfter(assignmentPath(a)).data;
+        return resource.data.status == 'approved' && request.resource.data.status == 'approved'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'assignmentIds','openAssignmentCount','lastAssignmentId','revision'])
+          && request.resource.data.assignmentIds.size() == resource.data.get('assignmentIds', []).size() + 1
+          && request.resource.data.assignmentIds.hasAll(resource.data.get('assignmentIds', []))
+          && a in request.resource.data.assignmentIds
+          && !(a in resource.data.get('assignmentIds', []))
+          && request.resource.data.openAssignmentCount == resource.data.get('openAssignmentCount', 0) + 1
+          && !exists(assignmentPath(a)) && after.status == 'assigned'
+          && logged(id, 'assign', request.resource.data.revision);
+      }
+      function reconciledTogether() {
+        let a = request.resource.data.lastAssignmentId;
+        let before = get(assignmentPath(a)).data;
+        let after = getAfter(assignmentPath(a)).data;
+        let remaining = resource.data.get('openAssignmentCount', 0) - 1;
+        return resource.data.status == 'purchased'
+          && a in resource.data.get('assignmentIds', [])
+          && remaining >= 0
+          && request.resource.data.openAssignmentCount == remaining
+          && before.status == 'issued' && after.status == 'reconciled'
+          && request.resource.data.status == (remaining == 0 ? 'reconciled' : 'purchased')
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'status','revision','openAssignmentCount','lastAssignmentId'])
+          && logged(id, 'reconcile', request.resource.data.revision);
+      }
       allow read: if isStaff();
       allow create: if officer() && validHeader(request.resource.data)
         && request.resource.data.requisitionNo == id && id.matches('^REQ-[A-Z2-9]{8}-[0-9]{8}-[0-9]{4,}$')
@@ -78,6 +114,129 @@ service cloud.firestore {
               .affectedKeys().hasOnly(['status','itemIds','revision'])
               && request.resource.data.itemIds == resource.data.get('itemIds', request.resource.data.itemIds)
               && logged(id, 'submit', request.resource.data.revision)));
+
+      function hasSignedPage(review, round) {
+        let path = /databases/$(database)/documents/scans/$(review.scanIds[0]);
+        let page = getAfter(path).data;
+        return !exists(path) && page.requisitionId == id && page.reviewId == round
+          && page.page == 1 && page.mimeType == 'image/jpeg';
+      }
+
+      function hasNewReview(status, version) {
+        let round = 'round-' + string(version);
+        let path = /databases/$(database)/documents/requisitions/$(id)/reviews/$(round);
+        let review = getAfter(path).data;
+        return !exists(path) && review.decision == status && review.recordedBy == request.auth.uid
+          && (status == 'denied' || (review.scanIds.size() > 0 && hasSignedPage(review, round)));
+      }
+
+      allow update: if isStaff()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','revision'])
+        && request.resource.data.revision == resource.data.get('revision', 0) + 1
+        && ((resource.data.status == 'submitted' && request.resource.data.status in ['approved','denied']
+              && hasNewReview(request.resource.data.status, request.resource.data.revision)
+              && logged(id, request.resource.data.status == 'approved' ? 'approve' : 'deny', request.resource.data.revision))
+          || (resource.data.status == 'denied' && request.resource.data.status in ['draft','cancelled']
+              && logged(id, request.resource.data.status == 'draft' ? 'return_for_revision' : 'cancel', request.resource.data.revision))
+          || (officer() && resource.data.status == 'approved' && request.resource.data.status == 'purchased'
+              && resource.data.get('openAssignmentCount', 0) > 0
+              && logged(id, 'purchase', request.resource.data.revision)));
+
+      allow update: if isStaff() && validHeader(request.resource.data)
+        && request.resource.data.revision == resource.data.get('revision', 0) + 1
+        && (assignedTogether() || reconciledTogether());
+
+      match /assignments/{assignmentId} {
+        function firstMovementPresent() {
+          let first = resource.data.get('receiptIds', [])[0];
+          let path = /databases/$(database)/documents/stockMovements/$(('purchase_' + assignmentId + '_' + first));
+          return !exists(path) && existsAfter(path);
+        }
+        function validAssignment(data) {
+          return data.keys().hasOnly(['consolidatorId','consolidatorName','supplierId','supplierName',
+            'assignedAt','status','receiptIds','amountIssued','issuedByName','issuedRecordedBy',
+            'acknowledgmentReceiptNo','issuedAt','amountReturned','reconciledByName',
+            'reconciledRecordedBy','reconciledAt'])
+            && data.consolidatorId is string && data.consolidatorName is string
+            && data.supplierId is string && data.supplierName is string
+            && data.assignedAt is timestamp && data.status in ['assigned','issued','reconciled']
+            && data.get('receiptIds', []) is list
+            && data.get('receiptIds', []).toSet().size() == data.get('receiptIds', []).size();
+        }
+        function parentBefore() {
+          return get(/databases/$(database)/documents/requisitions/$(id)).data;
+        }
+        function parentAfter() {
+          return getAfter(/databases/$(database)/documents/requisitions/$(id)).data;
+        }
+        allow read: if isStaff();
+        allow create: if isStaff() && validAssignment(request.resource.data)
+          && parentBefore().status == 'approved' && parentAfter().status == 'approved'
+          && assignmentId == parentAfter().lastAssignmentId
+          && assignmentId in parentAfter().assignmentIds
+          && request.resource.data.status == 'assigned'
+          && request.resource.data.get('receiptIds', []).size() == 0
+          && request.resource.data.consolidatorName == get(/databases/$(database)/documents/consolidators/$(request.resource.data.consolidatorId)).data.name
+          && get(/databases/$(database)/documents/consolidators/$(request.resource.data.consolidatorId)).data.isActive == true
+          && request.resource.data.supplierName == getAfter(/databases/$(database)/documents/suppliers/$(request.resource.data.supplierId)).data.name;
+        allow update: if isStaff() && validAssignment(request.resource.data)
+          && ((resource.data.status == 'assigned' && request.resource.data.status == 'issued'
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'status','amountIssued','issuedByName','issuedRecordedBy','issuedAt','acknowledgmentReceiptNo'])
+            && request.resource.data.amountIssued is int && request.resource.data.amountIssued >= 0
+            && request.resource.data.issuedByName is string && request.resource.data.issuedByName.matches('.*[^\\s].*')
+            && request.resource.data.issuedRecordedBy == request.auth.uid
+            && request.resource.data.issuedAt is timestamp
+            && (get(/databases/$(database)/documents/suppliers/$(resource.data.supplierId)).data.isRegular == true
+              ? (request.resource.data.acknowledgmentReceiptNo is string && request.resource.data.acknowledgmentReceiptNo.matches('.*[^\\s].*'))
+              : request.resource.data.acknowledgmentReceiptNo == null))
+          || (resource.data.status == 'issued' && request.resource.data.status == 'issued'
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['receiptIds'])
+            && request.resource.data.receiptIds.size() > resource.data.get('receiptIds', []).size()
+            && request.resource.data.receiptIds.hasAll(resource.data.get('receiptIds', [])))
+          || (resource.data.status == 'issued' && request.resource.data.status == 'reconciled'
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'status','amountReturned','reconciledByName','reconciledRecordedBy','reconciledAt'])
+            && parentBefore().status == 'purchased'
+            && parentAfter().lastAssignmentId == assignmentId
+            && parentAfter().revision == parentBefore().revision + 1
+            && request.resource.data.get('receiptIds', []).size() > 0
+            && firstMovementPresent()
+            && request.resource.data.amountReturned is int && request.resource.data.amountReturned >= 0
+            && request.resource.data.reconciledByName is string && request.resource.data.reconciledByName.matches('.*[^\\s].*')
+            && request.resource.data.reconciledRecordedBy == request.auth.uid
+            && request.resource.data.reconciledAt is timestamp));
+
+        match /receipts/{receiptId} {
+          function validReceipt(data) {
+            return data.keys().hasOnly(['receiptNo','itemId','itemName','quantity','unitPrice'])
+              && data.receiptNo is string && data.receiptNo.matches('.*[^\\s].*')
+              && data.itemId is string && data.itemName is string
+              && data.quantity is int && data.quantity > 0
+              && data.unitPrice is int && data.unitPrice >= 0;
+          }
+          allow read: if isStaff();
+          allow create: if isStaff() && validReceipt(request.resource.data)
+            && get(/databases/$(database)/documents/requisitions/$(id)/assignments/$(assignmentId)).data.status == 'issued'
+            && receiptId in getAfter(/databases/$(database)/documents/requisitions/$(id)/assignments/$(assignmentId)).data.receiptIds
+            && request.resource.data.itemName == get(/databases/$(database)/documents/inventoryItems/$(request.resource.data.itemId)).data.name;
+        }
+      }
+
+      match /reviews/{round} {
+        function validReview(data) {
+          let path = /databases/$(database)/documents/requisitions/$(id);
+          let after = getAfter(path).data;
+          return get(path).data.status == 'submitted'
+            && round == 'round-' + string(after.revision)
+            && data.keys().hasOnly(['decision','reviewerName','recordedBy','scanIds','remarks','decidedAt'])
+            && data.decision in ['approved','denied'] && data.decision == after.status
+            && data.recordedBy == request.auth.uid && data.reviewerName is string
+            && data.reviewerName.matches('.*[^\\s].*') && data.remarks is string && data.decidedAt is timestamp
+            && data.scanIds is list && data.scanIds.size() <= 497 && data.scanIds.toSet().size() == data.scanIds.size();
+        }
+        allow create: if isStaff() && validReview(request.resource.data);
+      }
 
       match /items/{line} {
         function draftChange() {
@@ -100,20 +259,76 @@ service cloud.firestore {
           && !(line in getAfter(/databases/$(database)/documents/requisitions/$(id)).data.itemIds);
       }
       match /{sub}/{doc=**} {
-        allow read: if isStaff() && sub in ['reviews','assignments'];
+        allow read: if isStaff() && sub in ['reviews'];
       }
+    }
+
+    match /scans/{scanId} {
+      function validScan(data) {
+        let reviewPath = /databases/$(database)/documents/requisitions/$(data.requisitionId)/reviews/$(data.reviewId);
+        let ids = getAfter(reviewPath).data.scanIds;
+        return !exists(reviewPath)
+          && data.keys().hasOnly(['requisitionId','reviewId','page','mimeType','dataBase64','createdAt'])
+          && data.requisitionId is string && data.reviewId is string && data.createdAt is timestamp
+          && data.page is int && data.page >= 1 && data.page <= ids.size() && ids[data.page-1] == scanId
+          && data.mimeType == 'image/jpeg' && data.dataBase64 is string
+          && data.dataBase64.size() <= 533336 && data.dataBase64.size() % 4 == 0
+          && data.dataBase64.matches('/9j/[A-Za-z0-9+/]*={0,2}')
+          && (data.dataBase64.size() < 533336 || data.dataBase64.matches('.*=='));
+      }
+      allow get: if isStaff();
+      allow create: if isStaff() && validScan(request.resource.data);
+    }
+
+    match /stockMovements/{movementId} {
+      function validPurchaseMovement(data) {
+        let segments = data.receiptPath.split('/');
+        let assignmentPath = /databases/$(database)/documents/requisitions/$(segments[1])/assignments/$(segments[3]);
+        let receiptPath = /databases/$(database)/documents/requisitions/$(segments[1])/assignments/$(segments[3])/receipts/$(segments[5]);
+        let receipt = get(receiptPath).data;
+        return data.keys().hasOnly(['itemId','itemName','userId','type','quantity','reason','receiptPath','createdAt'])
+          && segments.size() == 6 && segments[0] == 'requisitions'
+          && segments[2] == 'assignments' && segments[4] == 'receipts'
+          && movementId == 'purchase_' + segments[3] + '_' + segments[5]
+          && get(assignmentPath).data.status == 'issued'
+          && getAfter(assignmentPath).data.status == 'reconciled'
+          && data.type == 'in' && data.userId == request.auth.uid
+          && data.itemId == receipt.itemId && data.itemName == receipt.itemName
+          && data.quantity == receipt.quantity && data.quantity is int && data.quantity > 0
+          && data.reason is string && data.createdAt is timestamp;
+      }
+      allow read: if isStaff();
+      allow create: if isStaff() && validPurchaseMovement(request.resource.data);
     }
 
     match /activityLogs/{entry} {
       allow read: if isStaff();
       function validReqLog(data) {
         let header = getAfter(/databases/$(database)/documents/requisitions/$(data.entityId)).data;
-        return officer() && data.userId == request.auth.uid && data.createdAt is timestamp
+        return data.userId == request.auth.uid && data.createdAt is timestamp
           && data.keys().hasOnly(['action','userId','entityType','entityId','createdAt','description','oldValues','newValues'])
           && data.description is string && data.oldValues == null && data.newValues == null
           && entry == data.entityId + '_' + data.action + '_' + string(header.revision)
-          && ((data.action == 'create' && header.status == 'draft' && header.revision == 1)
-            || (data.action == 'submit' && header.status == 'submitted'));
+          && ((officer() && ((data.action == 'create' && header.status == 'draft' && header.revision == 1)
+            || (data.action == 'submit' && header.status == 'submitted')))
+            || reviewLogTransition(data.entityId, data.action, header)
+            || purchaseLogTransition(data.entityId, data.action, header));
+      }
+      function reviewLogTransition(id, action, after) {
+        let before = get(/databases/$(database)/documents/requisitions/$(id)).data;
+        return after.revision == before.get('revision', 0) + 1
+          && ((before.status == 'submitted' &&
+              ((action == 'approve' && after.status == 'approved') || (action == 'deny' && after.status == 'denied')))
+            || (before.status == 'denied' &&
+              ((action == 'return_for_revision' && after.status == 'draft') || (action == 'cancel' && after.status == 'cancelled'))));
+      }
+      function purchaseLogTransition(id, action, after) {
+        let before = get(/databases/$(database)/documents/requisitions/$(id)).data;
+        return after.revision == before.get('revision', 0) + 1
+          && ((action == 'assign' && before.status == 'approved' && after.status == 'approved')
+            || (action == 'purchase' && before.status == 'approved' && after.status == 'purchased')
+            || (action == 'reconcile' && before.status == 'purchased'
+              && after.status in ['purchased','reconciled']));
       }
       allow create: if isStaff() && (request.resource.data.get('entityType','') != 'requisition'
         || validReqLog(request.resource.data));
@@ -122,7 +337,7 @@ service cloud.firestore {
     // Firestore grants access if any matching rule allows it.
     // Exclude the protected collections and everything beneath them.
     match /{collection}/{document=**} {
-      allow read, write: if !(collection in ['users', 'settings', 'usernames', 'activityLogs', 'deviceCodes', 'requisitions'])
+      allow read, write: if !(collection in ['users', 'settings', 'usernames', 'activityLogs', 'deviceCodes', 'requisitions', 'scans', 'stockMovements'])
                          && isStaff();
     }
   }

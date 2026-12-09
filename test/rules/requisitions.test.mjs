@@ -19,6 +19,7 @@ function value(v) {
   if (Array.isArray(v)) return { arrayValue: { values: v.map(value) } };
   if (typeof v === 'string') return { stringValue: v };
   if (typeof v === 'number') return { integerValue: String(v) };
+  if (typeof v === 'boolean') return { booleanValue: v };
   return v;
 }
 function write(path, fields, mask) {
@@ -86,4 +87,136 @@ test('submission requires its audit entry and locks the header and lines',async 
 test('registered device codes are immutable',async () => {
   await check(commit(buyer.token,write('deviceCodes/'+code,{registeredBy:buyer.uid,createdAt:ts})),403);
   await check(commit(buyer.token,{delete:root+'deviceCodes/'+code}),403);
+});
+
+async function submitted(suffix) {
+  const rid = id + '-' + suffix;
+  await check(commit('owner', write('requisitions/' + rid, {...header(), requisitionNo:rid, status:'submitted', revision:2})));
+  return rid;
+}
+
+function actionLog(rid, actor, action, revision) {
+  return write('activityLogs/' + rid + '_' + action + '_' + revision, {
+    action, entityType:'requisition', entityId:rid, description:action, userId:actor.uid,
+    oldValues:null, newValues:null, createdAt:ts,
+  });
+}
+
+function decisionBatch(rid, actor, status, revision, ids) {
+  const path = 'requisitions/' + rid;
+  const round = 'round-' + revision;
+  return [
+    write(path, {status, revision}, true),
+    write(path + '/reviews/' + round, {decision:status, reviewerName:'Maria Reyes', recordedBy:actor.uid,
+      scanIds:ids, remarks:'Paper decision', decidedAt:ts}),
+    actionLog(rid, actor, status === 'approved' ? 'approve' : 'deny', revision),
+    ...ids.map((pageId, i) => write('scans/' + pageId, {requisitionId:rid, reviewId:round, page:i + 1,
+      mimeType:'image/jpeg', dataBase64:'/9j/2Q==', createdAt:ts})),
+  ];
+}
+
+test('approval requires a new matching review, audit entry and signed page in the same batch', async () => {
+  const rid = await submitted('proof');
+  const ids = [rid + '-one', rid + '-two'];
+  const batch = decisionBatch(rid, admin, 'approved', 3, ids);
+  await check(commit(null, ...batch), 403);
+  await check(commit(admin.token, ...decisionBatch(rid, admin, 'approved', 3, [])), 403);
+  await check(commit(admin.token, ...batch.slice(0,3)), 403);
+  await check(commit(admin.token, ...batch.filter((_,i) => i !== 1)), 403);
+  await check(commit(admin.token, ...batch.filter((_,i) => i !== 2)), 403);
+  await check(commit(buyer.token, ...batch), 403);
+  const wrongPage = structuredClone(batch);
+  wrongPage[4].update.fields.page = value(1);
+  await check(commit(admin.token, ...wrongPage), 403);
+  const wrongOwner = structuredClone(batch);
+  wrongOwner[3].update.fields.requisitionId = value('different');
+  await check(commit(admin.token, ...wrongOwner), 403);
+  const tooLarge = structuredClone(batch);
+  tooLarge[3].update.fields.dataBase64 = value('/9j/' + 'A'.repeat(533332));
+  await check(commit(admin.token, ...tooLarge), 403);
+  const boundary = structuredClone(batch);
+  boundary[3].update.fields.dataBase64 = value('/9j/' + 'A'.repeat(533330) + '==');
+  await check(commit(admin.token, ...boundary));
+  await check(fetch(db + '/scans/' + ids[0], {headers:{Authorization:'Bearer ' + buyer.token}}));
+  await check(fetch(db + '/scans?pageSize=1', {headers:{Authorization:'Bearer ' + admin.token}}), 403);
+  await check(fetch(db + '/scans/' + ids[0]), 403);
+  await check(commit(admin.token, write('scans/' + ids[0], {page:2}, true)), 403);
+  await check(commit(buyer.token, {delete:root + 'scans/' + ids[0]}), 403);
+  const review = 'requisitions/' + rid + '/reviews/round-3';
+  await check(commit(admin.token, write(review, {remarks:'changed'}, true)), 403);
+  await check(commit(admin.token, {delete:root + review}), 403);
+  await check(commit(buyer.token, ...decisionBatch(rid, buyer, 'denied', 3, [])), 403);
+});
+
+test('either staff role can resolve a denial, and resubmission creates a separate review', async () => {
+  const rid = await submitted('rounds');
+  const path = 'requisitions/' + rid;
+  await check(commit(buyer.token, ...decisionBatch(rid, buyer, 'denied', 3, [])));
+  await check(commit(admin.token, write(path, {status:'draft', revision:4}, true)),403);
+  await check(commit(admin.token, write(path, {status:'draft', revision:4}, true), actionLog(rid,admin,'return_for_revision',4)));
+  await check(commit(buyer.token, write(path, {status:'submitted', revision:5}, true), actionLog(rid,buyer,'submit',5)));
+  await check(commit(admin.token, ...decisionBatch(rid, admin, 'denied', 6, [rid + '-signed'])));
+  await check(commit(buyer.token, write(path, {status:'cancelled', revision:7}, true), actionLog(rid,buyer,'cancel',7)));
+  for (const version of [3,6]) {
+    await check(fetch(db + '/' + path + '/reviews/round-' + version, {headers:{Authorization:'Bearer ' + buyer.token}}));
+  }
+  await check(commit(admin.token, write(path, {status:'draft',revision:8}, true), actionLog(rid,admin,'return_for_revision',8)),403);
+});
+
+test('purchasing requires paired assignment, cash, receipt and one reconciliation batch', async () => {
+  const rid = id + '-purchasing';
+  const path = 'requisitions/' + rid;
+  const assignment = path + '/assignments/a1';
+  const receipt = assignment + '/receipts/r1';
+  await check(commit('owner',
+    write(path, {...header(), requisitionNo:rid, status:'approved', revision:3}),
+    write('suppliers/walkin', {name:'Walk-in market',isRegular:false,phone:null,currentGrade:null}),
+    write('consolidators/c1', {name:'Consolidator One',isActive:true,phone:null}),
+    write('inventoryItems/beans', {name:'Beans',category:'bean',variant:'dried',unit:'g',sizeG:null,quantityOnHand:20,reorderLevel:10})));
+  const assigned = write(assignment, {consolidatorId:'c1',consolidatorName:'Consolidator One',
+    supplierId:'walkin',supplierName:'Walk-in market',assignedAt:ts,status:'assigned',receiptIds:[]});
+  const headerUpdate = write(path, {assignmentIds:['a1'],openAssignmentCount:1,lastAssignmentId:'a1',revision:4}, true);
+  await check(commit(admin.token, assigned),403);
+  await check(commit(admin.token, headerUpdate, assigned, actionLog(rid,admin,'assign',4)));
+  await check(commit(buyer.token, write(assignment, {status:'issued',amountIssued:500,
+    issuedByName:'Cashier',issuedRecordedBy:buyer.uid,issuedAt:ts,acknowledgmentReceiptNo:null},true)));
+  await check(commit(admin.token, write(assignment, {receiptIds:['r1']},true),
+    write(receipt,{receiptNo:'OR-1',itemId:'beans',itemName:'Beans',quantity:5,unitPrice:80})));
+  await check(commit(buyer.token, write(path,{status:'purchased',revision:5},true)),403);
+  await check(commit(buyer.token, write(path,{status:'reconciled',revision:5},true)),403);
+  await check(commit(buyer.token, write(path,{status:'purchased',revision:5},true),actionLog(rid,buyer,'purchase',5)));
+  const reconciliation = [
+    write(assignment,{status:'reconciled',amountReturned:100,reconciledByName:'Officer',
+      reconciledRecordedBy:admin.uid,reconciledAt:ts},true),
+    write(path,{status:'reconciled',openAssignmentCount:0,lastAssignmentId:'a1',revision:6},true),
+    write('stockMovements/purchase_a1_r1',{itemId:'beans',itemName:'Beans',userId:admin.uid,
+      type:'in',quantity:5,reason:'Purchase receipt OR-1',receiptPath:receipt,createdAt:ts}),
+    {transform:{document:root+'inventoryItems/beans',fieldTransforms:[
+      {fieldPath:'quantityOnHand',increment:{integerValue:'5'}}]}},
+    actionLog(rid,admin,'reconcile',6),
+  ];
+  await check(commit(admin.token,...reconciliation.slice(0,2),...reconciliation.slice(3)),403);
+  await check(commit(admin.token,...reconciliation));
+  await check(commit(admin.token,...reconciliation),403);
+  await check(commit(null,write('stockMovements/other',{itemId:'beans'})),403);
+  const inventory = await (await fetch(db+'/inventoryItems/beans',{headers:{Authorization:'Bearer '+admin.token}})).json();
+  assert.equal(inventory.fields.quantityOnHand.integerValue,'25');
+});
+
+test('regular suppliers require an acknowledgment number when cash is issued', async () => {
+  const rid = id + '-regular';
+  const path = 'requisitions/' + rid;
+  const assignment = path + '/assignments/a1';
+  await check(commit('owner', write(path, {...header(), requisitionNo:rid, status:'approved', revision:3}),
+    write('suppliers/regular', {name:'Regular supplier',isRegular:true}),
+    write('consolidators/c1', {name:'Consolidator One',isActive:true,phone:null})));
+  await check(commit(admin.token,
+    write(path, {assignmentIds:['a1'],openAssignmentCount:1,lastAssignmentId:'a1',revision:4}, true),
+    write(assignment, {consolidatorId:'c1',consolidatorName:'Consolidator One',
+      supplierId:'regular',supplierName:'Regular supplier',assignedAt:ts,status:'assigned',receiptIds:[]}),
+    actionLog(rid,admin,'assign',4)));
+  const issued = {status:'issued',amountIssued:1000,issuedByName:'Cashier',
+    issuedRecordedBy:buyer.uid,issuedAt:ts};
+  await check(commit(buyer.token,write(assignment,{...issued,acknowledgmentReceiptNo:null},true)),403);
+  await check(commit(buyer.token,write(assignment,{...issued,acknowledgmentReceiptNo:'ACK-1'},true)));
 });

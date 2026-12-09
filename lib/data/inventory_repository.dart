@@ -3,11 +3,56 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import '../models/fermentation_batch.dart';
 import '../models/inventory_item.dart';
 import '../models/stock_movement.dart';
+import '../models/assignment_receipt.dart';
+import '../models/firestore_enums.dart';
 
 class InventoryRepository {
   const InventoryRepository(this._firestore);
 
   final FirebaseFirestore _firestore;
+
+  void addPurchasedStockToBatch(
+    WriteBatch batch,
+    String requisitionId,
+    String assignmentId,
+    List<AssignmentReceipt> receipts,
+    String userId,
+  ) {
+    final totals = <String, int>{};
+    final now = Timestamp.now();
+    for (final line in receipts) {
+      if (line.quantity <= 0) {
+        throw ArgumentError('Receipt quantities must be positive.');
+      }
+      totals.update(
+        line.itemId,
+        (value) => value + line.quantity,
+        ifAbsent: () => line.quantity,
+      );
+      final receiptPath =
+          'requisitions/$requisitionId/assignments/$assignmentId/receipts/${line.id}';
+      final ref = stockMovements.doc('purchase_${assignmentId}_${line.id}');
+      batch.set(
+        ref,
+        StockMovement(
+          id: ref.id,
+          itemId: line.itemId,
+          itemName: line.itemName,
+          userId: userId,
+          type: StockMovementType.stockIn,
+          quantity: line.quantity,
+          reason: 'Purchase receipt ${line.receiptNo}',
+          receiptPath: receiptPath,
+          createdAt: now,
+        ),
+      );
+    }
+    for (final entry in totals.entries) {
+      batch.update(inventoryItems.doc(entry.key), {
+        'quantityOnHand': FieldValue.increment(entry.value),
+      });
+    }
+  }
 
   CollectionReference<InventoryItem> get inventoryItems => _firestore
       .collection('inventoryItems')

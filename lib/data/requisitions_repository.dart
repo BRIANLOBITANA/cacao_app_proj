@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../models/assignment_receipt.dart';
@@ -10,6 +13,10 @@ import '../models/scan.dart';
 import '../models/firestore_enums.dart';
 import '../models/app_user.dart';
 import '../models/activity_log.dart';
+import '../models/consolidator.dart';
+import '../models/supplier.dart';
+import 'inventory_repository.dart';
+import 'suppliers_repository.dart';
 import 'users_repository.dart';
 
 typedef RequisitionEntry = ({Requisition requisition, bool pending});
@@ -188,6 +195,17 @@ class RequisitionsRepository {
     String action,
     int revision,
   ) {
+    const descriptions = {
+      'create': 'created',
+      'submit': 'submitted',
+      'approve': 'approved',
+      'deny': 'denied',
+      'return_for_revision': 'returned for revision',
+      'cancel': 'cancelled',
+      'assign': 'assigned a consolidator',
+      'purchase': 'marked purchasing done',
+      'reconcile': 'reconciled an assignment',
+    };
     final ref = UsersRepository(_firestore).activityLogs
         .doc('${id}_${action}_$revision');
     batch.set(
@@ -198,7 +216,7 @@ class RequisitionsRepository {
         action: action,
         entityType: 'requisition',
         entityId: id,
-        description: '$number ${action == 'create' ? 'created' : 'submitted'}.',
+        description: '$number ${descriptions[action]!}.',
         createdAt: Timestamp.now(),
       ),
     );
@@ -227,6 +245,7 @@ class RequisitionsRepository {
         status: RequisitionStatus.draft,
         createdAt: Timestamp.now(),
         itemIds: lines.map((line) => line.id).toList(),
+        assignmentIds: const [],
         revision: 1,
       ),
     );
@@ -323,12 +342,109 @@ class RequisitionsRepository {
   Stream<List<RequisitionReview>> watchReviews(
     String requisitionId, {
     int limit = 50,
-  }) =>
-      reviews(requisitionId)
-          .orderBy('decidedAt', descending: true)
-          .limit(limit)
-          .snapshots()
-          .map((snapshot) => snapshot.docs.map((doc) => doc.data()).toList());
+    RequisitionReview? after,
+  }) {
+    var query = reviews(requisitionId)
+        .orderBy('decidedAt', descending: true)
+        .orderBy(FieldPath.documentId, descending: true);
+    if (after != null) query = query.startAfter([after.decidedAt, after.id]);
+    return query
+        .limit(limit)
+        .snapshots()
+        .map((snapshot) => snapshot.docs.map((doc) => doc.data()).toList());
+  }
+
+  Future<void> recordDecision(
+    Requisition header,
+    AppUser actor, {
+    required ReviewDecision decision,
+    required String reviewerName,
+    required DateTime decidedAt,
+    required String remarks,
+    required List<Uint8List> pages,
+  }) {
+    if (header.status != RequisitionStatus.submitted) {
+      throw StateError('Only submitted requisitions can be reviewed.');
+    }
+    final name = reviewerName.trim();
+    if (name.isEmpty) throw ArgumentError('Enter the manager’s name.');
+    if (decision == ReviewDecision.approved && pages.isEmpty) {
+      throw ArgumentError('Attach at least one signed page for approval.');
+    }
+    final problem = Scan.payloadError(pages, name, remarks);
+    if (problem != null) throw ArgumentError(problem);
+    final revision = header.revision + 1;
+    final review = reviews(header.id).doc('round-$revision');
+    final batch = _firestore.batch();
+    final ids = <String>[];
+    final now = Timestamp.now();
+    for (var i = 0; i < pages.length; i++) {
+      final ref = scans.doc();
+      ids.add(ref.id);
+      batch.set(
+        ref,
+        Scan(
+          id: ref.id,
+          requisitionId: header.id,
+          reviewId: review.id,
+          page: i + 1,
+          mimeType: 'image/jpeg',
+          dataBase64: base64Encode(pages[i]),
+          createdAt: now,
+        ),
+      );
+    }
+    batch.set(
+      review,
+      RequisitionReview(
+        id: review.id,
+        decision: decision,
+        reviewerName: name,
+        recordedBy: actor.uid,
+        scanIds: ids,
+        remarks: remarks.trim(),
+        decidedAt: Timestamp.fromDate(decidedAt),
+      ),
+    );
+    batch.update(requisitions.doc(header.id), {
+      'status': decision.wireValue,
+      'revision': revision,
+    });
+    _log(
+      batch,
+      header.id,
+      header.requisitionNo,
+      actor,
+      decision == ReviewDecision.approved ? 'approve' : 'deny',
+      revision,
+    );
+    return batch.commit();
+  }
+
+  Future<void> resolveDenial(
+    Requisition header,
+    AppUser actor, {
+    required bool returnForRevision,
+  }) {
+    if (header.status != RequisitionStatus.denied) {
+      throw StateError('Only a denied requisition can be resolved.');
+    }
+    final revision = header.revision + 1;
+    final batch = _firestore.batch();
+    batch.update(requisitions.doc(header.id), {
+      'status': returnForRevision ? 'draft' : 'cancelled',
+      'revision': revision,
+    });
+    _log(
+      batch,
+      header.id,
+      header.requisitionNo,
+      actor,
+      returnForRevision ? 'return_for_revision' : 'cancel',
+      revision,
+    );
+    return batch.commit();
+  }
 
   CollectionReference<RequisitionAssignment> assignments(
     String requisitionId,
@@ -357,6 +473,108 @@ class RequisitionsRepository {
           .limit(limit)
           .snapshots()
           .map((snapshot) => snapshot.docs.map((doc) => doc.data()).toList());
+
+  Future<List<RequisitionAssignment>> loadAssignments(
+    Requisition header,
+  ) async {
+    final ids = header.assignmentIds;
+    if (ids != null) {
+      final found = await Future.wait([
+        for (final id in ids) assignments(header.id).doc(id).get(),
+      ]);
+      if (found.any((doc) => !doc.exists)) {
+        throw StateError(
+          'Some assignments are unavailable. Reconnect and retry.',
+        );
+      }
+      return [for (final doc in found) doc.data()!];
+    }
+    final result = <RequisitionAssignment>[];
+    QueryDocumentSnapshot<RequisitionAssignment>? cursor;
+    while (true) {
+      var query = assignments(header.id)
+          .orderBy(FieldPath.documentId)
+          .limit(50);
+      if (cursor != null) query = query.startAfterDocument(cursor);
+      final page = await query.get(const GetOptions(source: Source.server));
+      result.addAll(page.docs.map((doc) => doc.data()));
+      if (page.docs.length < 50) return result;
+      cursor = page.docs.last;
+    }
+  }
+
+  Future<void> assign(
+    Requisition header,
+    AppUser actor,
+    Consolidator consolidator,
+    Supplier supplier,
+  ) async {
+    if (header.status != RequisitionStatus.approved) {
+      throw StateError('Only approved requisitions can receive assignments.');
+    }
+    if (!consolidator.isActive) {
+      throw StateError('Select an active consolidator.');
+    }
+    final prior = await loadAssignments(header);
+    final ref = assignments(header.id).doc();
+    final batch = _firestore.batch();
+    SuppliersRepository(_firestore).ensureWalkInInBatch(batch, supplier);
+    batch.set(
+      ref,
+      RequisitionAssignment(
+        id: ref.id,
+        consolidatorId: consolidator.id,
+        consolidatorName: consolidator.name,
+        supplierId: supplier.id,
+        supplierName: supplier.name,
+        assignedAt: Timestamp.now(),
+        status: AssignmentStatus.assigned,
+        receiptIds: const [],
+      ),
+    );
+    final revision = header.revision + 1;
+    batch.update(requisitions.doc(header.id), {
+      'assignmentIds': [...prior.map((a) => a.id), ref.id],
+      'openAssignmentCount':
+          prior.where((a) => a.status != AssignmentStatus.reconciled).length +
+          1,
+      'lastAssignmentId': ref.id,
+      'revision': revision,
+    });
+    _log(batch, header.id, header.requisitionNo, actor, 'assign', revision);
+    return batch.commit();
+  }
+
+  Future<void> issueCash(
+    String requisitionId,
+    RequisitionAssignment assignment,
+    Supplier supplier,
+    AppUser actor, {
+    required int amountIssued,
+    required String issuedByName,
+    String? acknowledgmentReceiptNo,
+  }) {
+    if (assignment.status != AssignmentStatus.assigned) {
+      throw StateError('Cash has already been issued for this assignment.');
+    }
+    if (assignment.supplierId != supplier.id ||
+        amountIssued < 0 ||
+        issuedByName.trim().isEmpty) {
+      throw ArgumentError('Check the supplier, amount and cashier name.');
+    }
+    final receiptNo = acknowledgmentReceiptNo?.trim();
+    if (supplier.isRegular && (receiptNo == null || receiptNo.isEmpty)) {
+      throw ArgumentError('Enter the acknowledgment receipt number.');
+    }
+    return assignments(requisitionId).doc(assignment.id).update({
+      'status': AssignmentStatus.issued.wireValue,
+      'amountIssued': amountIssued,
+      'issuedByName': issuedByName.trim(),
+      'issuedRecordedBy': actor.uid,
+      'issuedAt': Timestamp.now(),
+      'acknowledgmentReceiptNo': supplier.isRegular ? receiptNo : null,
+    });
+  }
 
   CollectionReference<AssignmentReceipt> receipts(
     String requisitionId,
@@ -390,6 +608,163 @@ class RequisitionsRepository {
       .limit(limit)
       .snapshots()
       .map((snapshot) => snapshot.docs.map((doc) => doc.data()).toList());
+
+  Future<List<AssignmentReceipt>> loadReceipts(
+    String requisitionId,
+    RequisitionAssignment assignment,
+  ) async {
+    final ids = assignment.receiptIds;
+    if (ids != null) {
+      final found = await Future.wait([
+        for (final id in ids)
+          receipts(requisitionId, assignment.id).doc(id).get(),
+      ]);
+      if (found.any((doc) => !doc.exists)) {
+        throw StateError(
+          'Some receipt lines are unavailable. Reconnect and retry.',
+        );
+      }
+      return [for (final doc in found) doc.data()!];
+    }
+    final result = <AssignmentReceipt>[];
+    QueryDocumentSnapshot<AssignmentReceipt>? cursor;
+    while (true) {
+      var query = receipts(
+        requisitionId,
+        assignment.id,
+      ).orderBy(FieldPath.documentId).limit(50);
+      if (cursor != null) query = query.startAfterDocument(cursor);
+      final page = await query.get(const GetOptions(source: Source.server));
+      result.addAll(page.docs.map((doc) => doc.data()));
+      if (page.docs.length < 50) return result;
+      cursor = page.docs.last;
+    }
+  }
+
+  Future<void> addReceipts(
+    String requisitionId,
+    RequisitionAssignment assignment, {
+    required String receiptNo,
+    required List<AssignmentReceipt> lines,
+  }) async {
+    if (assignment.status != AssignmentStatus.issued) {
+      throw StateError('Issue cash before recording receipts.');
+    }
+    if (receiptNo.trim().isEmpty ||
+        lines.isEmpty ||
+        lines.any(
+          (line) =>
+              line.itemId.isEmpty ||
+              line.itemName.trim().isEmpty ||
+              line.quantity <= 0 ||
+              line.unitPrice < 0,
+        )) {
+      throw ArgumentError(
+        'Check the receipt number and each item, quantity and price.',
+      );
+    }
+    final prior = await loadReceipts(requisitionId, assignment);
+    if (prior.length + lines.length > 248) {
+      throw StateError(
+        'This assignment has too many receipt lines for one reconciliation.',
+      );
+    }
+    final batch = _firestore.batch();
+    final ids = <String>[...prior.map((line) => line.id)];
+    for (final line in lines) {
+      final ref = receipts(requisitionId, assignment.id).doc();
+      ids.add(ref.id);
+      batch.set(
+        ref,
+        AssignmentReceipt(
+          id: ref.id,
+          receiptNo: receiptNo.trim(),
+          itemId: line.itemId,
+          itemName: line.itemName,
+          quantity: line.quantity,
+          unitPrice: line.unitPrice,
+        ),
+      );
+    }
+    batch.update(assignments(requisitionId).doc(assignment.id), {
+      'receiptIds': ids,
+    });
+    return batch.commit();
+  }
+
+  Future<void> markPurchased(Requisition header, AppUser actor) async {
+    _requireOfficer(actor);
+    if (header.status != RequisitionStatus.approved) {
+      throw StateError('Only approved requisitions can be marked purchased.');
+    }
+    final all = await loadAssignments(header);
+    if (all.isEmpty) {
+      throw StateError('Assign at least one consolidator first.');
+    }
+    final revision = header.revision + 1;
+    final batch = _firestore.batch();
+    batch.update(requisitions.doc(header.id), {
+      'status': 'purchased',
+      'revision': revision,
+    });
+    _log(batch, header.id, header.requisitionNo, actor, 'purchase', revision);
+    return batch.commit();
+  }
+
+  Future<void> reconcile(
+    Requisition header,
+    RequisitionAssignment assignment,
+    AppUser actor, {
+    required int amountReturned,
+    required String reconciledByName,
+  }) async {
+    if (header.status != RequisitionStatus.purchased ||
+        assignment.status != AssignmentStatus.issued) {
+      throw StateError(
+        'Mark purchasing done and issue cash before reconciliation.',
+      );
+    }
+    if (amountReturned < 0 ||
+        reconciledByName.trim().isEmpty ||
+        assignment.amountIssued == null) {
+      throw ArgumentError('Check the amount returned and reconciler name.');
+    }
+    final all = await loadAssignments(header);
+    if (all.isEmpty || !all.any((a) => a.id == assignment.id)) {
+      throw StateError('The assignment list is incomplete.');
+    }
+    final lines = await loadReceipts(header.id, assignment);
+    if (lines.isEmpty) {
+      throw StateError('Record at least one receipt line first.');
+    }
+    final batch = _firestore.batch();
+    batch.update(assignments(header.id).doc(assignment.id), {
+      'status': 'reconciled',
+      'amountReturned': amountReturned,
+      'reconciledByName': reconciledByName.trim(),
+      'reconciledRecordedBy': actor.uid,
+      'reconciledAt': Timestamp.now(),
+    });
+    InventoryRepository(_firestore).addPurchasedStockToBatch(
+      batch,
+      header.id,
+      assignment.id,
+      lines,
+      actor.uid,
+    );
+    final revision = header.revision + 1;
+    final last = all.every(
+      (a) => a.id == assignment.id || a.status == AssignmentStatus.reconciled,
+    );
+    batch.update(requisitions.doc(header.id), {
+      'revision': revision,
+      'openAssignmentCount': header.openAssignmentCount - 1,
+      'lastAssignmentId': assignment.id,
+      if (last) 'status': 'reconciled',
+    });
+    _log(batch, header.id, header.requisitionNo, actor, 'reconcile', revision);
+    return batch.commit();
+  }
 
   CollectionReference<Scan> get scans => _firestore
       .collection('scans')

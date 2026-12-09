@@ -1,5 +1,6 @@
 import '../../models/firestore_enums.dart';
 import '../../models/requisition_item.dart';
+import '../../models/assignment_receipt.dart';
 
 String triggerLabel(RequisitionTriggerType trigger) => switch (trigger) {
   RequisitionTriggerType.lowStockAlert => 'Low stock alert',
@@ -27,3 +28,18 @@ String amountPesos(BigInt cents) {
   final hundred = BigInt.from(100);
   return '₱${cents ~/ hundred}.${twoDigits((cents % hundred).toInt())}';
 }
+
+BigInt receiptAmount(AssignmentReceipt line) =>
+    BigInt.from(line.quantity) * BigInt.from(line.unitPrice);
+BigInt receiptTotal(Iterable<AssignmentReceipt> lines) =>
+    lines.fold(BigInt.zero, (total, line) => total + receiptAmount(line));
+BigInt cashDifference(
+  int amountIssued,
+  Iterable<AssignmentReceipt> lines,
+  int amountReturned,
+) =>
+    BigInt.from(amountIssued) -
+    receiptTotal(lines) -
+    BigInt.from(amountReturned);
+String signedAmountPesos(BigInt cents) =>
+    cents < BigInt.zero ? '-${amountPesos(-cents)}' : amountPesos(cents);

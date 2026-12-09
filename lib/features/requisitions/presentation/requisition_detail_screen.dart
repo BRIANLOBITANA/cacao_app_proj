@@ -15,7 +15,15 @@ import '../../../models/firestore_enums.dart';
 import '../requisition_pdf.dart';
 import '../requisition_providers.dart';
 import '../requisition_values.dart';
+import '../../../models/requisition.dart';
+import '../../../models/requisition_review.dart';
+import '../../../models/requisition_assignment.dart';
+import '../../../core/widgets/scan_page_list.dart';
+import 'requisition_scan_screen.dart';
+import 'requisition_review_screen.dart';
 import 'requisition_form_screen.dart';
+import 'requisition_purchasing_screen.dart';
+import 'requisition_assignment_screen.dart';
 
 class RequisitionDetailScreen extends ConsumerStatefulWidget {
   const RequisitionDetailScreen(this.id, {super.key});
@@ -78,6 +86,31 @@ class _DetailState extends ConsumerState<RequisitionDetailScreen> {
     }
   }
 
+  Future<void> resolve(Requisition header, {required bool revise}) async {
+    if (busy) return;
+    final action = revise ? 'Send back for revision' : 'Cancel requisition';
+    final confirmed = await confirmAction(
+      context,
+      '$action?',
+      revise
+          ? 'A procurement officer will be able to edit and resubmit this draft.'
+          : 'This closes the requisition. Its review history will remain available.',
+      action,
+    );
+    if (!mounted || !confirmed) return;
+    final actor = ref.read(staffProvider).value;
+    if (actor == null) return;
+    final commit = ref
+        .read(requisitionsProvider)
+        .resolveDenial(header, actor, returnForRevision: revise);
+    unawaited(
+      commit.catchError(
+        (Object e) =>
+            appMessage('Could not sync $action. Reopen the requisition. $e'),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final actor = ref.watch(staffProvider).value;
@@ -86,29 +119,32 @@ class _DetailState extends ConsumerState<RequisitionDetailScreen> {
         body: AppAsyncState('A staff session is required.'),
       );
     }
-    final entry = ref.watch(entryProvider(widget.id)).value;
+    final header = ref.watch(entryProvider(widget.id));
     final detail = ref.watch(detailProvider(widget.id));
     return Scaffold(
       appBar: AppBar(title: const Text('Requisition details')),
       body: SafeArea(
-        child: detail.when(
+        child: header.when(
           skipLoadingOnRefresh: false,
           skipLoadingOnReload: false,
           loading: () =>
-              const AppAsyncState('Loading all line items…', loading: true),
+              const AppAsyncState('Loading requisition…', loading: true),
           error: (e, _) => AppAsyncState(
-            'Cannot load the complete requisition. $e',
-            retry: () => ref.invalidate(detailProvider(widget.id)),
+            'Could not load the requisition. $e',
+            retry: () => ref.invalidate(entryProvider(widget.id)),
           ),
-          data: (saved) {
-            if (saved == null) {
+          data: (entry) {
+            if (entry == null) {
               return const AppAsyncState('Requisition unavailable.');
             }
-            final h = saved.header;
+            final h = entry.requisition;
+            final saved = !detail.isLoading && !detail.hasError
+                ? detail.value
+                : null;
             final draft =
                 h.status == RequisitionStatus.draft &&
                 actor.role == UserRole.procurementOfficer;
-            final total = saved.lines.fold(
+            final total = saved?.lines.fold(
               BigInt.zero,
               (sum, line) => sum + lineAmount(line),
             );
@@ -124,7 +160,7 @@ class _DetailState extends ConsumerState<RequisitionDetailScreen> {
                   spacing: AppSpacing.small,
                   children: [
                     StatusBadge.requisition(h.status),
-                    if (entry?.pending == true) const PendingSyncIcon(),
+                    if (entry.pending) const PendingSyncIcon(),
                   ],
                 ),
                 AppSpacing.smallGap,
@@ -134,52 +170,263 @@ class _DetailState extends ConsumerState<RequisitionDetailScreen> {
                 Text('Trigger type: ${triggerLabel(h.triggerType)}'),
                 if (h.notes.isNotEmpty) Text('Notes: ${h.notes}'),
                 AppSpacing.gap,
-                for (final line in saved.lines) ...[
-                  AppListRow(
-                    title: line.itemName,
-                    subtitle:
-                        '${line.quantityRequested} × ${pesos(line.estimatedUnitPrice)} = ${amountPesos(lineAmount(line))}',
-                  ),
-                  AppSpacing.smallGap,
-                ],
-                Text(
-                  'Estimated total: ${amountPesos(total)}',
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-                AppSpacing.gap,
-                if (draft) ...[
+                if (h.status == RequisitionStatus.submitted)
                   ElevatedButton(
-                    onPressed: busy ? null : () => submit(saved),
-                    child: const Text('Submit'),
+                    onPressed: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => RequisitionReviewScreen(h),
+                      ),
+                    ),
+                    child: const Text('Record manager decision'),
+                  ),
+                if (h.status == RequisitionStatus.denied) ...[
+                  ElevatedButton(
+                    onPressed: () => resolve(h, revise: true),
+                    child: const Text('Send back for revision'),
                   ),
                   TextButton(
-                    onPressed: busy
-                        ? null
-                        : () => Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (_) =>
-                                  RequisitionFormScreen(original: saved),
-                            ),
-                          ),
-                    child: const Text('Edit draft'),
+                    onPressed: () => resolve(h, revise: false),
+                    child: const Text('Cancel requisition'),
                   ),
                 ],
-                OutlinedButton.icon(
-                  onPressed: busy ? null : () => export(saved, true),
-                  icon: const Icon(Icons.print),
-                  label: const Text('Print'),
-                ),
-                TextButton.icon(
-                  onPressed: busy ? null : () => export(saved, false),
-                  icon: const Icon(Icons.share),
-                  label: const Text('Save/share as PDF'),
-                ),
+                _ReviewHistory(id: h.id),
+                if (h.status == RequisitionStatus.approved ||
+                    h.status == RequisitionStatus.purchased ||
+                    h.status == RequisitionStatus.reconciled) ...[
+                  AppSpacing.gap,
+                  Text(
+                    'Purchasing',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  AppSpacing.smallGap,
+                  ref
+                      .watch(assignmentsProvider(h.id))
+                      .when(
+                        loading: () => const AppAsyncState(
+                          'Loading assignments…',
+                          loading: true,
+                        ),
+                        error: (e, _) => AppAsyncState(
+                          'Could not load assignments. $e',
+                          retry: () =>
+                              ref.invalidate(assignmentsProvider(h.id)),
+                        ),
+                        data: (assignments) => Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            if (assignments.isEmpty)
+                              const AppAsyncState('No assignments yet.'),
+                            for (final assignment in assignments) ...[
+                              _AssignmentSummary(
+                                id: h.id,
+                                assignment: assignment,
+                              ),
+                              AppSpacing.smallGap,
+                            ],
+                          ],
+                        ),
+                      ),
+                  ElevatedButton(
+                    onPressed: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => RequisitionPurchasingScreen(h.id),
+                      ),
+                    ),
+                    child: const Text('Open purchasing and receipts'),
+                  ),
+                ],
+                if (detail.isLoading)
+                  const AppAsyncState('Loading all line items…', loading: true),
+                if (detail.hasError)
+                  AppAsyncState(
+                    'Cannot load the complete line items. ${detail.error}',
+                    retry: () => ref.invalidate(detailProvider(widget.id)),
+                  ),
+                if (saved != null) ...[
+                  for (final line in saved.lines) ...[
+                    AppListRow(
+                      title: line.itemName,
+                      subtitle:
+                          '${line.quantityRequested} × ${pesos(line.estimatedUnitPrice)} = ${amountPesos(lineAmount(line))}',
+                    ),
+                    AppSpacing.smallGap,
+                  ],
+                  Text(
+                    'Estimated total: ${amountPesos(total!)}',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  AppSpacing.gap,
+                  if (draft) ...[
+                    ElevatedButton(
+                      onPressed: busy ? null : () => submit(saved),
+                      child: const Text('Submit'),
+                    ),
+                    TextButton(
+                      onPressed: busy
+                          ? null
+                          : () => Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) =>
+                                    RequisitionFormScreen(original: saved),
+                              ),
+                            ),
+                      child: const Text('Edit draft'),
+                    ),
+                  ],
+                  OutlinedButton.icon(
+                    onPressed: busy ? null : () => export(saved, true),
+                    icon: const Icon(Icons.print),
+                    label: const Text('Print'),
+                  ),
+                  TextButton.icon(
+                    onPressed: busy ? null : () => export(saved, false),
+                    icon: const Icon(Icons.share),
+                    label: const Text('Save/share as PDF'),
+                  ),
+                ],
               ],
             );
           },
         ),
       ),
+    );
+  }
+}
+
+class _AssignmentSummary extends ConsumerWidget {
+  const _AssignmentSummary({required this.id, required this.assignment});
+  final String id;
+  final RequisitionAssignment assignment;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final key = (id: id, assignmentId: assignment.id);
+    final receipts = ref.watch(receiptsProvider(key));
+    return AppListRow(
+      title: assignment.consolidatorName,
+      subtitle:
+          '${assignment.supplierName} · ${assignment.status.wireValue}'
+          '${assignment.amountIssued == null ? '' : ' · Cash ${pesos(assignment.amountIssued!)}'}',
+      onTap: () => Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => RequisitionAssignmentScreen(id, assignment.id),
+        ),
+      ),
+      footer: receipts.when(
+        loading: () => const AppAsyncState('Loading receipts…', loading: true),
+        error: (e, _) => AppAsyncState(
+          'Could not load receipts. $e',
+          retry: () => ref.invalidate(receiptsProvider(key)),
+        ),
+        data: (lines) => Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (final line in lines)
+              Text(
+                '${line.receiptNo}: ${line.itemName} · ${line.quantity} × ${pesos(line.unitPrice)} = ${amountPesos(receiptAmount(line))}',
+              ),
+            Text('Receipts: ${amountPesos(receiptTotal(lines))}'),
+            if (assignment.amountReturned != null) ...[
+              Text(
+                'Returned: ${pesos(assignment.amountReturned!)} by ${assignment.reconciledByName ?? 'Unknown'}',
+              ),
+              Text(
+                'Difference: ${signedAmountPesos(cashDifference(assignment.amountIssued ?? 0, lines, assignment.amountReturned!))}',
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ReviewHistory extends ConsumerStatefulWidget {
+  const _ReviewHistory({required this.id, this.after});
+  final String id;
+  final RequisitionReview? after;
+  @override
+  ConsumerState<_ReviewHistory> createState() => _ReviewHistoryState();
+}
+
+class _ReviewHistoryState extends ConsumerState<_ReviewHistory> {
+  bool older = false;
+  @override
+  Widget build(BuildContext context) {
+    final provider = reviewsPageProvider((id: widget.id, after: widget.after));
+    final page = ref.watch(provider);
+    final local = MaterialLocalizations.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (widget.after == null) ...[
+          AppSpacing.gap,
+          Text(
+            'Review history',
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+        ],
+        page.when(
+          loading: () =>
+              const AppAsyncState('Loading review history…', loading: true),
+          error: (e, _) => AppAsyncState(
+            'Could not load review history. $e',
+            retry: () => ref.invalidate(provider),
+          ),
+          data: (reviews) => Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (reviews.isEmpty && widget.after == null)
+                const Text('No decisions recorded.'),
+              for (final review in reviews) ...[
+                AppSpacing.smallGap,
+                AppListRow(
+                  title: review.reviewerName,
+                  subtitle:
+                      '${local.formatMediumDate(review.decidedAt.toDate())} · ${local.formatTimeOfDay(TimeOfDay.fromDateTime(review.decidedAt.toDate()))}',
+                  footer: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      StatusBadge.requisition(
+                        review.decision == ReviewDecision.approved
+                            ? RequisitionStatus.approved
+                            : RequisitionStatus.denied,
+                      ),
+                      if (review.remarks.isNotEmpty) Text(review.remarks),
+                      ScanPageList(
+                        count: review.scanIds.length,
+                        open: (i) => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => RequisitionScanScreen(
+                              page: i + 1,
+                              scanId: review.scanIds[i],
+                              reviewId: review.id,
+                              requisitionId: widget.id,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+              if (reviews.length == 50 && !older)
+                TextButton(
+                  onPressed: () => setState(() => older = true),
+                  child: const Text('Show older reviews'),
+                ),
+              if (reviews.length == 50 && older)
+                _ReviewHistory(id: widget.id, after: reviews.last),
+            ],
+          ),
+        ),
+        AppSpacing.gap,
+      ],
     );
   }
 }

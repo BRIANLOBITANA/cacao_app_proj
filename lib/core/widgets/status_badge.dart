@@ -33,6 +33,19 @@ class StatusBadge extends StatelessWidget {
     },
   );
 
+  factory StatusBadge.assignment(AssignmentStatus status) => StatusBadge(
+    label: switch (status) {
+      AssignmentStatus.assigned => 'Assigned',
+      AssignmentStatus.issued => 'Cash issued',
+      AssignmentStatus.reconciled => 'Reconciled',
+    },
+    type: switch (status) {
+      AssignmentStatus.assigned => StatusType.neutral,
+      AssignmentStatus.issued => StatusType.attention,
+      AssignmentStatus.reconciled => StatusType.optimal,
+    },
+  );
+
   const StatusBadge({
     super.key,
     required this.label,

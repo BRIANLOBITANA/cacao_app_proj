@@ -1,6 +1,7 @@
 // Start Auth and Firestore emulators for demo-cacao-req before running on Android.
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -15,8 +16,12 @@ import 'package:cacao_app_prototype/data/requisitions_repository.dart';
 import 'package:cacao_app_prototype/data/inventory_repository.dart';
 import 'package:cacao_app_prototype/data/users_repository.dart';
 import 'package:cacao_app_prototype/features/requisitions/requisition_number.dart';
+import 'package:cacao_app_prototype/features/requisitions/scan_capture_service.dart';
 import 'package:cacao_app_prototype/models/firestore_enums.dart';
 import 'package:cacao_app_prototype/models/requisition_item.dart';
+import 'package:cacao_app_prototype/models/assignment_receipt.dart';
+import 'package:cacao_app_prototype/models/consolidator.dart';
+import 'package:cacao_app_prototype/models/supplier.dart';
 
 const host = String.fromEnvironment('EMULATOR_HOST', defaultValue: '10.0.2.2');
 const project = 'demo-cacao-req';
@@ -218,6 +223,177 @@ void main() {
         'create',
         'submit',
       });
+      final picture = ui.PictureRecorder();
+      final canvas = ui.Canvas(picture);
+      canvas.drawRect(
+        const ui.Rect.fromLTWH(0, 0, 100, 100),
+        ui.Paint()..color = const ui.Color(0xff775533),
+      );
+      final image = await picture.endRecording().toImage(100, 100);
+      final png = await image.toByteData(format: ui.ImageByteFormat.png);
+      final source = File('${dir.path}/review-page.png');
+      await source.writeAsBytes(png!.buffer.asUint8List());
+      final compressed = await ScanCaptureService.compressPage(source.path);
+      expect(compressed.length, lessThanOrEqualTo(400000));
+      expect(compressed.take(2), [255, 216]);
+      await db.disableNetwork();
+      final approved = repo.recordDecision(
+        confirmed.requisition,
+        actor,
+        decision: ReviewDecision.approved,
+        reviewerName: 'Paper manager',
+        decidedAt: DateTime.now(),
+        remarks: 'Signed on paper',
+        pages: [compressed, compressed],
+      );
+      final localApproval = await repo
+          .watchEntry(number)
+          .firstWhere(
+            (entry) => entry?.requisition.status == RequisitionStatus.approved,
+          );
+      expect(localApproval!.pending, isTrue);
+      await db.enableNetwork();
+      await approved;
+      final review = await repo.getReview(number, 'round-4');
+      expect(review?.scanIds.length, 2);
+      final firstPage = await repo.getScan(review!.scanIds.first);
+      expect(firstPage?.page, 1);
+      await seed({
+        'consolidators/android-c1': {
+          'name': str('Test consolidator'),
+          'isActive': {'booleanValue': true},
+        },
+      });
+      final approvedHeader = (await repo.getRequisition(number))!;
+      const consolidator = Consolidator(
+        id: 'android-c1',
+        name: 'Test consolidator',
+        isActive: true,
+      );
+      const supplier = Supplier(
+        id: 'walkin',
+        name: 'Walk-in market',
+        isRegular: false,
+      );
+      await db.disableNetwork();
+      final assign = repo.assign(approvedHeader, actor, consolidator, supplier);
+      final assignedHeader =
+          (await repo
+                  .watchEntry(number)
+                  .firstWhere((entry) => entry?.requisition.revision == 5))!
+              .requisition;
+      final assignment = (await repo.loadAssignments(assignedHeader)).single;
+      final cash = repo.issueCash(
+        number,
+        assignment,
+        supplier,
+        actor,
+        amountIssued: 1000,
+        issuedByName: 'Paper cashier',
+      );
+      final issued = await repo
+          .assignments(number)
+          .doc(assignment.id)
+          .snapshots()
+          .map((doc) => doc.data())
+          .firstWhere((value) => value?.status == AssignmentStatus.issued);
+      final receiptWrite = repo.addReceipts(
+        number,
+        issued!,
+        receiptNo: 'OR-ANDROID',
+        lines: const [
+          AssignmentReceipt(
+            id: '',
+            receiptNo: '',
+            itemId: 'android-stock0',
+            itemName: 'Android stock 00',
+            quantity: 5,
+            unitPrice: 100,
+          ),
+          AssignmentReceipt(
+            id: '',
+            receiptNo: '',
+            itemId: 'android-stock1',
+            itemName: 'Android stock 01',
+            quantity: 2,
+            unitPrice: 150,
+          ),
+        ],
+      );
+      final withReceipts = await repo
+          .assignments(number)
+          .doc(assignment.id)
+          .snapshots()
+          .map((doc) => doc.data())
+          .firstWhere((value) => value?.receiptIds?.length == 2);
+      final purchase = repo.markPurchased(assignedHeader, actor);
+      final purchased =
+          (await repo
+                  .watchEntry(number)
+                  .firstWhere(
+                    (entry) =>
+                        entry?.requisition.status ==
+                        RequisitionStatus.purchased,
+                  ))!
+              .requisition;
+      final reconcile = repo.reconcile(
+        purchased,
+        withReceipts!,
+        actor,
+        amountReturned: 200,
+        reconciledByName: 'Paper cashier',
+      );
+      final localReconcile = await repo
+          .watchEntry(number)
+          .firstWhere(
+            (entry) =>
+                entry?.requisition.status == RequisitionStatus.reconciled,
+          );
+      expect(localReconcile!.pending, isTrue);
+      await db.enableNetwork();
+      await Future.wait([assign, cash, receiptWrite, purchase, reconcile]);
+      final finalHeader = (await repo.getRequisition(number))!;
+      expect(finalHeader.status, RequisitionStatus.reconciled);
+      expect(finalHeader.openAssignmentCount, 0);
+      expect(
+        (await InventoryRepository(db).getInventoryItem('android-stock0'))!
+            .quantityOnHand,
+        8,
+      );
+      expect(
+        (await InventoryRepository(db).getInventoryItem('android-stock1'))!
+            .quantityOnHand,
+        5,
+      );
+      expect(
+        (await InventoryRepository(db).stockMovements
+                .doc(
+                  'purchase_${assignment.id}_${withReceipts.receiptIds!.first}',
+                )
+                .get())
+            .exists,
+        isTrue,
+      );
+      await expectLater(
+        repo.reconcile(
+          finalHeader,
+          withReceipts,
+          actor,
+          amountReturned: 200,
+          reconciledByName: 'Again',
+        ),
+        throwsStateError,
+      );
+      final competing = repo.recordDecision(
+        confirmed.requisition,
+        actor,
+        decision: ReviewDecision.denied,
+        reviewerName: 'Other manager',
+        decidedAt: DateTime.now(),
+        remarks: '',
+        pages: [],
+      );
+      await expectLater(competing, throwsA(isA<FirebaseException>()));
       await dir.delete(recursive: true);
 
       // Exercise the same session gate and dashboard route used on a staff device.

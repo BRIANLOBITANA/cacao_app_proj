@@ -13,6 +13,9 @@ class Requisition {
     required this.notes,
     required this.createdAt,
     this.itemIds,
+    this.assignmentIds,
+    this.openAssignmentCount = 0,
+    this.lastAssignmentId,
     this.revision = 0,
   });
 
@@ -25,6 +28,9 @@ class Requisition {
   final String notes;
   final Timestamp createdAt;
   final List<String>? itemIds;
+  final List<String>? assignmentIds;
+  final int openAssignmentCount;
+  final String? lastAssignmentId;
   final int revision;
 
   factory Requisition.fromFirestore(
@@ -44,6 +50,9 @@ class Requisition {
       notes: data['notes'] as String,
       createdAt: data['createdAt'] as Timestamp,
       itemIds: (data['itemIds'] as List?)?.cast<String>(),
+      assignmentIds: (data['assignmentIds'] as List?)?.cast<String>(),
+      openAssignmentCount: data['openAssignmentCount'] as int? ?? 0,
+      lastAssignmentId: data['lastAssignmentId'] as String?,
       revision: data['revision'] as int? ?? 0,
     );
   }
@@ -57,6 +66,9 @@ class Requisition {
     'notes': notes,
     'createdAt': createdAt,
     if (itemIds != null) 'itemIds': itemIds,
+    if (assignmentIds != null) 'assignmentIds': assignmentIds,
+    if (assignmentIds != null) 'openAssignmentCount': openAssignmentCount,
+    if (lastAssignmentId != null) 'lastAssignmentId': lastAssignmentId,
     if (revision != 0) 'revision': revision,
   };
 }

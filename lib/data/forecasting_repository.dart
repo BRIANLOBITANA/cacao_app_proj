@@ -1,8 +1,16 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
+import '../models/firestore_enums.dart';
 import '../models/forecast.dart';
 import '../models/harvest_record.dart';
 import '../models/stockpile_alert.dart';
+
+enum ForecastBaselineUpdate {
+  updated,
+  unchanged,
+  missingBaseline,
+  missingDocument,
+}
 
 class ForecastingRepository {
   const ForecastingRepository(this._firestore);
@@ -94,6 +102,47 @@ class ForecastingRepository {
   Future<Forecast?> getForecast(String periodMonth) async {
     final snapshot = await forecasts.doc(periodMonth).get();
     return snapshot.data();
+  }
+
+  /// Applies a baseline to an existing month without changing staff data.
+  /// A missing baseline takes precedence and requires no Firestore read.
+  Future<ForecastBaselineUpdate> updateExistingForecastBaseline({
+    required String periodMonth,
+    required int? calculatedSupplyG,
+  }) async {
+    if (periodMonth.length != 7 ||
+        periodMonth.startsWith('0000') ||
+        !RegExp(r'^[0-9]{4}-(0[1-9]|1[0-2])$').hasMatch(periodMonth)) {
+      throw ArgumentError.value(periodMonth, 'periodMonth', 'Use YYYY-MM.');
+    }
+    if (calculatedSupplyG == null) {
+      return ForecastBaselineUpdate.missingBaseline;
+    }
+    if (calculatedSupplyG < 0) {
+      throw ArgumentError.value(
+        calculatedSupplyG,
+        'calculatedSupplyG',
+        'Use zero or more grams.',
+      );
+    }
+
+    final reference = forecasts.doc(periodMonth);
+    return _firestore.runTransaction((transaction) async {
+      final existing = (await transaction.get(reference)).data();
+      if (existing == null) return ForecastBaselineUpdate.missingDocument;
+
+      final patch = <String, int>{
+        if (existing.calculatedSupplyG != calculatedSupplyG)
+          'calculatedSupplyG': calculatedSupplyG,
+        if (existing.source == ForecastSource.calculated &&
+            existing.predictedSupplyG != calculatedSupplyG)
+          'predictedSupplyG': calculatedSupplyG,
+      };
+      if (patch.isEmpty) return ForecastBaselineUpdate.unchanged;
+
+      transaction.update(reference, patch);
+      return ForecastBaselineUpdate.updated;
+    });
   }
 
   Stream<List<Forecast>> watchForecasts({int limit = 50}) => forecasts

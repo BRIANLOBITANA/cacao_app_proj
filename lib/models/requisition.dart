@@ -12,6 +12,8 @@ class Requisition {
     required this.status,
     required this.notes,
     required this.createdAt,
+    this.itemIds,
+    this.revision = 0,
   });
 
   final String id;
@@ -22,6 +24,8 @@ class Requisition {
   final RequisitionStatus status;
   final String notes;
   final Timestamp createdAt;
+  final List<String>? itemIds;
+  final int revision;
 
   factory Requisition.fromFirestore(
     DocumentSnapshot<Map<String, dynamic>> snapshot, [
@@ -39,6 +43,8 @@ class Requisition {
       status: RequisitionStatus.values.byWireValue(data['status'] as String),
       notes: data['notes'] as String,
       createdAt: data['createdAt'] as Timestamp,
+      itemIds: (data['itemIds'] as List?)?.cast<String>(),
+      revision: data['revision'] as int? ?? 0,
     );
   }
 
@@ -50,5 +56,7 @@ class Requisition {
     'status': status.wireValue,
     'notes': notes,
     'createdAt': createdAt,
+    if (itemIds != null) 'itemIds': itemIds,
+    if (revision != 0) 'revision': revision,
   };
 }

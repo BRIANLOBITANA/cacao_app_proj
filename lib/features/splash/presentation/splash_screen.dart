@@ -1,6 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/widgets/cacao_seed_widget.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter/foundation.dart' show kIsWeb, defaultTargetPlatform, TargetPlatform;
+import '../../../core/staff_session.dart';
+import '../../../core/widgets/app_feedback.dart';
 import '../../home/presentation/home_screen.dart';
 
 /// SplashScreen & Login Screen.
@@ -13,14 +17,14 @@ import '../../home/presentation/home_screen.dart';
 /// 2. Granular Control: AnimationController provides explicit control over start time,
 ///    timeline progression, and cleanup via dispose(), which is more reliable for multi-stage
 ///    onboarding animations than multiple disconnected ImplicitlyAnimated widgets.
-class SplashScreen extends StatefulWidget {
+class SplashScreen extends ConsumerStatefulWidget {
   const SplashScreen({super.key});
 
   @override
-  State<SplashScreen> createState() => _SplashScreenState();
+  ConsumerState<SplashScreen> createState() => _SplashScreenState();
 }
 
-class _SplashScreenState extends State<SplashScreen>
+class _SplashScreenState extends ConsumerState<SplashScreen>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
   late final Animation<double> _scaleAnimation;
@@ -28,11 +32,9 @@ class _SplashScreenState extends State<SplashScreen>
   late final Animation<double> _formFadeAnimation;
   late final Animation<Offset> _formSlideAnimation;
 
-  // Controllers for text inputs (non-validating dummy prototype)
-  final TextEditingController _emailController =
-      TextEditingController(text: 'maria.rodriguez@coopcacao.org');
-  final TextEditingController _passwordController =
-      TextEditingController(text: '••••••••••••');
+  final _emailController = TextEditingController();
+  final _passwordController = TextEditingController();
+  bool _busy = false;
   bool _obscurePassword = true;
 
   @override
@@ -104,10 +106,24 @@ class _SplashScreenState extends State<SplashScreen>
     super.dispose();
   }
 
-  void _navigateToHome() {
-    Navigator.of(context).pushReplacement(
-      MaterialPageRoute(builder: (_) => const HomeScreen()),
-    );
+  Future<void> _signIn() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) {
+      Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => const HomeScreen()));
+      return;
+    }
+    if (_emailController.text.trim().isEmpty || _passwordController.text.isEmpty) {
+      appMessage('Enter your email address and password.');
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      await ref.read(authProvider).signInWithEmailAndPassword(
+        email: _emailController.text.trim(), password: _passwordController.text);
+    } catch (_) {
+      appMessage('Sign-in failed. Check your credentials and connection.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   @override
@@ -245,13 +261,7 @@ class _SplashScreenState extends State<SplashScreen>
                               alignment: Alignment.centerRight,
                               child: TextButton(
                                 onPressed: () {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    const SnackBar(
-                                      content: Text(
-                                        'Password reset instructions sent to registered cooperative manager.',
-                                      ),
-                                    ),
-                                  );
+                                  appMessage('Contact your administrator for password recovery.');
                                 },
                                 style: TextButton.styleFrom(
                                   padding: EdgeInsets.zero,
@@ -273,7 +283,7 @@ class _SplashScreenState extends State<SplashScreen>
 
                             // Log In Button
                             ElevatedButton(
-                              onPressed: _navigateToHome,
+                              onPressed: _busy ? null : _signIn,
                               child: const Row(
                                 mainAxisAlignment: MainAxisAlignment.center,
                                 children: [

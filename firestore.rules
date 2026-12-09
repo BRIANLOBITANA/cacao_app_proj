@@ -29,14 +29,100 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
+    function officer() {
+      return request.auth != null && role() == 'procurement_officer';
+    }
+
+    match /deviceCodes/{code} {
+      allow get: if officer();
+      allow create: if officer() && code.matches('^[A-Z2-9]{8}$')
+        && request.resource.data.keys().hasOnly(['registeredBy', 'createdAt'])
+        && request.resource.data.registeredBy == request.auth.uid
+        && request.resource.data.createdAt == request.time;
+    }
+
+    function validHeader(data) {
+      return data.keys().hasOnly(['requisitionNo','triggerType','preparedBy','preparedByName',
+        'notes','createdAt','status','itemIds','revision'])
+        && data.notes is string && data.createdAt is timestamp
+        && data.preparedBy is string && data.preparedByName is string
+        && data.itemIds is list && data.itemIds.size() > 0
+        && data.itemIds.toSet().size() == data.itemIds.size()
+        && data.revision is int && data.revision > 0
+        && data.triggerType in ['low_stock_alert','urgent_request','lean_season_stockpile','weekly_schedule'];
+    }
+
+    function logged(id, action, version) {
+      let key = id + '_' + action + '_' + string(version);
+      let path = /databases/$(database)/documents/activityLogs/$(key);
+      let log = getAfter(path).data;
+      return !exists(path) && log.action == action && log.entityType == 'requisition'
+        && log.entityId == id && log.userId == request.auth.uid;
+    }
+
+    match /requisitions/{id} {
+      allow read: if isStaff();
+      allow create: if officer() && validHeader(request.resource.data)
+        && request.resource.data.requisitionNo == id && id.matches('^REQ-[A-Z2-9]{8}-[0-9]{8}-[0-9]{4,}$')
+        && exists(/databases/$(database)/documents/deviceCodes/$(id.split('-')[1]))
+        && request.resource.data.preparedBy == request.auth.uid
+        && request.resource.data.preparedByName == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.name
+        && request.resource.data.status == 'draft' && request.resource.data.revision == 1
+        && logged(id, 'create', 1);
+      allow update: if officer() && validHeader(request.resource.data)
+        && resource.data.status == 'draft'
+        && request.resource.data.revision == resource.data.get('revision', 0) + 1
+        && ((request.resource.data.status == 'draft' && request.resource.data.diff(resource.data)
+              .affectedKeys().hasOnly(['notes','triggerType','itemIds','revision']))
+          || (request.resource.data.status == 'submitted' && request.resource.data.diff(resource.data)
+              .affectedKeys().hasOnly(['status','itemIds','revision'])
+              && request.resource.data.itemIds == resource.data.get('itemIds', request.resource.data.itemIds)
+              && logged(id, 'submit', request.resource.data.revision)));
+
+      match /items/{line} {
+        function draftChange() {
+          let path = /databases/$(database)/documents/requisitions/$(id);
+          let after = getAfter(path).data;
+          return officer() && after.status == 'draft'
+            && (!exists(path) || (get(path).data.status == 'draft'
+              && after.revision == get(path).data.get('revision', 0) + 1));
+        }
+        function validLine(data) {
+          return data.keys().hasOnly(['itemId','itemName','quantityRequested','estimatedUnitPrice'])
+            && data.itemId is string && data.itemId.size() > 0 && data.itemName is string && data.itemName.size() > 0
+            && data.quantityRequested is int && data.quantityRequested > 0
+            && data.estimatedUnitPrice is int && data.estimatedUnitPrice >= 0;
+        }
+        allow read: if isStaff();
+        allow create, update: if draftChange() && validLine(request.resource.data)
+          && line in getAfter(/databases/$(database)/documents/requisitions/$(id)).data.itemIds;
+        allow delete: if draftChange()
+          && !(line in getAfter(/databases/$(database)/documents/requisitions/$(id)).data.itemIds);
+      }
+      match /{sub}/{doc=**} {
+        allow read: if isStaff() && sub in ['reviews','assignments'];
+      }
+    }
+
     match /activityLogs/{entry} {
-      allow read, create: if isStaff();
+      allow read: if isStaff();
+      function validReqLog(data) {
+        let header = getAfter(/databases/$(database)/documents/requisitions/$(data.entityId)).data;
+        return officer() && data.userId == request.auth.uid && data.createdAt is timestamp
+          && data.keys().hasOnly(['action','userId','entityType','entityId','createdAt','description','oldValues','newValues'])
+          && data.description is string && data.oldValues == null && data.newValues == null
+          && entry == data.entityId + '_' + data.action + '_' + string(header.revision)
+          && ((data.action == 'create' && header.status == 'draft' && header.revision == 1)
+            || (data.action == 'submit' && header.status == 'submitted'));
+      }
+      allow create: if isStaff() && (request.resource.data.get('entityType','') != 'requisition'
+        || validReqLog(request.resource.data));
     }
 
     // Firestore grants access if any matching rule allows it.
     // Exclude the protected collections and everything beneath them.
     match /{collection}/{document=**} {
-      allow read, write: if !(collection in ['users', 'settings', 'usernames', 'activityLogs'])
+      allow read, write: if !(collection in ['users', 'settings', 'usernames', 'activityLogs', 'deviceCodes', 'requisitions'])
                          && isStaff();
     }
   }

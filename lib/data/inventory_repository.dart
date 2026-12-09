@@ -28,6 +28,29 @@ class InventoryRepository {
           .snapshots()
           .map((snapshot) => snapshot.docs.map((doc) => doc.data()).toList());
 
+  /// Firestore cannot compare two fields in this query. Read bounded pages and
+  /// retain the source flag so offline results can be labelled accurately.
+  Future<({List<InventoryItem> items, bool cached})> loadCatalog() async {
+    final result = <String, InventoryItem>{};
+    QueryDocumentSnapshot<InventoryItem>? cursor;
+    var cached = false;
+    do {
+      var query = inventoryItems
+          .orderBy('name')
+          .orderBy(FieldPath.documentId)
+          .limit(50);
+      if (cursor != null) query = query.startAfterDocument(cursor);
+      final page = await query.get();
+      cached |= page.metadata.isFromCache;
+      for (final doc in page.docs) {
+        result[doc.id] = doc.data();
+      }
+      if (page.docs.length < 50) break;
+      cursor = page.docs.last;
+    } while (true);
+    return (items: result.values.toList(), cached: cached);
+  }
+
   CollectionReference<StockMovement> get stockMovements => _firestore
       .collection('stockMovements')
       .withConverter<StockMovement>(

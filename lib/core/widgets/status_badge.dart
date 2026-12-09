@@ -1,14 +1,13 @@
 import 'package:material_ui/material_ui.dart';
+
 import '../theme/app_colors.dart';
+import '../../models/firestore_enums.dart';
+
+String statusLabel(RequisitionStatus status) =>
+    status.name[0].toUpperCase() + status.name.substring(1);
 
 /// Available semantic types for the status badge.
-enum StatusType {
-  optimal,
-  attention,
-  alert,
-  neutral,
-  accent,
-}
+enum StatusType { optimal, attention, alert, neutral, accent }
 
 /// StatusBadge is a reusable compact badge used to indicate batch stages,
 /// quality ratings, and alert statuses throughout the cooperative app.
@@ -20,6 +19,19 @@ class StatusBadge extends StatelessWidget {
   final String label;
   final StatusType type;
   final IconData? icon;
+
+  factory StatusBadge.requisition(RequisitionStatus status) => StatusBadge(
+    label: statusLabel(status),
+    type: switch (status) {
+      RequisitionStatus.draft ||
+      RequisitionStatus.cancelled => StatusType.neutral,
+      RequisitionStatus.submitted => StatusType.attention,
+      RequisitionStatus.denied => StatusType.alert,
+      RequisitionStatus.approved ||
+      RequisitionStatus.reconciled => StatusType.optimal,
+      RequisitionStatus.purchased => StatusType.accent,
+    },
+  );
 
   const StatusBadge({
     super.key,
@@ -37,10 +49,7 @@ class StatusBadge extends StatelessWidget {
       decoration: BoxDecoration(
         color: bgColor,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: fgColor.withValues(alpha: 0.35),
-          width: 1.5,
-        ),
+        border: Border.all(color: fgColor.withValues(alpha: 0.35), width: 1.5),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,

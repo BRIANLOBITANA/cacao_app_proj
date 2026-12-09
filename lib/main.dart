@@ -1,10 +1,13 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_core/firebase_core.dart';
+import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:material_ui/material_ui.dart';
+
+import 'firebase_options.dart';
 import 'core/theme/app_theme.dart';
 import 'features/splash/presentation/splash_screen.dart';
 import 'features/home/presentation/home_screen.dart';
 import 'features/inventory/presentation/inventory_screen.dart';
-import 'features/process/presentation/process_screen.dart';
-import 'features/monitoring/presentation/monitoring_screen.dart';
 import 'features/suppliers/presentation/suppliers_screen.dart';
 import 'features/forecast/presentation/forecast_screen.dart';
 
@@ -14,8 +17,15 @@ import 'features/forecast/presentation/forecast_screen.dart';
 /// [runApp] initializes the Flutter engine and inflates the given widget to
 /// attach it to the screen. [StatelessWidget] is a widget whose configuration
 /// is immutable and does not require mutable internal state.
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+    await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+    FirebaseFirestore.instance.settings = const Settings(
+      persistenceEnabled: true,
+      cacheSizeBytes: Settings.CACHE_SIZE_UNLIMITED,
+    );
+  }
   runApp(const CacaoApp());
 }
 
@@ -44,8 +54,6 @@ class CacaoApp extends StatelessWidget {
         '/': (context) => const SplashScreen(),
         '/home': (context) => const HomeScreen(),
         '/inventory': (context) => const InventoryScreen(),
-        '/process': (context) => const ProcessScreen(),
-        '/monitoring': (context) => const MonitoringScreen(),
         '/suppliers': (context) => const SuppliersScreen(),
         '/forecast': (context) => const ForecastScreen(),
       },

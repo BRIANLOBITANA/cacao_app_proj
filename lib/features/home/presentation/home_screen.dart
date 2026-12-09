@@ -2,8 +2,6 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/widgets/cabinet_card.dart';
 import '../../inventory/presentation/inventory_screen.dart';
-import '../../process/presentation/process_screen.dart';
-import '../../monitoring/presentation/monitoring_screen.dart';
 import '../../suppliers/presentation/suppliers_screen.dart';
 import '../../forecast/presentation/forecast_screen.dart';
 
@@ -149,7 +147,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
               const SizedBox(height: 12),
 
-              // 3. Single Column Cabinets (Order: Inventory, Process, Monitor, Supplier, Forecast)
+              // 3. Single Column Cabinets (Order: Inventory, Supplier, Forecast)
               CabinetCard(
                 icon: Icons.inventory_2_outlined,
                 iconColor: AppColors.primary,
@@ -157,26 +155,6 @@ class _HomeScreenState extends State<HomeScreen> {
                 onTap: () {
                   Navigator.of(context).push(
                     MaterialPageRoute(builder: (_) => const InventoryScreen()),
-                  );
-                },
-              ),
-              CabinetCard(
-                icon: Icons.add_circle_outline_rounded,
-                iconColor: AppColors.buttonGold,
-                title: 'Process Cacao',
-                onTap: () {
-                  Navigator.of(context).push(
-                    MaterialPageRoute(builder: (_) => const ProcessScreen()),
-                  );
-                },
-              ),
-              CabinetCard(
-                icon: Icons.thermostat_outlined,
-                iconColor: AppColors.warning,
-                title: 'Monitor Cacao',
-                onTap: () {
-                  Navigator.of(context).push(
-                    MaterialPageRoute(builder: (_) => const MonitoringScreen()),
                   );
                 },
               ),

@@ -1,13 +1,13 @@
 {
   "project_info": {
-    "project_number": "667389481715",
-    "project_id": "tablea-ops",
-    "storage_bucket": "tablea-ops.firebasestorage.app"
+    "project_number": "446260369674",
+    "project_id": "cacao-app-9e4c8",
+    "storage_bucket": "cacao-app-9e4c8.firebasestorage.app"
   },
   "client": [
     {
       "client_info": {
-        "mobilesdk_app_id": "1:667389481715:android:84e1c7497dfcebf46d9d86",
+        "mobilesdk_app_id": "1:446260369674:android:0e633fe08c35fd47f7c2f3",
         "android_client_info": {
           "package_name": "com.example.cacao_app_prototype"
         }
@@ -15,7 +15,7 @@
       "oauth_client": [],
       "api_key": [
         {
-          "current_key": "AIzaSyAhqDLKnxjqOagwYwpBPYHildYOuw24jFM"
+          "current_key": "AIzaSyBYUu7v9y-2UV8leXrZ8a_p27SX7WXNztM"
         }
       ],
       "services": {

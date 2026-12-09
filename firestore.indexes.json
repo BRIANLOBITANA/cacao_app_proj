@@ -1,4 +1,7 @@
 {
-  "indexes": [],
-  "fieldOverrides": []
+  "indexes": [{
+    "collectionGroup": "requisitions", "queryScope": "COLLECTION",
+    "fields": [{"fieldPath": "status", "order": "ASCENDING"}, {"fieldPath": "createdAt", "order": "DESCENDING"}]
+  }],
+  "fieldOverrides": [{"collectionGroup":"scans","fieldPath":"dataBase64","indexes":[]}]
 }

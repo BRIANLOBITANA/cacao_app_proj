@@ -8,6 +8,63 @@ class SuppliersRepository {
 
   final FirebaseFirestore _firestore;
 
+  Future<
+    ({List<Supplier> suppliers, List<Consolidator> consolidators, bool cached})
+  >
+  loadPartners() async {
+    final supplierList = <Supplier>[];
+    final consolidatorList = <Consolidator>[];
+    var cached = false;
+    QueryDocumentSnapshot<Supplier>? supplierCursor;
+    while (true) {
+      var query = suppliers
+          .orderBy('name')
+          .orderBy(FieldPath.documentId)
+          .limit(50);
+      if (supplierCursor != null) {
+        query = query.startAfterDocument(supplierCursor);
+      }
+      final page = await query.get();
+      cached |= page.metadata.isFromCache;
+      supplierList.addAll(page.docs.map((doc) => doc.data()));
+      if (page.docs.length < 50) break;
+      supplierCursor = page.docs.last;
+    }
+    if (!supplierList.any((supplier) => supplier.id == 'walkin')) {
+      supplierList.add(
+        const Supplier(id: 'walkin', name: 'Walk-in market', isRegular: false),
+      );
+    }
+    QueryDocumentSnapshot<Consolidator>? consolidatorCursor;
+    while (true) {
+      var query = consolidators
+          .orderBy('name')
+          .orderBy(FieldPath.documentId)
+          .limit(50);
+      if (consolidatorCursor != null) {
+        query = query.startAfterDocument(consolidatorCursor);
+      }
+      final page = await query.get();
+      cached |= page.metadata.isFromCache;
+      consolidatorList.addAll(page.docs.map((doc) => doc.data()));
+      if (page.docs.length < 50) break;
+      consolidatorCursor = page.docs.last;
+    }
+    return (
+      suppliers: supplierList,
+      consolidators: consolidatorList,
+      cached: cached,
+    );
+  }
+
+  void ensureWalkInInBatch(WriteBatch batch, Supplier supplier) {
+    if (supplier.id != 'walkin') return;
+    batch.set(_firestore.collection('suppliers').doc('walkin'), {
+      'name': supplier.name,
+      'isRegular': false,
+    }, SetOptions(merge: true));
+  }
+
   CollectionReference<Supplier> get suppliers => _firestore
       .collection('suppliers')
       .withConverter<Supplier>(

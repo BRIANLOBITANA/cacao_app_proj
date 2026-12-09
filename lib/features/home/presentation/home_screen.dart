@@ -1,6 +1,12 @@
 import 'package:material_ui/material_ui.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/widgets/cabinet_card.dart';
+import 'package:flutter/foundation.dart' show kIsWeb, defaultTargetPlatform, TargetPlatform;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../core/staff_session.dart';
+import '../../../models/firestore_enums.dart';
+import '../../requisitions/presentation/requisition_list_screen.dart';
+import '../../requisitions/requisition_providers.dart';
 import '../../inventory/presentation/inventory_screen.dart';
 import '../../suppliers/presentation/suppliers_screen.dart';
 import '../../forecast/presentation/forecast_screen.dart';
@@ -12,14 +18,14 @@ import '../../forecast/presentation/forecast_screen.dart';
 /// - Forecast alert card includes dynamic color coding for positive/negative states.
 /// - Single-column cabinet cards for straightforward mobile navigation.
 /// - Recent Activities container styled cleanly with cabinet card aesthetics.
-class HomeScreen extends StatefulWidget {
+class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
 
   @override
-  State<HomeScreen> createState() => _HomeScreenState();
+  ConsumerState<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
+class _HomeScreenState extends ConsumerState<HomeScreen> {
   int _selectedNavIndex = 0;
 
   // Toggle variable: true = positive growth (+9.7%), false = decline/warning (-4.2%)
@@ -28,13 +34,17 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final android = !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+    final staff = android ? ref.watch(staffProvider).value : null;
+    if (staff?.role == UserRole.procurementOfficer) ref.watch(deviceReadyProvider);
+    final name = staff?.name ?? 'Maria';
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: AppBar(
         titleSpacing: 16,
         title: Row(
           children: [
-            // User avatar circle with initials "MR"
+            // Staff avatar
             Container(
               width: 38,
               height: 38,
@@ -44,9 +54,9 @@ class _HomeScreenState extends State<HomeScreen> {
                 border: Border.all(color: AppColors.buttonGold, width: 1.8),
               ),
               alignment: Alignment.center,
-              child: const Text(
-                'MR',
-                style: TextStyle(
+              child: Text(
+                name.trim().isEmpty ? '?' : name.trim().characters.first.toUpperCase(),
+                style: const TextStyle(
                   color: AppColors.onAppBar,
                   fontSize: 14,
                   fontWeight: FontWeight.w700,
@@ -56,13 +66,13 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
             const SizedBox(width: 12),
             // User greeting and cooperative name
-            const Expanded(
+            Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
-                    'Good morning, Maria',
+                    'Welcome, $name',
                     style: TextStyle(
                       fontSize: 15,
                       fontWeight: FontWeight.w700,
@@ -103,6 +113,8 @@ class _HomeScreenState extends State<HomeScreen> {
               );
             },
           ),
+          if (staff != null) IconButton(icon: const Icon(Icons.logout), tooltip: 'Sign out',
+              onPressed: () => ref.read(authProvider).signOut()),
           const SizedBox(width: 8),
         ],
       ),
@@ -157,6 +169,11 @@ class _HomeScreenState extends State<HomeScreen> {
                     MaterialPageRoute(builder: (_) => const InventoryScreen()),
                   );
                 },
+              ),
+              if (staff != null) CabinetCard(
+                icon: Icons.receipt_long_outlined,
+                title: 'Requisitions',
+                onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const RequisitionListScreen())),
               ),
               CabinetCard(
                 icon: Icons.verified_outlined,
@@ -222,7 +239,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 content: Text(
                   index == 1
                       ? 'Alerts: 3 batches pending review.'
-                      : 'Profile: Maria Rodriguez (Cooperative Lead)',
+                      : 'Profile: $name',
                 ),
                 duration: const Duration(seconds: 2),
               ),

@@ -40,8 +40,16 @@ dependencies:
   cloud_firestore: ^7.2.0
   firebase_app_check: ^0.5.2
   mobile_scanner: ^7.5.0
+  flutter_riverpod: ^3.5.0
+  sqflite: ^2.4.6
+  pdf: ^3.13.1
+  printing: ^5.15.1
+  image_picker: ^1.2.4
+  flutter_image_compress: ^2.5.1
 
 dev_dependencies:
+  integration_test:
+    sdk: flutter
   flutter_test:
     sdk: flutter
 
@@ -62,6 +70,8 @@ flutter:
   # included with your application, so that you can use the icons in
   # the material Icons class.
   uses-material-design: true
+  assets:
+    - assets/pdf/
 
   # To add assets to your application, add an assets section, like this:
   # assets:

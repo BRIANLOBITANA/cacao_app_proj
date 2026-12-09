@@ -1,0 +1,148 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:cacao_app_prototype/core/staff_session.dart';
+import 'package:cacao_app_prototype/core/theme/app_theme.dart';
+import 'package:cacao_app_prototype/core/widgets/app_feedback.dart';
+import 'package:cacao_app_prototype/features/requisitions/presentation/requisition_form_screen.dart';
+import 'package:cacao_app_prototype/features/requisitions/presentation/requisition_list_screen.dart';
+import 'package:cacao_app_prototype/features/requisitions/requisition_providers.dart';
+import 'package:cacao_app_prototype/features/requisitions/requisition_values.dart';
+import 'package:cacao_app_prototype/models/app_user.dart';
+import 'package:cacao_app_prototype/models/firestore_enums.dart';
+import 'package:cacao_app_prototype/models/inventory_item.dart';
+import 'package:cacao_app_prototype/models/requisition.dart';
+
+final officer = AppUser(
+  uid: 'u',
+  name: 'Buyer',
+  username: 'buyer',
+  email: 'buyer@example.test',
+  role: UserRole.procurementOfficer,
+  createdAt: Timestamp.now(),
+);
+InventoryItem stock(String id, int onHand) => InventoryItem(
+  id: id,
+  name: 'Stock $id',
+  category: InventoryCategory.packaging,
+  variant: InventoryVariant.sticker,
+  unit: InventoryUnit.pcs,
+  quantityOnHand: onHand,
+  reorderLevel: 10,
+);
+
+void main() {
+  test('peso parsing is exact down to a centavo', () {
+    expect(parseCentavos(' 0.01 '), 1);
+    expect(parseCentavos('12.3'), 1230);
+    expect(parseCentavos('2500000'), 250000000);
+    for (final invalid in ['', '1.001', '-1', '3e3', '0xA', 'NaN']) {
+      expect(parseCentavos(invalid), isNull);
+    }
+    expect(pesos(123), '₱1.23');
+  });
+
+  testWidgets(
+    'prefill includes equality once and keeps quantity and price editable with keyboard open',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            staffProvider.overrideWith((_) => Stream.value(officer)),
+            catalogProvider.overrideWith(
+              (_) async => (
+                items: [stock('equal', 10), stock('high', 11)],
+                cached: true,
+              ),
+            ),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.lightTheme,
+            scaffoldMessengerKey: appMessenger,
+            home: const RequisitionFormScreen(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Trigger type *'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Low stock alert').last);
+      await tester.pumpAndSettle();
+      final prefill = find.text('Prefill low-stock items');
+      await tester.ensureVisible(prefill);
+      await tester.tap(prefill);
+      await tester.pumpAndSettle();
+      await tester.tap(prefill);
+      await tester.pumpAndSettle();
+      expect(find.text('Remove item'), findsOneWidget);
+      expect(find.text('Stock equal'), findsOneWidget);
+      expect(find.text('Showing cached inventory.'), findsOneWidget);
+      final quantity = find.widgetWithText(
+        TextFormField,
+        'Quantity (pieces) *',
+      );
+      await tester.ensureVisible(quantity);
+      await tester.tap(quantity);
+      await tester.showKeyboard(quantity);
+      tester.view.viewInsets = const FakeViewPadding(bottom: 260);
+      await tester.pumpAndSettle();
+      final save = find.text('Save draft');
+      await tester.ensureVisible(save);
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      expect(find.text('Enter a positive whole quantity.'), findsOneWidget);
+      expect(
+        find.text('Enter a peso amount with up to two decimals.'),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'status filtering switches streams and displays per-document pending state',
+    (tester) async {
+      final filters = <RequisitionStatus?>[];
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            staffProvider.overrideWith((_) => Stream.value(officer)),
+            deviceReadyProvider.overrideWith((_) async => 'ABCD2345'),
+            listProvider.overrideWith((_, status) {
+              filters.add(status);
+              final h = Requisition(
+                id: 'id',
+                requisitionNo: 'REQ-example',
+                triggerType: RequisitionTriggerType.urgentRequest,
+                preparedBy: 'u',
+                preparedByName: 'Buyer',
+                status: status ?? RequisitionStatus.draft,
+                notes: '',
+                createdAt: Timestamp.now(),
+              );
+              return Stream.value([(requisition: h, pending: status == null)]);
+            }),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.lightTheme,
+            home: const RequisitionListScreen(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Pending sync'), findsOneWidget);
+      await tester.tap(
+        find.byType(DropdownButtonFormField<RequisitionStatus?>),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Submitted').last);
+      await tester.pumpAndSettle();
+      expect(filters, [null, RequisitionStatus.submitted]);
+      expect(find.byTooltip('Pending sync'), findsNothing);
+    },
+  );
+}

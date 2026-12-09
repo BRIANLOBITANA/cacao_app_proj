@@ -191,7 +191,7 @@ Pass the requisition ID to item, review and assignment methods. Receipt methods 
 
 ## 6. Firestore setup
 
-The checked-in Firebase CLI config points to project `tablea-ops`, database `(default)`, region `asia-southeast1`. Firestore is schemaless. A collection appears when its first document is written, including at a nested path. Constructing a typed reference or launching the app creates no data. The index manifest declares zero composite indexes and zero field overrides. [Project config](firebase.json) · [Indexes](firestore.indexes.json) · [Firestore data model](https://firebase.google.com/docs/firestore/data-model)
+The checked-in Firebase CLI config points to project `cacao-app-9e4c8`, database `(default)`, region `asia-southeast1`. Firestore is schemaless. A collection appears when its first document is written, including at a nested path. Constructing a typed reference or launching the app creates no data. The index manifest declares zero composite indexes and zero field overrides. [Project config](firebase.json) · [Indexes](firestore.indexes.json) · [Firestore data model](https://firebase.google.com/docs/firestore/data-model)
 
 ### Security rules in this checkout
 
@@ -222,15 +222,7 @@ flutter devices
 
 This README describes the working tree on `manage_inventory_v3`. At verification time the model and repository directories were local additions. **TODO** — publish those sources with this README so a fresh clone includes the documented data layer.
 
-The existing Android files target `com.example.cacao_app_prototype` in `tablea-ops`. A checkout containing both files can use them directly. Android is the only platform initialized in `main()`. The other platform runners have no generated Firebase options. [Android configuration](android/app/google-services.json) · [Dart options](lib/firebase_options.dart)
-
-If regenerating the Android configuration, install the Firebase CLI, sign in with access to the project, and run the FlutterFire CLI from the project root. Select the existing Android app if prompted. [Firebase for Flutter setup](https://firebase.google.com/docs/flutter/setup)
-
-```sh
-firebase login
-dart pub global activate flutterfire_cli
-dart pub global run flutterfire_cli:flutterfire configure --project=tablea-ops --platforms=android
-```
+The Android app targets `com.example.cacao_app_prototype` in the shared Firebase project `cacao-app-9e4c8`. Android is the only platform initialized in `main()`. The other platform runners have no generated Firebase options. Follow the [collaborator Firebase setup guide](FIREBASE_SETUP.md) for project access, configuration checks, staff sign-in, and Firestore rules deployment.
 
 Use the Android device ID from `flutter devices` in the run command.
 

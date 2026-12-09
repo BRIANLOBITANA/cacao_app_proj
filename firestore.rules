@@ -1,43 +1,122 @@
+// InventoryItem stores name, category, variant, optional sizeG, unit,
+// quantityOnHand, reorderLevel and optional lastMovementId.
+// StockMovement stores itemId, itemName, userId, type, quantity, reason,
+// optional receiptPath and createdAt. FermentationBatch stores the existing
+// timing, weight, status and optional completion fields in the Dart model.
 rules_version = '2';
-
 service cloud.firestore {
   match /databases/{database}/documents {
+    function isAuthenticated() { return request.auth != null; }
+    function isOwner(userId) { return isAuthenticated() && request.auth.uid == userId; }
+    function uidUnchanged() { return isAuthenticated(); }
+    function uidNotModified() { return isAuthenticated(); }
     function role() {
       return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
     }
-
     function isStaff() {
-      return request.auth != null && role() in ['admin', 'procurement_officer'];
+      return isAuthenticated() && role() in ['admin', 'procurement_officer'];
     }
-
-    function isAdmin() {
-      return request.auth != null && role() == 'admin';
+    function isAdmin() { return isAuthenticated() && role() == 'admin'; }
+    function itemPath(id) {
+      return /databases/$(database)/documents/inventoryItems/$(id);
     }
-
-    match /users/{uid} {
+    function movementPath(id) {
+      return /databases/$(database)/documents/stockMovements/$(id);
+    }
+    function validItem(data) {
+      return data.keys().hasAll(['name', 'category', 'variant', 'unit', 'quantityOnHand', 'reorderLevel'])
+        && data.keys().hasOnly(['name', 'category', 'variant', 'sizeG', 'unit', 'quantityOnHand', 'reorderLevel', 'lastMovementId'])
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 120
+        && data.category in ['bean', 'tablea', 'packaging']
+        && data.variant in ['dried', 'fermented', 'fermented_tablea', 'regular_tablea', 'pouch', 'sticker']
+        && data.unit in ['g', 'pcs']
+        && data.quantityOnHand is int && data.quantityOnHand >= 0
+        && data.reorderLevel is int && data.reorderLevel >= 0
+        && (!('sizeG' in data) || data.sizeG == null || (data.sizeG is int && data.sizeG > 0))
+        && (!('lastMovementId' in data) || data.lastMovementId is string);
+    }
+    function validMovement(data) {
+      return data.keys().hasAll(['itemId', 'itemName', 'userId', 'type', 'quantity', 'reason', 'createdAt'])
+        && data.keys().hasOnly(['itemId', 'itemName', 'userId', 'type', 'quantity', 'reason', 'receiptPath', 'createdAt'])
+        && data.itemId is string && data.itemId.size() > 0 && data.itemId.size() <= 60
+        && data.itemName is string && data.itemName.size() > 0 && data.itemName.size() <= 120
+        && data.userId is string && isOwner(data.userId)
+        && data.type in ['in', 'out'] && data.quantity is int && data.quantity > 0
+        && data.reason is string && data.reason.size() > 0 && data.reason.size() <= 250
+        && data.createdAt is timestamp
+        && (!('receiptPath' in data) || data.receiptPath == null || (data.receiptPath is string && data.receiptPath.size() <= 250));
+    }
+    function validBatch(data) {
+      return data.keys().hasAll(['userId', 'wetWeightG', 'startedAt', 'durationHours', 'endsAt', 'status'])
+        && data.keys().hasOnly(['userId', 'wetWeightG', 'startedAt', 'durationHours', 'endsAt', 'status', 'finalWeightG', 'completedAt', 'stockMovementId'])
+        && data.userId is string && data.userId.size() > 0 && data.userId.size() <= 128
+        && data.wetWeightG is int && data.wetWeightG > 0
+        && data.durationHours is int && data.durationHours > 0
+        && data.startedAt is timestamp && data.endsAt is timestamp
+        && data.status in ['fermenting', 'done']
+        && (!('finalWeightG' in data) || data.finalWeightG == null || (data.finalWeightG is int && data.finalWeightG > 0))
+        && (!('completedAt' in data) || data.completedAt == null || data.completedAt is timestamp)
+        && (!('stockMovementId' in data) || data.stockMovementId == null || (data.stockMovementId is string && data.stockMovementId.size() <= 128));
+    }
+    match /users/{userId} {
       allow read: if isStaff();
       allow write: if isAdmin();
     }
-
-    match /settings/{setting} {
+    match /settings/{key} {
       allow read: if isStaff();
       allow write: if isAdmin();
     }
-
     match /usernames/{username} {
       allow get: if true;
       allow write: if isAdmin();
     }
-
     match /activityLogs/{entry} {
       allow read, create: if isStaff();
     }
-
-    // Firestore grants access if any matching rule allows it.
-    // Exclude the protected collections and everything beneath them.
+    match /inventoryItems/{id} {
+      allow read: if isStaff();
+      allow create: if isAdmin() && uidUnchanged() && validItem(request.resource.data)
+        && id.matches('^[A-Za-z0-9_-]{1,60}$') && request.resource.data.quantityOnHand == 0
+        && !('lastMovementId' in request.resource.data);
+      allow update: if isStaff() && validItem(request.resource.data) && uidNotModified()
+        && (isAdmin() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reorderLevel'])
+          || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['quantityOnHand', 'lastMovementId'])
+            && request.resource.data.lastMovementId is string
+            && !exists(movementPath(request.resource.data.lastMovementId))
+            && existsAfter(movementPath(request.resource.data.lastMovementId))
+            && getAfter(movementPath(request.resource.data.lastMovementId)).data.itemId == id));
+    }
+    match /stockMovements/{id} {
+      allow read: if isStaff();
+      allow create: if isStaff() && validMovement(request.resource.data)
+        && exists(itemPath(request.resource.data.itemId))
+        && get(itemPath(request.resource.data.itemId)).data.name == request.resource.data.itemName
+        && getAfter(itemPath(request.resource.data.itemId)).data.lastMovementId == id
+        && getAfter(itemPath(request.resource.data.itemId)).data.quantityOnHand ==
+          get(itemPath(request.resource.data.itemId)).data.quantityOnHand +
+          (request.resource.data.type == 'in' ? request.resource.data.quantity : -request.resource.data.quantity);
+    }
+    match /fermentationBatches/{id} {
+      allow read: if isStaff();
+      allow create: if isStaff() && validBatch(request.resource.data)
+        && isOwner(request.resource.data.userId) && request.resource.data.status == 'fermenting'
+        && request.resource.data.finalWeightG == null && request.resource.data.stockMovementId == null;
+      allow update: if isStaff() && validBatch(request.resource.data)
+        && resource.data.status == 'fermenting' && request.resource.data.status == 'done'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'finalWeightG', 'completedAt', 'stockMovementId'])
+        && request.resource.data.finalWeightG is int && request.resource.data.finalWeightG > 0
+        && request.resource.data.completedAt is timestamp
+        && request.resource.data.stockMovementId is string
+        && !exists(movementPath(request.resource.data.stockMovementId))
+        && existsAfter(movementPath(request.resource.data.stockMovementId))
+        && getAfter(movementPath(request.resource.data.stockMovementId)).data.userId == request.auth.uid
+        && getAfter(movementPath(request.resource.data.stockMovementId)).data.type == 'in'
+        && getAfter(movementPath(request.resource.data.stockMovementId)).data.reason == 'Fermentation batch ' + id
+        && getAfter(movementPath(request.resource.data.stockMovementId)).data.quantity == request.resource.data.finalWeightG;
+    }
     match /{collection}/{document=**} {
-      allow read, write: if !(collection in ['users', 'settings', 'usernames', 'activityLogs'])
-                         && isStaff();
+      allow read, write: if !(collection in ['users', 'settings', 'usernames', 'activityLogs',
+        'inventoryItems', 'stockMovements', 'fermentationBatches']) && isStaff();
     }
   }
 }

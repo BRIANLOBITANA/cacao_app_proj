@@ -83,6 +83,25 @@ class SuppliersRepository {
       .snapshots()
       .map((snapshot) => snapshot.docs.map((doc) => doc.data()).toList());
 
+  /// Document ID of the walk-in (unregistered) supplier.
+  static const String walkInId = 'walkin';
+
+  /// Creates `suppliers/walkin` when it does not exist yet. Never overwrites
+  /// an existing document. If the read fails (for example offline with no
+  /// cached copy) nothing is written and the call returns quietly.
+  Future<void> ensureWalkIn() async {
+    final ref = _firestore.collection('suppliers').doc(walkInId);
+    try {
+      final snapshot = await ref.get().timeout(const Duration(seconds: 4));
+      if (snapshot.exists) return;
+      await ref
+          .set(const Supplier(id: walkInId, name: 'Walk-in', isRegular: false).toFirestore())
+          .timeout(const Duration(seconds: 4));
+    } catch (_) {
+      // Best effort: the form still works with the suppliers that exist.
+    }
+  }
+
   CollectionReference<Consolidator> get consolidators => _firestore
       .collection('consolidators')
       .withConverter<Consolidator>(

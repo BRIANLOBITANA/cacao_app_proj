@@ -1,7 +1,27 @@
 {
-  "indexes": [{
-    "collectionGroup": "requisitions", "queryScope": "COLLECTION",
-    "fields": [{"fieldPath": "status", "order": "ASCENDING"}, {"fieldPath": "createdAt", "order": "DESCENDING"}]
-  }],
-  "fieldOverrides": [{"collectionGroup":"scans","fieldPath":"dataBase64","indexes":[]}]
+  "indexes": [
+    {
+      "collectionGroup": "requisitions",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "status", "order": "ASCENDING" },
+        { "fieldPath": "createdAt", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "inspections",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "supplierId", "order": "ASCENDING" },
+        { "fieldPath": "inspectedAt", "order": "DESCENDING" }
+      ]
+    }
+  ],
+  "fieldOverrides": [
+    {
+      "collectionGroup": "scans",
+      "fieldPath": "dataBase64",
+      "indexes": []
+    }
+  ]
 }

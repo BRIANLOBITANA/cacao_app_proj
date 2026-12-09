@@ -69,6 +69,14 @@ class ForecastingRepository {
     return snapshot.data();
   }
 
+  /// Reads the full server history so a partial cache cannot skew forecasts.
+  Future<List<HarvestRecord>> getHarvestHistory() async {
+    final snapshot = await harvestRecords.get(
+      const GetOptions(source: Source.server),
+    );
+    return snapshot.docs.map((doc) => doc.data()).toList();
+  }
+
   Stream<List<HarvestRecord>> watchHarvestRecords({int limit = 50}) =>
       harvestRecords
           .orderBy('periodMonth', descending: true)

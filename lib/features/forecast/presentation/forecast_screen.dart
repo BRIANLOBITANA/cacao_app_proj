@@ -1,24 +1,83 @@
 import 'dart:math' as math;
 
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/theme/app_colors.dart';
-import '../data/sample_harvest_forecast.dart';
+import '../../../data/forecasting_repository.dart';
+import '../../../models/harvest_record.dart';
 import '../domain/harvest_forecast_calculator.dart';
+import 'harvest_record_entry_screen.dart';
 
-class ForecastScreen extends StatelessWidget {
-  const ForecastScreen({super.key, this.input = sampleHarvestForecast});
+Future<List<HarvestRecord>> _loadHarvestHistory() async =>
+    ForecastingRepository(FirebaseFirestore.instance).getHarvestHistory();
 
-  final HarvestForecastInput input;
+Widget _buildRecordEntry(BuildContext context) =>
+    const HarvestRecordEntryScreen();
+
+class ForecastScreen extends StatefulWidget {
+  const ForecastScreen({
+    super.key,
+    this.loadHistory = _loadHarvestHistory,
+    this.now = DateTime.now,
+    this.recordEntryBuilder = _buildRecordEntry,
+  });
+
+  final Future<List<HarvestRecord>> Function() loadHistory;
+  final DateTime Function() now;
+  final WidgetBuilder recordEntryBuilder;
+
+  @override
+  State<ForecastScreen> createState() => _ForecastScreenState();
+}
+
+typedef _Outlook = ({String referenceMonth, List<HarvestForecast> months});
+
+class _ForecastScreenState extends State<ForecastScreen> {
+  late Future<_Outlook> _outlook;
+
+  @override
+  void initState() {
+    super.initState();
+    _outlook = _calculateOutlook();
+  }
+
+  @override
+  void didUpdateWidget(ForecastScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.loadHistory != oldWidget.loadHistory ||
+        widget.now != oldWidget.now) {
+      _outlook = _calculateOutlook();
+    }
+  }
+
+  Future<_Outlook> _calculateOutlook() async {
+    final date = widget.now();
+    final referenceMonth =
+        '${date.year.toString().padLeft(4, '0')}-'
+        '${date.month.toString().padLeft(2, '0')}';
+    final records = await widget.loadHistory();
+    return (
+      referenceMonth: referenceMonth,
+      months: calculateHarvestForecast(
+        history: records.map(
+          (record) =>
+              (periodMonth: record.periodMonth, weightG: record.weightG),
+        ),
+        referenceMonth: referenceMonth,
+      ),
+    );
+  }
+
+  void _refresh() {
+    final nextOutlook = _calculateOutlook();
+    setState(() {
+      _outlook = nextOutlook;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
-    final outlook = calculateHarvestForecast(
-      history: input.history,
-      referenceMonth: input.referenceMonth,
-      annualMonthlyAverageG: input.annualMonthlyAverageG,
-    );
-
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: AppBar(title: const Text('Harvest Outlook')),
@@ -27,52 +86,109 @@ class ForecastScreen extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Chip(label: Text('Sample data')),
-            const SizedBox(height: 12),
-            const Text(
-              'Next 3 months',
-              style: TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.w700,
-                color: AppColors.primary,
-              ),
+            FilledButton.icon(
+              onPressed: () async {
+                final saved = await Navigator.of(context).push<bool>(
+                  MaterialPageRoute(builder: widget.recordEntryBuilder),
+                );
+                if (saved == true && context.mounted) {
+                  _refresh();
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Harvest record saved.')),
+                  );
+                }
+              },
+              icon: const Icon(Icons.add),
+              label: const Text('Record harvest'),
             ),
-            Text(
-              'As of ${_monthLabel(context, input.referenceMonth)}',
-              style: const TextStyle(color: AppColors.textSecondary),
-            ),
             const SizedBox(height: 12),
-            LayoutBuilder(
-              builder: (context, constraints) {
-                final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
-                if (constraints.maxWidth < 300 * scale) {
+            FutureBuilder<_Outlook>(
+              future: _outlook,
+              builder: (context, snapshot) {
+                if (snapshot.connectionState != ConnectionState.done) {
+                  return const Center(
+                    child: CircularProgressIndicator(
+                      semanticsLabel: 'Loading harvest history',
+                    ),
+                  );
+                }
+                if (snapshot.hasError) {
                   return Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    spacing: 10,
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      for (final month in outlook) _MonthCard(month: month),
+                      const Text(
+                        'Could not load harvest history from Firestore.',
+                      ),
+                      TextButton(
+                        onPressed: _refresh,
+                        child: const Text('Retry'),
+                      ),
                     ],
                   );
                 }
-                return IntrinsicHeight(
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    spacing: 10,
-                    children: [
-                      for (final month in outlook)
-                        Expanded(child: _MonthCard(month: month)),
-                    ],
-                  ),
-                );
+                return _OutlookPreview(outlook: snapshot.requireData);
               },
             ),
-            const SizedBox(height: 20),
-            if (outlook.any((month) => month.calculatedSupplyG != null))
-              _SupplyChart(outlook: outlook),
             const SizedBox(height: 24),
           ],
         ),
       ),
+    );
+  }
+}
+
+class _OutlookPreview extends StatelessWidget {
+  const _OutlookPreview({required this.outlook});
+
+  final _Outlook outlook;
+
+  @override
+  Widget build(BuildContext context) {
+    final months = outlook.months;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          'Next 3 months',
+          style: TextStyle(
+            fontSize: 18,
+            fontWeight: FontWeight.w700,
+            color: AppColors.primary,
+          ),
+        ),
+        Text(
+          'As of ${_monthLabel(context, outlook.referenceMonth)}',
+          style: const TextStyle(color: AppColors.textSecondary),
+        ),
+        const SizedBox(height: 12),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+            if (constraints.maxWidth < 300 * scale) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: 10,
+                children: [
+                  for (final month in months) _MonthCard(month: month),
+                ],
+              );
+            }
+            return IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: 10,
+                children: [
+                  for (final month in months)
+                    Expanded(child: _MonthCard(month: month)),
+                ],
+              ),
+            );
+          },
+        ),
+        const SizedBox(height: 20),
+        if (months.any((month) => month.calculatedSupplyG != null))
+          _SupplyChart(outlook: months),
+      ],
     );
   }
 }

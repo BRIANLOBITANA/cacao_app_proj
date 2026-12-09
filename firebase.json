@@ -3,16 +3,16 @@
     "platforms": {
       "android": {
         "default": {
-          "projectId": "tablea-ops",
-          "appId": "1:667389481715:android:84e1c7497dfcebf46d9d86",
+          "projectId": "cacao-app-9e4c8",
+          "appId": "1:446260369674:android:0e633fe08c35fd47f7c2f3",
           "fileOutput": "android/app/google-services.json"
         }
       },
       "dart": {
         "lib/firebase_options.dart": {
-          "projectId": "tablea-ops",
+          "projectId": "cacao-app-9e4c8",
           "configurations": {
-            "android": "1:667389481715:android:84e1c7497dfcebf46d9d86"
+            "android": "1:446260369674:android:0e633fe08c35fd47f7c2f3"
           }
         }
       }

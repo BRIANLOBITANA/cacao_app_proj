@@ -53,10 +53,10 @@ class DefaultFirebaseOptions {
   }
 
   static const FirebaseOptions android = FirebaseOptions(
-    apiKey: 'AIzaSyAhqDLKnxjqOagwYwpBPYHildYOuw24jFM',
-    appId: '1:667389481715:android:84e1c7497dfcebf46d9d86',
-    messagingSenderId: '667389481715',
-    projectId: 'tablea-ops',
-    storageBucket: 'tablea-ops.firebasestorage.app',
+    apiKey: 'AIzaSyBYUu7v9y-2UV8leXrZ8a_p27SX7WXNztM',
+    appId: '1:446260369674:android:0e633fe08c35fd47f7c2f3',
+    messagingSenderId: '446260369674',
+    projectId: 'cacao-app-9e4c8',
+    storageBucket: 'cacao-app-9e4c8.firebasestorage.app',
   );
 }

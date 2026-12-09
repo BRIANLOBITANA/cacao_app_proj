@@ -10,7 +10,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 3500));
 
     // Verify that the title and login elements exist
-    expect(find.text('CACAO MONITORING APP'), findsOneWidget);
+    expect(find.text('CACAO MONITORING'), findsOneWidget);
     expect(find.text('Log in'), findsOneWidget);
   });
 }

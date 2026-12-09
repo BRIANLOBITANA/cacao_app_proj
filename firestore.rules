@@ -1,0 +1,43 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function role() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+    }
+
+    function isStaff() {
+      return request.auth != null && role() in ['admin', 'procurement_officer'];
+    }
+
+    function isAdmin() {
+      return request.auth != null && role() == 'admin';
+    }
+
+    match /users/{uid} {
+      allow read: if isStaff();
+      allow write: if isAdmin();
+    }
+
+    match /settings/{setting} {
+      allow read: if isStaff();
+      allow write: if isAdmin();
+    }
+
+    match /usernames/{username} {
+      allow get: if true;
+      allow write: if isAdmin();
+    }
+
+    match /activityLogs/{entry} {
+      allow read, create: if isStaff();
+    }
+
+    // Firestore grants access if any matching rule allows it.
+    // Exclude the protected collections and everything beneath them.
+    match /{collection}/{document=**} {
+      allow read, write: if !(collection in ['users', 'settings', 'usernames', 'activityLogs'])
+                         && isStaff();
+    }
+  }
+}

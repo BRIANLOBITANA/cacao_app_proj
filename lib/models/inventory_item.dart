@@ -1,0 +1,54 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+
+import 'firestore_enums.dart';
+
+class InventoryItem {
+  const InventoryItem({
+    required this.id,
+    required this.name,
+    required this.category,
+    required this.variant,
+    this.sizeG,
+    required this.unit,
+    required this.quantityOnHand,
+    required this.reorderLevel,
+  });
+
+  final String id;
+  final String name;
+  final InventoryCategory category;
+  final InventoryVariant variant;
+  final int? sizeG;
+  final InventoryUnit unit;
+  final int quantityOnHand;
+  final int reorderLevel;
+
+  factory InventoryItem.fromFirestore(
+    DocumentSnapshot<Map<String, dynamic>> snapshot, [
+    SnapshotOptions? options,
+  ]) {
+    final data = snapshot.data()!;
+    return InventoryItem(
+      id: snapshot.id,
+      name: data['name'] as String,
+      category: InventoryCategory.values.byWireValue(
+        data['category'] as String,
+      ),
+      variant: InventoryVariant.values.byWireValue(data['variant'] as String),
+      sizeG: data['sizeG'] as int?,
+      unit: InventoryUnit.values.byWireValue(data['unit'] as String),
+      quantityOnHand: data['quantityOnHand'] as int,
+      reorderLevel: data['reorderLevel'] as int,
+    );
+  }
+
+  Map<String, dynamic> toFirestore() => {
+    'name': name,
+    'category': category.wireValue,
+    'variant': variant.wireValue,
+    'sizeG': sizeG,
+    'unit': unit.wireValue,
+    'quantityOnHand': quantityOnHand,
+    'reorderLevel': reorderLevel,
+  };
+}

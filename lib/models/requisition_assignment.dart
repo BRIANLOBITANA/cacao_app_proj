@@ -11,6 +11,7 @@ class RequisitionAssignment {
     required this.supplierName,
     required this.assignedAt,
     required this.status,
+    this.receiptIds,
     this.amountIssued,
     this.issuedByName,
     this.issuedRecordedBy,
@@ -29,6 +30,7 @@ class RequisitionAssignment {
   final String supplierName;
   final Timestamp assignedAt;
   final AssignmentStatus status;
+  final List<String>? receiptIds;
   final int? amountIssued;
   final String? issuedByName;
   final String? issuedRecordedBy;
@@ -52,6 +54,7 @@ class RequisitionAssignment {
       supplierName: data['supplierName'] as String,
       assignedAt: data['assignedAt'] as Timestamp,
       status: AssignmentStatus.values.byWireValue(data['status'] as String),
+      receiptIds: (data['receiptIds'] as List?)?.cast<String>(),
       amountIssued: data['amountIssued'] as int?,
       issuedByName: data['issuedByName'] as String?,
       issuedRecordedBy: data['issuedRecordedBy'] as String?,
@@ -71,6 +74,7 @@ class RequisitionAssignment {
     'supplierName': supplierName,
     'assignedAt': assignedAt,
     'status': status.wireValue,
+    if (receiptIds != null) 'receiptIds': receiptIds,
     'amountIssued': amountIssued,
     'issuedByName': issuedByName,
     'issuedRecordedBy': issuedRecordedBy,

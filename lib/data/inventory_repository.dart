@@ -3,12 +3,64 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import '../models/fermentation_batch.dart';
 import '../models/inventory_item.dart';
 import '../models/stock_movement.dart';
+import '../models/assignment_receipt.dart';
 import '../models/firestore_enums.dart';
 
 class InventoryRepository {
   const InventoryRepository(this._firestore);
 
   final FirebaseFirestore _firestore;
+
+  void addPurchasedStockToBatch(
+    WriteBatch batch,
+    String requisitionId,
+    String assignmentId,
+    List<AssignmentReceipt> receipts,
+    String userId,
+  ) {
+    final totals = <String, int>{};
+    final lastMovements = <String, String>{};
+    final now = Timestamp.now();
+    for (final line in receipts) {
+      if (line.quantity <= 0) {
+        throw ArgumentError('Receipt quantities must be positive.');
+      }
+      totals.update(
+        line.itemId,
+        (value) => value + line.quantity,
+        ifAbsent: () => line.quantity,
+      );
+      lastMovements[line.itemId] = 'purchase_${assignmentId}_${line.id}';
+    }
+    for (final line in receipts) {
+      final receiptPath =
+          'requisitions/$requisitionId/assignments/$assignmentId/receipts/${line.id}';
+      final movement = stockMovements.doc('purchase_${assignmentId}_${line.id}');
+      batch.set(
+        movement,
+        StockMovement(
+          id: movement.id,
+          itemId: line.itemId,
+          itemName: line.itemName,
+          userId: userId,
+          type: StockMovementType.stockIn,
+          quantity: line.quantity,
+          reason: 'Purchase receipt ${line.receiptNo}',
+          receiptPath: receiptPath,
+          purchaseTotal: lastMovements[line.itemId] == movement.id
+              ? totals[line.itemId]
+              : null,
+          createdAt: now,
+        ),
+      );
+    }
+    for (final entry in totals.entries) {
+      batch.update(inventoryItems.doc(entry.key), {
+        'quantityOnHand': FieldValue.increment(entry.value),
+        'lastMovementId': lastMovements[entry.key],
+      });
+    }
+  }
 
   Stream<List<InventoryItem>> watchCatalog() => inventoryItems
       .orderBy('name')
@@ -217,6 +269,29 @@ class InventoryRepository {
           .limit(limit)
           .snapshots()
           .map((snapshot) => snapshot.docs.map((doc) => doc.data()).toList());
+
+  /// Firestore cannot compare two fields in this query. Read bounded pages and
+  /// retain the source flag so offline results can be labelled accurately.
+  Future<({List<InventoryItem> items, bool cached})> loadCatalog() async {
+    final result = <String, InventoryItem>{};
+    QueryDocumentSnapshot<InventoryItem>? cursor;
+    var cached = false;
+    do {
+      var query = inventoryItems
+          .orderBy('name')
+          .orderBy(FieldPath.documentId)
+          .limit(50);
+      if (cursor != null) query = query.startAfterDocument(cursor);
+      final page = await query.get();
+      cached |= page.metadata.isFromCache;
+      for (final doc in page.docs) {
+        result[doc.id] = doc.data();
+      }
+      if (page.docs.length < 50) break;
+      cursor = page.docs.last;
+    } while (true);
+    return (items: result.values.toList(), cached: cached);
+  }
 
   CollectionReference<StockMovement> get stockMovements => _firestore
       .collection('stockMovements')

@@ -1,13 +1,12 @@
 import 'package:material_ui/material_ui.dart';
-
 import '../../../core/theme/app_colors.dart';
 import '../../../core/widgets/cacao_seed_widget.dart';
-import '../../home/presentation/home_screen.dart';
-
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
-
-import '../../../data/users_repository.dart';
+import 'package:flutter/foundation.dart' show kIsWeb, defaultTargetPlatform, TargetPlatform;
+import '../../../core/staff_session.dart';
+import '../../../core/widgets/app_feedback.dart';
+import '../../home/presentation/home_screen.dart';
 
 /// SplashScreen & Login Screen.
 ///
@@ -19,14 +18,14 @@ import '../../../data/users_repository.dart';
 /// 2. Granular Control: AnimationController provides explicit control over start time,
 ///    timeline progression, and cleanup via dispose(), which is more reliable for multi-stage
 ///    onboarding animations than multiple disconnected ImplicitlyAnimated widgets.
-class SplashScreen extends StatefulWidget {
+class SplashScreen extends ConsumerStatefulWidget {
   const SplashScreen({super.key});
 
   @override
-  State<SplashScreen> createState() => _SplashScreenState();
+  ConsumerState<SplashScreen> createState() => _SplashScreenState();
 }
 
-class _SplashScreenState extends State<SplashScreen>
+class _SplashScreenState extends ConsumerState<SplashScreen>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
   late final Animation<double> _scaleAnimation;
@@ -34,11 +33,10 @@ class _SplashScreenState extends State<SplashScreen>
   late final Animation<double> _formFadeAnimation;
   late final Animation<Offset> _formSlideAnimation;
 
-  // Controllers for text inputs (non-validating dummy prototype)
-  final TextEditingController _emailController = TextEditingController();
-  final TextEditingController _passwordController = TextEditingController();
+  final _emailController = TextEditingController();
+  final _passwordController = TextEditingController();
+  bool _busy = false;
   bool _obscurePassword = true;
-  bool _signingIn = false;
 
   @override
   void initState() {
@@ -61,13 +59,15 @@ class _SplashScreenState extends State<SplashScreen>
     );
 
     // Seed slide animation: Moves the seed slightly upward
-    _slideSeedAnimation =
-        Tween<Offset>(begin: Offset.zero, end: const Offset(0, -0.06)).animate(
-          CurvedAnimation(
-            parent: _controller,
-            curve: const Interval(0.0, 0.57, curve: Curves.easeInOutCubic),
-          ),
-        );
+    _slideSeedAnimation = Tween<Offset>(
+      begin: Offset.zero,
+      end: const Offset(0, -0.06),
+    ).animate(
+      CurvedAnimation(
+        parent: _controller,
+        curve: const Interval(0.0, 0.57, curve: Curves.easeInOutCubic),
+      ),
+    );
 
     // Login Form fade-in: Starts as the seed finishes moving
     _formFadeAnimation = Tween<double>(begin: 0.0, end: 1.0).animate(
@@ -78,13 +78,15 @@ class _SplashScreenState extends State<SplashScreen>
     );
 
     // Login Form slide-up: Gently rises into position
-    _formSlideAnimation =
-        Tween<Offset>(begin: const Offset(0, 0.15), end: Offset.zero).animate(
-          CurvedAnimation(
-            parent: _controller,
-            curve: const Interval(0.45, 1.0, curve: Curves.easeOutCubic),
-          ),
-        );
+    _formSlideAnimation = Tween<Offset>(
+      begin: const Offset(0, 0.15),
+      end: Offset.zero,
+    ).animate(
+      CurvedAnimation(
+        parent: _controller,
+        curve: const Interval(0.45, 1.0, curve: Curves.easeOutCubic),
+      ),
+    );
 
     // Wait about 1 second on the large centered seed before animating
     _startAnimationWithDelay();
@@ -105,32 +107,38 @@ class _SplashScreenState extends State<SplashScreen>
     super.dispose();
   }
 
-  Future<void> _navigateToHome() async {
-    if (_signingIn) return;
-    setState(() => _signingIn = true);
-    try {
-      final credential = await FirebaseAuth.instance.signInWithEmailAndPassword(
-        email: _emailController.text.trim(),
-        password: _passwordController.text,
-      );
-      final profile = await UsersRepository(FirebaseFirestore.instance)
-          .getUser(credential.user!.uid);
-      if (profile == null) {
-        await FirebaseAuth.instance.signOut();
-        throw StateError('No staff profile exists for this account.');
-      }
-    } catch (error) {
-      await FirebaseAuth.instance.signOut();
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Sign in failed: $error')));
-      }
-      if (mounted) setState(() => _signingIn = false);
+  Future<void> _signIn() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) {
+      Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => const HomeScreen()));
       return;
     }
-    if (!mounted) return;
-    Navigator.of(context)
-        .pushReplacement(MaterialPageRoute(builder: (_) => const HomeScreen()));
+    if (_emailController.text.trim().isEmpty || _passwordController.text.isEmpty) {
+      appMessage('Enter your email address and password.');
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      await ref.read(authProvider).signInWithEmailAndPassword(
+        email: _emailController.text.trim(), password: _passwordController.text);
+    } catch (_) {
+      appMessage('Sign-in failed. Check your credentials and connection.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _resetPassword() async {
+    final email = _emailController.text.trim();
+    if (email.isEmpty) {
+      appMessage('Enter your email address first.');
+      return;
+    }
+    try {
+      await ref.read(authProvider).sendPasswordResetEmail(email: email);
+      appMessage('Password reset email sent.');
+    } on FirebaseAuthException catch (_) {
+      appMessage('Password reset failed. Check your email address and connection.');
+    }
   }
 
   @override
@@ -148,7 +156,9 @@ class _SplashScreenState extends State<SplashScreen>
             physics: const ClampingScrollPhysics(),
             padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 24),
             child: ConstrainedBox(
-              constraints: BoxConstraints(minHeight: screenSize.height * 0.85),
+              constraints: BoxConstraints(
+                minHeight: screenSize.height * 0.85,
+              ),
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
@@ -169,6 +179,7 @@ class _SplashScreenState extends State<SplashScreen>
                               fontWeight: FontWeight.w800,
                               letterSpacing: 3.0,
                               color: AppColors.primary,
+
                             ),
                           ),
                           const SizedBox(height: 4),
@@ -264,48 +275,11 @@ class _SplashScreenState extends State<SplashScreen>
                             Align(
                               alignment: Alignment.centerRight,
                               child: TextButton(
-                                onPressed: () async {
-                                  final email = _emailController.text.trim();
-                                  if (email.isEmpty) {
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      const SnackBar(
-                                        content: Text(
-                                          'Enter your email address first.',
-                                        ),
-                                      ),
-                                    );
-                                    return;
-                                  }
-                                  try {
-                                    await FirebaseAuth.instance
-                                        .sendPasswordResetEmail(email: email);
-                                    if (context.mounted) {
-                                      ScaffoldMessenger.of(context)
-                                          .showSnackBar(
-                                            const SnackBar(
-                                              content: Text(
-                                                'Password reset email sent.',
-                                              ),
-                                            ),
-                                          );
-                                    }
-                                  } catch (error) {
-                                    if (context.mounted) {
-                                      ScaffoldMessenger.of(
-                                        context,
-                                      ).showSnackBar(
-                                        SnackBar(
-                                          content: Text('Reset failed: $error'),
-                                        ),
-                                      );
-                                    }
-                                  }
-                                },
+                                onPressed: _resetPassword,
                                 style: TextButton.styleFrom(
                                   padding: EdgeInsets.zero,
                                   minimumSize: Size.zero,
-                                  tapTargetSize:
-                                      MaterialTapTargetSize.shrinkWrap,
+                                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                                 ),
                                 child: const Text(
                                   'Forgot password?',
@@ -322,7 +296,7 @@ class _SplashScreenState extends State<SplashScreen>
 
                             // Log In Button
                             ElevatedButton(
-                              onPressed: _signingIn ? null : _navigateToHome,
+                              onPressed: _busy ? null : _signIn,
                               child: const Row(
                                 mainAxisAlignment: MainAxisAlignment.center,
                                 children: [

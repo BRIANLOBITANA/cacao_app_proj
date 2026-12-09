@@ -1,0 +1,441 @@
+// Start Auth and Firestore emulators for demo-cacao-req before running on Android.
+import 'dart:convert';
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:cacao_app_prototype/core/staff_session.dart';
+import 'package:cacao_app_prototype/main.dart';
+import 'package:integration_test/integration_test.dart';
+import 'package:cacao_app_prototype/data/requisitions_repository.dart';
+import 'package:cacao_app_prototype/data/inventory_repository.dart';
+import 'package:cacao_app_prototype/data/users_repository.dart';
+import 'package:cacao_app_prototype/features/requisitions/requisition_number.dart';
+import 'package:cacao_app_prototype/features/requisitions/scan_capture_service.dart';
+import 'package:cacao_app_prototype/models/firestore_enums.dart';
+import 'package:cacao_app_prototype/models/requisition_item.dart';
+import 'package:cacao_app_prototype/models/assignment_receipt.dart';
+import 'package:cacao_app_prototype/models/consolidator.dart';
+import 'package:cacao_app_prototype/models/supplier.dart';
+
+const host = String.fromEnvironment('EMULATOR_HOST', defaultValue: '10.0.2.2');
+const project = 'demo-cacao-req';
+
+Future<void> seed(Map<String, Map<String, dynamic>> docs) async {
+  final client = HttpClient();
+  const root = 'projects/$project/databases/(default)/documents';
+  try {
+    final req = await client.postUrl(
+      Uri.parse('http://$host:8080/v1/$root:commit'),
+    );
+    req.headers.contentType = ContentType.json;
+    req.headers.set('Authorization', 'Bearer owner');
+    req.write(
+      jsonEncode({
+        'writes': [
+          for (final entry in docs.entries)
+            {
+              'update': {'name': '$root/${entry.key}', 'fields': entry.value},
+            },
+        ],
+      }),
+    );
+    final response = await req.close();
+    final message = await utf8.decoder.bind(response).join();
+    expect(response.statusCode, 200, reason: message);
+  } finally {
+    client.close();
+  }
+}
+
+Map<String, String> str(String v) => {'stringValue': v};
+Map<String, String> integer(int v) => {'integerValue': v.toString()};
+
+void main() {
+  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  testWidgets(
+    'SQLite numbering survives restart and offline draft, edit and submit sync atomically',
+    (tester) async {
+      final app = await Firebase.initializeApp(
+        name: 'req-test',
+        options: const FirebaseOptions(
+          apiKey: 'demo-api-key',
+          appId: '1:123456789:android:abc123',
+          messagingSenderId: '123456789',
+          projectId: project,
+        ),
+      );
+      final auth = FirebaseAuth.instanceFor(app: app);
+      await auth.useAuthEmulator(host, 9099, automaticHostMapping: false);
+      final db = FirebaseFirestore.instanceFor(app: app);
+      db.useFirestoreEmulator(host, 8080, automaticHostMapping: false);
+      final stamp = DateTime.now().microsecondsSinceEpoch.toString();
+      final email = 'officer-$stamp@example.test';
+      final user = (await auth.createUserWithEmailAndPassword(
+        email: email,
+        password: 'local-test-123',
+      )).user!;
+      final time = {'timestampValue': DateTime.now().toUtc().toIso8601String()};
+      final legacy = 'legacy-$stamp';
+      await seed({
+        'users/${user.uid}': {
+          'role': str('procurement_officer'),
+          'name': str('Test buyer'),
+          'email': str(email),
+          'username': str('buyer'),
+          'createdAt': time,
+        },
+        'requisitions/$legacy': {
+          'requisitionNo': str(legacy),
+          'triggerType': str('weekly_schedule'),
+          'preparedBy': str(user.uid),
+          'preparedByName': str('Test buyer'),
+          'status': str('draft'),
+          'notes': str(''),
+          'createdAt': time,
+        },
+        for (var i = 0; i < 53; i++)
+          'requisitions/$legacy/items/line$i': {
+            'itemId': str('stock$i'),
+            'itemName': str('Item $i'),
+            'quantityRequested': integer(1),
+            'estimatedUnitPrice': integer(101),
+          },
+        for (var i = 0; i < 53; i++)
+          'inventoryItems/android-stock$i': {
+            'name': str('Android stock ${i.toString().padLeft(2, '0')}'),
+            'category': str('packaging'),
+            'variant': str('sticker'),
+            'sizeG': {'nullValue': null},
+            'unit': str('pcs'),
+            'quantityOnHand': integer(i == 52 ? 1 : 3),
+            'reorderLevel': integer(1),
+          },
+      });
+      final repo = RequisitionsRepository(db);
+      final users = UsersRepository(db);
+      final actor = (await users.getUser(user.uid))!;
+      final legacyHeader = (await repo.getRequisition(legacy))!;
+      expect((await repo.loadComplete(legacyHeader)).lines.length, 53);
+      final inventory = await InventoryRepository(db).loadCatalog();
+      expect(
+        inventory.items.any(
+          (i) =>
+              i.id == 'android-stock52' && i.quantityOnHand <= i.reorderLevel,
+        ),
+        isTrue,
+      );
+      final dir = await Directory.systemTemp.createTemp('requisition-test');
+      final numbers = RequisitionNumbers(
+        (code) => repo.claimDeviceCode(code, user.uid),
+        databaseDirectory: dir.path,
+      );
+      await numbers.prepare();
+      final initial = await Future.wait(
+        List.generate(5, (_) => numbers.next()),
+      );
+      expect(initial.toSet().length, 5);
+      await numbers.close();
+      await db.disableNetwork();
+      final reopened = RequisitionNumbers(
+        (_) => throw StateError('Offline registration attempted'),
+        databaseDirectory: dir.path,
+      );
+      final number = await reopened.next();
+      expect(number.split('-')[1], initial.first.split('-')[1]);
+      expect(number.endsWith('-0006'), isTrue);
+      await reopened.close();
+      final lines = List.generate(
+        53,
+        (i) => RequisitionItem(
+          id: 'line$i',
+          itemId: 'stock$i',
+          itemName: 'Item $i',
+          quantityRequested: i + 1,
+          estimatedUnitPrice: 123,
+        ),
+      );
+      final create = repo.createDraft(
+        number: number,
+        actor: actor,
+        trigger: RequisitionTriggerType.urgentRequest,
+        notes: 'Initial',
+        lines: lines,
+      );
+      final pending = await repo
+          .watchList(RequisitionStatus.draft)
+          .firstWhere(
+            (rows) => rows.any((r) => r.requisition.id == number && r.pending),
+          );
+      final header = pending
+          .firstWhere((r) => r.requisition.id == number)
+          .requisition;
+      final draft = await repo.loadComplete(header);
+      expect(draft.lines.length, 53);
+      final edited = [
+        ...lines.skip(1),
+        const RequisitionItem(
+          id: 'added',
+          itemId: 'extra',
+          itemName: 'Extra',
+          quantityRequested: 2,
+          estimatedUnitPrice: 456,
+        ),
+      ];
+      final edit = repo.editDraft(
+        draft,
+        actor,
+        header.triggerType,
+        'Updated',
+        edited,
+      );
+      final updated = await repo
+          .watchEntry(number)
+          .where((e) => e?.requisition.revision == 2)
+          .first;
+      final ready = await repo.loadComplete(updated!.requisition);
+      final submit = repo.submit(ready, actor);
+      final local = await repo
+          .watchEntry(number)
+          .where((e) => e?.requisition.status == RequisitionStatus.submitted)
+          .first;
+      expect(local!.pending, isTrue);
+      await db.enableNetwork();
+      await Future.wait([create, edit, submit]);
+      final confirmed = await repo
+          .watchEntry(number)
+          .where((e) => e != null && !e.pending)
+          .first;
+      expect(confirmed!.requisition.status, RequisitionStatus.submitted);
+      expect(confirmed.requisition.notes, 'Updated');
+      final stored = await repo.loadComplete(confirmed.requisition);
+      expect(stored.lines.map((l) => l.id), edited.map((l) => l.id));
+      expect(await repo.getItem(number, 'line0'), isNull);
+      final logs = await users.activityLogs
+          .where('entityId', isEqualTo: number)
+          .get();
+      expect(logs.docs.map((doc) => doc.data().action).toSet(), {
+        'create',
+        'submit',
+      });
+      final picture = ui.PictureRecorder();
+      final canvas = ui.Canvas(picture);
+      canvas.drawRect(
+        const ui.Rect.fromLTWH(0, 0, 100, 100),
+        ui.Paint()..color = const ui.Color(0xff775533),
+      );
+      final image = await picture.endRecording().toImage(100, 100);
+      final png = await image.toByteData(format: ui.ImageByteFormat.png);
+      final source = File('${dir.path}/review-page.png');
+      await source.writeAsBytes(png!.buffer.asUint8List());
+      final compressed = await ScanCaptureService.compressPage(source.path);
+      expect(compressed.length, lessThanOrEqualTo(400000));
+      expect(compressed.take(2), [255, 216]);
+      await db.disableNetwork();
+      final approved = repo.recordDecision(
+        confirmed.requisition,
+        actor,
+        decision: ReviewDecision.approved,
+        reviewerName: 'Paper manager',
+        decidedAt: DateTime.now(),
+        remarks: 'Signed on paper',
+        pages: [compressed, compressed],
+      );
+      final localApproval = await repo
+          .watchEntry(number)
+          .firstWhere(
+            (entry) => entry?.requisition.status == RequisitionStatus.approved,
+          );
+      expect(localApproval!.pending, isTrue);
+      await db.enableNetwork();
+      await approved;
+      final review = await repo.getReview(number, 'round-4');
+      expect(review?.scanIds.length, 2);
+      final firstPage = await repo.getScan(review!.scanIds.first);
+      expect(firstPage?.page, 1);
+      await seed({
+        'consolidators/android-c1': {
+          'name': str('Test consolidator'),
+          'isActive': {'booleanValue': true},
+        },
+      });
+      final approvedHeader = (await repo.getRequisition(number))!;
+      const consolidator = Consolidator(
+        id: 'android-c1',
+        name: 'Test consolidator',
+        isActive: true,
+      );
+      const supplier = Supplier(
+        id: 'walkin',
+        name: 'Walk-in market',
+        isRegular: false,
+      );
+      await db.disableNetwork();
+      final assign = repo.assign(approvedHeader, actor, consolidator, supplier);
+      final assignedHeader =
+          (await repo
+                  .watchEntry(number)
+                  .firstWhere((entry) => entry?.requisition.revision == 5))!
+              .requisition;
+      final assignment = (await repo.loadAssignments(assignedHeader)).single;
+      final cash = repo.issueCash(
+        number,
+        assignment,
+        supplier,
+        actor,
+        amountIssued: 1000,
+        issuedByName: 'Paper cashier',
+      );
+      final issued = await repo
+          .assignments(number)
+          .doc(assignment.id)
+          .snapshots()
+          .map((doc) => doc.data())
+          .firstWhere((value) => value?.status == AssignmentStatus.issued);
+      final receiptWrite = repo.addReceipts(
+        number,
+        issued!,
+        receiptNo: 'OR-ANDROID',
+        lines: const [
+          AssignmentReceipt(
+            id: '',
+            receiptNo: '',
+            itemId: 'android-stock0',
+            itemName: 'Android stock 00',
+            quantity: 5,
+            unitPrice: 100,
+          ),
+          AssignmentReceipt(
+            id: '',
+            receiptNo: '',
+            itemId: 'android-stock1',
+            itemName: 'Android stock 01',
+            quantity: 2,
+            unitPrice: 150,
+          ),
+        ],
+      );
+      final withReceipts = await repo
+          .assignments(number)
+          .doc(assignment.id)
+          .snapshots()
+          .map((doc) => doc.data())
+          .firstWhere((value) => value?.receiptIds?.length == 2);
+      final purchase = repo.markPurchased(assignedHeader, actor);
+      final purchased =
+          (await repo
+                  .watchEntry(number)
+                  .firstWhere(
+                    (entry) =>
+                        entry?.requisition.status ==
+                        RequisitionStatus.purchased,
+                  ))!
+              .requisition;
+      final reconcile = repo.reconcile(
+        purchased,
+        withReceipts!,
+        actor,
+        amountReturned: 200,
+        reconciledByName: 'Paper cashier',
+      );
+      final localReconcile = await repo
+          .watchEntry(number)
+          .firstWhere(
+            (entry) =>
+                entry?.requisition.status == RequisitionStatus.reconciled,
+          );
+      expect(localReconcile!.pending, isTrue);
+      await db.enableNetwork();
+      await Future.wait([assign, cash, receiptWrite, purchase, reconcile]);
+      final finalHeader = (await repo.getRequisition(number))!;
+      expect(finalHeader.status, RequisitionStatus.reconciled);
+      expect(finalHeader.openAssignmentCount, 0);
+      expect(
+        (await InventoryRepository(db).getInventoryItem('android-stock0'))!
+            .quantityOnHand,
+        8,
+      );
+      expect(
+        (await InventoryRepository(db).getInventoryItem('android-stock1'))!
+            .quantityOnHand,
+        5,
+      );
+      expect(
+        (await InventoryRepository(db).stockMovements
+                .doc(
+                  'purchase_${assignment.id}_${withReceipts.receiptIds!.first}',
+                )
+                .get())
+            .exists,
+        isTrue,
+      );
+      await expectLater(
+        repo.reconcile(
+          finalHeader,
+          withReceipts,
+          actor,
+          amountReturned: 200,
+          reconciledByName: 'Again',
+        ),
+        throwsStateError,
+      );
+      final competing = repo.recordDecision(
+        confirmed.requisition,
+        actor,
+        decision: ReviewDecision.denied,
+        reviewerName: 'Other manager',
+        decidedAt: DateTime.now(),
+        remarks: '',
+        pages: [],
+      );
+      await expectLater(competing, throwsA(isA<FirebaseException>()));
+      await dir.delete(recursive: true);
+
+      // Exercise the same session gate and dashboard route used on a staff device.
+      await auth.signOut();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            authProvider.overrideWithValue(auth),
+            firestoreProvider.overrideWithValue(db),
+          ],
+          child: const CacaoApp(),
+        ),
+      );
+      Future<void> waitFor(Finder finder) async {
+        final deadline = DateTime.now().add(const Duration(seconds: 30));
+        while (finder.evaluate().isEmpty && DateTime.now().isBefore(deadline)) {
+          await tester.pump(const Duration(milliseconds: 150));
+        }
+        expect(finder, findsWidgets);
+      }
+
+      final login = find.widgetWithText(ElevatedButton, 'Log in');
+      await waitFor(login);
+      await tester.pump(const Duration(seconds: 4));
+      await tester.enterText(find.byType(TextField).first, email);
+      await tester.enterText(find.byType(TextField).last, 'local-test-123');
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(login);
+      await tester.tap(login);
+      final cabinet = find.text('Requisitions');
+      await waitFor(cabinet);
+      await tester.ensureVisible(cabinet);
+      await tester.tap(cabinet);
+      await waitFor(find.text(number));
+      await tester.tap(find.text(number));
+      await waitFor(find.text('Notes: Updated'));
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(find.text('Save/share as PDF'), 500);
+      expect(find.text('Print'), findsOneWidget);
+      expect(find.text('Edit draft'), findsNothing);
+    },
+    timeout: const Timeout(Duration(minutes: 6)),
+  );
+}

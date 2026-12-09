@@ -9,17 +9,18 @@ import '../data/suppliers_repository.dart';
 ///
 /// Screens read this through [AppScope] and never touch Firestore directly.
 class AppServices {
-  AppServices({required FirebaseFirestore firestore, required FirebaseAuth auth})
-    : quality = QualityRepository(firestore),
-      suppliers = SuppliersRepository(firestore),
-      _auth = auth;
+  AppServices({
+    required FirebaseFirestore firestore,
+    required this.auth,
+  }) : quality = QualityRepository(firestore),
+       suppliers = SuppliersRepository(firestore);
 
   final QualityRepository quality;
   final SuppliersRepository suppliers;
-  final FirebaseAuth _auth;
+  final FirebaseAuth auth;
 
   /// The uid of the signed-in staff member, or null when logged out.
-  String? get currentUserId => _auth.currentUser?.uid;
+  String? get currentUserId => auth.currentUser?.uid;
 }
 
 /// Provides [AppServices] to the widget tree. Without Firebase (tests, other

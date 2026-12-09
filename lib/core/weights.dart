@@ -1,5 +1,5 @@
-/// Weight helpers. Storage is always integer grams; kilograms only exist as
-/// text in the UI, and no doubles are used to convert between the two.
+// Weight helpers. Storage is always integer grams; kilograms only exist as
+// text in the UI, and no doubles are used to convert between the two.
 
 enum InspectionWeightError {
   totalRequired,

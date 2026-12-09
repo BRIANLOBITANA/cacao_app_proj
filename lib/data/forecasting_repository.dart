@@ -16,9 +16,65 @@ class ForecastingRepository {
         toFirestore: (value, _) => value.toFirestore(),
       );
 
+  /// Saves a new observation. Reuse the same record when retrying a save.
+  Future<void> createHarvestRecord(HarvestRecord record) async {
+    if (record.id.trim().isEmpty || record.id.contains('/')) {
+      throw ArgumentError.value(record.id, 'id', 'Expected a document ID.');
+    }
+    if (!RegExp(r'^[0-9]{4}-(0[1-9]|1[0-2])$').hasMatch(record.periodMonth)) {
+      throw ArgumentError.value(
+        record.periodMonth,
+        'periodMonth',
+        'Use YYYY-MM.',
+      );
+    }
+    if (record.weightG < 0) {
+      throw ArgumentError.value(
+        record.weightG,
+        'weightG',
+        'Use zero or more grams.',
+      );
+    }
+    if (record.recordedBy.trim().isEmpty) {
+      throw ArgumentError.value(
+        record.recordedBy,
+        'recordedBy',
+        'Expected a staff UID.',
+      );
+    }
+    final supplierId = record.supplierId;
+    if (supplierId != null && supplierId.trim().isEmpty) {
+      throw ArgumentError.value(supplierId, 'supplierId', 'Expected a supplier ID.');
+    }
+
+    final reference = harvestRecords.doc(record.id);
+    await _firestore.runTransaction((transaction) async {
+      final existing = (await transaction.get(reference)).data();
+      if (existing == null) {
+        transaction.set(reference, record);
+        return;
+      }
+      if (existing.periodMonth != record.periodMonth ||
+          existing.weightG != record.weightG ||
+          existing.supplierId != supplierId ||
+          existing.recordedBy != record.recordedBy ||
+          existing.recordedAt != record.recordedAt) {
+        throw StateError('A different harvest record already uses ${record.id}.');
+      }
+    });
+  }
+
   Future<HarvestRecord?> getHarvestRecord(String harvestRecordId) async {
     final snapshot = await harvestRecords.doc(harvestRecordId).get();
     return snapshot.data();
+  }
+
+  /// Reads the full server history so a partial cache cannot skew forecasts.
+  Future<List<HarvestRecord>> getHarvestHistory() async {
+    final snapshot = await harvestRecords.get(
+      const GetOptions(source: Source.server),
+    );
+    return snapshot.docs.map((doc) => doc.data()).toList();
   }
 
   Stream<List<HarvestRecord>> watchHarvestRecords({int limit = 50}) =>

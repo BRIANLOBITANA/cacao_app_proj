@@ -1,9 +1,11 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:material_ui/material_ui.dart';
 
 import 'firebase_options.dart';
+import 'core/app_services.dart';
 import 'core/theme/app_theme.dart';
 import 'features/splash/presentation/splash_screen.dart';
 import 'features/home/presentation/home_screen.dart';
@@ -19,14 +21,19 @@ import 'features/forecast/presentation/forecast_screen.dart';
 /// is immutable and does not require mutable internal state.
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  AppServices? services;
   if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
     await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
     FirebaseFirestore.instance.settings = const Settings(
       persistenceEnabled: true,
       cacheSizeBytes: Settings.CACHE_SIZE_UNLIMITED,
     );
+    services = AppServices(
+      firestore: FirebaseFirestore.instance,
+      auth: FirebaseAuth.instance,
+    );
   }
-  runApp(const CacaoApp());
+  runApp(CacaoApp(services: services));
 }
 
 /// The root widget of the Cacao Cooperative Prototype application.
@@ -35,10 +42,17 @@ Future<void> main() async {
 /// MaterialApp wraps a number of widgets that are commonly required for Material
 /// design applications (Navigator, Theme, Localizations, etc.).
 class CacaoApp extends StatelessWidget {
-  const CacaoApp({super.key});
+  const CacaoApp({super.key, this.services});
+
+  /// Supplier Quality repositories. Null when Firebase is not initialized.
+  final AppServices? services;
 
   @override
   Widget build(BuildContext context) {
+    return AppScope(services: services, child: _buildApp());
+  }
+
+  Widget _buildApp() {
     return MaterialApp(
       title: 'Cacao Origin',
       debugShowCheckedModeBanner: false,

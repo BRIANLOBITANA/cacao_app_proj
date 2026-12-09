@@ -3,6 +3,9 @@
 // StockMovement stores itemId, itemName, userId, type, quantity, reason,
 // optional receiptPath and createdAt. FermentationBatch stores the existing
 // timing, weight, status and optional completion fields in the Dart model.
+// forecasts/{YYYY-MM} stores supply in nonnegative integer grams, a
+// calculated/manual source, and a server-generated timestamp. Demand, season,
+// actual supply, and manual adjustment details may be absent or null.
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -57,6 +60,53 @@ service cloud.firestore {
         && (!('finalWeightG' in data) || data.finalWeightG == null || (data.finalWeightG is int && data.finalWeightG > 0))
         && (!('completedAt' in data) || data.completedAt == null || data.completedAt is timestamp)
         && (!('stockMovementId' in data) || data.stockMovementId == null || (data.stockMovementId is string && data.stockMovementId.size() <= 128));
+    }
+    function validForecastGrams(value) {
+      return value is int && value >= 0;
+    }
+    function validForecastMonth(month) {
+      return month.matches('^[0-9]{4}-(0[1-9]|1[0-2])$')
+        && !month.matches('^0000-.*$');
+    }
+    function validForecast(data) {
+      let baseline = data.get('calculatedSupplyG', null);
+      let demand = data.get('expectedDemandG', null);
+      let actual = data.get('actualSupplyG', null);
+      return validForecastGrams(data.predictedSupplyG)
+        && data.source in ['calculated', 'manual']
+        && data.generatedAt is timestamp
+        && (baseline == null || validForecastGrams(baseline))
+        && (demand == null || validForecastGrams(demand))
+        && (actual == null || validForecastGrams(actual))
+        && data.get('seasonType', null) in [null, 'lean', 'normal', 'peak'];
+    }
+    function validCalculatedForecastCreate(data) {
+      return data.keys().hasOnly(['calculatedSupplyG', 'predictedSupplyG', 'source',
+          'generatedAt', 'expectedDemandG', 'seasonType'])
+        && data.source == 'calculated'
+        && data.get('calculatedSupplyG', null) == data.predictedSupplyG
+        && data.generatedAt == request.time
+        && data.get('expectedDemandG', null) == null
+        && data.get('seasonType', null) == null;
+    }
+    function validForecastRecalculation(before, after) {
+      let changed = after.diff(before).affectedKeys();
+      return before.source == after.source
+        && validForecastGrams(after.get('calculatedSupplyG', null))
+        && ((after.source == 'calculated'
+            && changed.hasOnly(['calculatedSupplyG', 'predictedSupplyG'])
+            && after.predictedSupplyG == after.calculatedSupplyG)
+          || (after.source == 'manual' && changed.hasOnly(['calculatedSupplyG'])));
+    }
+    function validManualForecastOverride(before, after) {
+      let note = after.get('adjustmentNote', null);
+      let adjustedBy = after.get('adjustedBy', null);
+      return before.source in ['calculated', 'manual']
+        && after.source == 'manual'
+        && after.diff(before).affectedKeys().hasOnly([
+          'predictedSupplyG', 'source', 'adjustedBy', 'adjustmentNote'])
+        && adjustedBy is string && adjustedBy.size() <= 128 && isOwner(adjustedBy)
+        && (note == null || (note is string && note.size() <= 250));
     }
     match /users/{userId} {
       allow read: if isStaff();
@@ -114,8 +164,20 @@ service cloud.firestore {
         && getAfter(movementPath(request.resource.data.stockMovementId)).data.reason == 'Fermentation batch ' + id
         && getAfter(movementPath(request.resource.data.stockMovementId)).data.quantity == request.resource.data.finalWeightG;
     }
+    match /forecasts/{month} {
+      allow read: if isStaff();
+      allow create: if isStaff() && validForecastMonth(month)
+        && validForecast(request.resource.data)
+        && validCalculatedForecastCreate(request.resource.data);
+      allow update: if isStaff() && validForecastMonth(month)
+        && validForecast(request.resource.data)
+        && (validForecastRecalculation(resource.data, request.resource.data)
+          || (isAdmin() && validManualForecastOverride(resource.data, request.resource.data)));
+    }
     match /{collection}/{document=**} {
-      allow read, write: if !(collection in ['users', 'settings', 'usernames', 'activityLogs',
+      // An overlapping allow would bypass the forecast field and role checks.
+      allow read, write: if collection != 'forecasts'
+        && !(collection in ['users', 'settings', 'usernames', 'activityLogs',
         'inventoryItems', 'stockMovements', 'fermentationBatches']) && isStaff();
     }
   }

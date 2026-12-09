@@ -1,4 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 
 import '../models/firestore_enums.dart';
 import '../models/forecast.dart';
@@ -6,6 +7,7 @@ import '../models/harvest_record.dart';
 import '../models/stockpile_alert.dart';
 
 enum ForecastBaselineUpdate {
+  created,
   updated,
   unchanged,
   missingBaseline,
@@ -13,9 +15,10 @@ enum ForecastBaselineUpdate {
 }
 
 class ForecastingRepository {
-  const ForecastingRepository(this._firestore);
+  const ForecastingRepository(this._firestore, {this._auth});
 
   final FirebaseFirestore _firestore;
+  final FirebaseAuth? _auth;
 
   CollectionReference<HarvestRecord> get harvestRecords => _firestore
       .collection('harvestRecords')
@@ -92,9 +95,11 @@ class ForecastingRepository {
           .snapshots()
           .map((snapshot) => snapshot.docs.map((doc) => doc.data()).toList());
 
-  CollectionReference<Forecast> get forecasts => _firestore
-      .collection('forecasts')
-      .withConverter<Forecast>(
+  CollectionReference<Map<String, dynamic>> get _forecastDocuments =>
+      _firestore.collection('forecasts');
+
+  CollectionReference<Forecast> get forecasts =>
+      _forecastDocuments.withConverter<Forecast>(
         fromFirestore: Forecast.fromFirestore,
         toFirestore: (value, _) => value.toFirestore(),
       );
@@ -109,12 +114,28 @@ class ForecastingRepository {
   Future<ForecastBaselineUpdate> updateExistingForecastBaseline({
     required String periodMonth,
     required int? calculatedSupplyG,
+  }) => _persistForecastBaseline(
+    periodMonth: periodMonth,
+    calculatedSupplyG: calculatedSupplyG,
+    createIfMissing: false,
+  );
+
+  /// Creates or recalculates the forecast for one calendar month.
+  Future<ForecastBaselineUpdate> saveCalculatedForecast({
+    required String periodMonth,
+    required int? calculatedSupplyG,
+  }) => _persistForecastBaseline(
+    periodMonth: periodMonth,
+    calculatedSupplyG: calculatedSupplyG,
+    createIfMissing: true,
+  );
+
+  Future<ForecastBaselineUpdate> _persistForecastBaseline({
+    required String periodMonth,
+    required int? calculatedSupplyG,
+    required bool createIfMissing,
   }) async {
-    if (periodMonth.length != 7 ||
-        periodMonth.startsWith('0000') ||
-        !RegExp(r'^[0-9]{4}-(0[1-9]|1[0-2])$').hasMatch(periodMonth)) {
-      throw ArgumentError.value(periodMonth, 'periodMonth', 'Use YYYY-MM.');
-    }
+    _validateForecastMonth(periodMonth);
     if (calculatedSupplyG == null) {
       return ForecastBaselineUpdate.missingBaseline;
     }
@@ -129,7 +150,16 @@ class ForecastingRepository {
     final reference = forecasts.doc(periodMonth);
     return _firestore.runTransaction((transaction) async {
       final existing = (await transaction.get(reference)).data();
-      if (existing == null) return ForecastBaselineUpdate.missingDocument;
+      if (existing == null) {
+        if (!createIfMissing) return ForecastBaselineUpdate.missingDocument;
+        transaction.set(_forecastDocuments.doc(periodMonth), {
+          'calculatedSupplyG': calculatedSupplyG,
+          'predictedSupplyG': calculatedSupplyG,
+          'source': ForecastSource.calculated.wireValue,
+          'generatedAt': FieldValue.serverTimestamp(),
+        });
+        return ForecastBaselineUpdate.created;
+      }
 
       final patch = <String, int>{
         if (existing.calculatedSupplyG != calculatedSupplyG)
@@ -143,6 +173,55 @@ class ForecastingRepository {
       transaction.update(reference, patch);
       return ForecastBaselineUpdate.updated;
     });
+  }
+
+  /// Sets a manual prediction on an existing forecast. Rules authorize the admin.
+  /// A null note clears the note from the previous adjustment.
+  Future<void> setManualForecastPrediction({
+    required String periodMonth,
+    required int predictedSupplyG,
+    String? adjustmentNote,
+  }) async {
+    _validateForecastMonth(periodMonth);
+    if (predictedSupplyG < 0) {
+      throw ArgumentError.value(
+        predictedSupplyG,
+        'predictedSupplyG',
+        'Use zero or more grams.',
+      );
+    }
+    if (adjustmentNote != null && adjustmentNote.length > 250) {
+      throw ArgumentError(
+        'The adjustment note must be at most 250 characters.',
+      );
+    }
+    final uid = (_auth ?? FirebaseAuth.instanceFor(app: _firestore.app))
+        .currentUser
+        ?.uid;
+    if (uid == null) throw StateError('Sign in to set a manual prediction.');
+
+    final reference = forecasts.doc(periodMonth);
+    await _firestore.runTransaction((transaction) async {
+      final existing = (await transaction.get(reference)).data();
+      if (existing == null) {
+        throw StateError('No forecast exists for $periodMonth.');
+      }
+
+      transaction.update(reference, {
+        'predictedSupplyG': predictedSupplyG,
+        'source': ForecastSource.manual.wireValue,
+        'adjustedBy': uid,
+        'adjustmentNote': adjustmentNote,
+      });
+    });
+  }
+
+  static void _validateForecastMonth(String periodMonth) {
+    if (periodMonth.length != 7 ||
+        periodMonth.startsWith('0000') ||
+        !RegExp(r'^[0-9]{4}-(0[1-9]|1[0-2])$').hasMatch(periodMonth)) {
+      throw ArgumentError.value(periodMonth, 'periodMonth', 'Use YYYY-MM.');
+    }
   }
 
   Stream<List<Forecast>> watchForecasts({int limit = 50}) => forecasts

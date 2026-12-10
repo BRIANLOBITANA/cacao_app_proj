@@ -12,7 +12,13 @@ final _save = find.widgetWithText(FilledButton, 'Save');
 void main() {
   testWidgets('opens harvest entry from Harvest Outlook', (tester) async {
     await tester.pumpWidget(
-      MaterialApp(home: ForecastScreen(loadHistory: () async => [])),
+      MaterialApp(
+        home: ForecastScreen(
+          loadHistory: () async => [],
+          loadStoredForecast: (_) async => null,
+          loadStaffProfile: () async => null,
+        ),
+      ),
     );
     await tester.pumpAndSettle();
 

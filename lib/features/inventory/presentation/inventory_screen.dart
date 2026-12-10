@@ -2,8 +2,10 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/theme/app_colors.dart';
+import '../../../core/staff_session.dart';
 import '../../../data/inventory_repository.dart';
 import '../../../data/users_repository.dart';
 import '../../../models/fermentation_batch.dart';
@@ -30,10 +32,13 @@ Color statusColor(InventoryItem item) => item.quantityOnHand == 0
 void open(BuildContext context, Widget screen) =>
     Navigator.push(context, MaterialPageRoute(builder: (_) => screen));
 
-class InventoryScreen extends StatelessWidget {
+class InventoryScreen extends ConsumerWidget {
   const InventoryScreen({super.key});
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final coOpName =
+        ref.watch(staffProvider).value?.displayCoOpName ??
+        'San Pedro Cacao Co-op';
     const groups = [
       (
         'BEANS',
@@ -106,13 +111,15 @@ class InventoryScreen extends StatelessWidget {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Column(
+        title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Manage Inventory'),
+            const Text('Manage Inventory'),
             Text(
-              'Cabinet · San Pedro Cacao Co-op',
-              style: TextStyle(fontSize: 12),
+              'Cabinet · $coOpName',
+              style: const TextStyle(fontSize: 12),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
             ),
           ],
         ),
@@ -1300,6 +1307,7 @@ class _AddItemScreenState extends State<AddItemScreen> {
                         quantityOnHand: 0,
                         reorderLevel: level.round(),
                       ),
+                      userId: uid,
                     );
                     if (context.mounted) Navigator.pop(context);
                   } catch (error) {
@@ -1377,6 +1385,8 @@ class _ReorderScreenState extends State<ReorderScreen> {
                     await inventory.updateReorderLevel(
                       widget.item.id,
                       amount.round(),
+                      itemName: widget.item.name,
+                      userId: uid,
                     );
                     if (context.mounted) Navigator.pop(context);
                   } catch (error) {

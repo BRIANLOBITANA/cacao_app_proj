@@ -5,6 +5,8 @@ import '../models/inventory_item.dart';
 import '../models/stock_movement.dart';
 import '../models/assignment_receipt.dart';
 import '../models/firestore_enums.dart';
+import 'activity_log_service.dart';
+import 'alerts_repository.dart';
 
 class InventoryRepository {
   const InventoryRepository(this._firestore);
@@ -82,7 +84,7 @@ class InventoryRepository {
       .snapshots()
       .map((snapshot) => snapshot.docs.map((doc) => doc.data()).toList());
 
-  Future<void> createItem(InventoryItem item) async {
+  Future<void> createItem(InventoryItem item, {String? userId}) async {
     if (item.id.trim().isEmpty ||
         item.quantityOnHand != 0 ||
         item.reorderLevel < 0) {
@@ -94,12 +96,40 @@ class InventoryRepository {
         throw StateError('This item code is already in use.');
       }
       transaction.set(reference, item);
+      if (userId != null && userId.isNotEmpty) {
+        ActivityLogService(_firestore).addToTransaction(
+          transaction,
+          userId: userId,
+          action: 'create',
+          entityType: 'inventoryItem',
+          entityId: item.id,
+          description: 'Added inventory item ${item.name} (${item.id}).',
+        );
+      }
     });
   }
 
-  Future<void> updateReorderLevel(String id, int level) async {
+  Future<void> updateReorderLevel(
+    String id,
+    int level, {
+    String? itemName,
+    String? userId,
+  }) async {
     if (level < 0) throw ArgumentError('Reorder point cannot be negative.');
-    await inventoryItems.doc(id).update({'reorderLevel': level});
+    final batch = _firestore.batch();
+    batch.update(inventoryItems.doc(id), {'reorderLevel': level});
+    if (userId != null && userId.isNotEmpty) {
+      ActivityLogService(_firestore).addToBatch(
+        batch,
+        userId: userId,
+        action: 'update',
+        entityType: 'inventoryItem',
+        entityId: id,
+        description:
+            'Updated reorder point for ${itemName ?? id} to $level.',
+      );
+    }
+    await batch.commit();
   }
 
   Future<String> recordMovement({
@@ -117,6 +147,8 @@ class InventoryRepository {
     }
     final movement = stockMovements.doc();
     final delta = type == StockMovementType.stockIn ? quantity : -quantity;
+    final newQuantity = item.quantityOnHand + delta;
+    final now = Timestamp.now();
     final batch = _firestore.batch();
     batch.set(
       movement,
@@ -128,13 +160,36 @@ class InventoryRepository {
         type: type,
         quantity: quantity,
         reason: reason.trim(),
-        createdAt: Timestamp.now(),
+        createdAt: now,
       ),
     );
     batch.update(inventoryItems.doc(item.id), {
       'quantityOnHand': FieldValue.increment(delta),
       'lastMovementId': movement.id,
     });
+    ActivityLogService(_firestore).addToBatch(
+      batch,
+      userId: userId,
+      action: type == StockMovementType.stockIn ? 'stock_in' : 'stock_out',
+      entityType: 'inventoryItem',
+      entityId: item.id,
+      description:
+          '${type == StockMovementType.stockIn ? 'Received' : 'Dispatched'} ${_formatQty(quantity, item.unit)} of ${item.name} (${reason.trim()}).',
+      createdAt: now,
+    );
+    if (newQuantity <= item.reorderLevel) {
+      AlertsRepository(_firestore).addToBatch(
+        batch,
+        userId: userId,
+        type: AlertType.lowStock,
+        title: newQuantity == 0 ? 'Out of stock: ${item.name}' : 'Low stock: ${item.name}',
+        message:
+            '${item.name} is at ${_formatQty(newQuantity, item.unit)} (reorder level ${_formatQty(item.reorderLevel, item.unit)}).',
+        targetType: 'inventoryItem',
+        targetId: item.id,
+        createdAt: now,
+      );
+    }
     await batch.commit();
     return movement.id;
   }
@@ -154,6 +209,7 @@ class InventoryRepository {
       }
       final delta = countedQuantity - current.quantityOnHand;
       if (delta == 0) return;
+      final now = Timestamp.now();
       final movement = stockMovements.doc();
       transaction.set(
         movement,
@@ -167,13 +223,41 @@ class InventoryRepository {
               : StockMovementType.stockOut,
           quantity: delta.abs(),
           reason: 'Physical count',
-          createdAt: Timestamp.now(),
+          createdAt: now,
         ),
       );
       transaction.update(reference, {
         'quantityOnHand': countedQuantity,
         'lastMovementId': movement.id,
       });
+      ActivityLogService(_firestore).addToTransaction(
+        transaction,
+        userId: userId,
+        action: 'reconcile',
+        entityType: 'inventoryItem',
+        entityId: item.id,
+        description:
+            'Reconciled ${item.name} physical count to ${_formatQty(countedQuantity, item.unit)}.',
+        createdAt: now,
+      );
+      if (countedQuantity <= current.reorderLevel) {
+        final alert = AlertsRepository(_firestore).buildAlert(
+          userId: userId,
+          type: AlertType.lowStock,
+          title: countedQuantity == 0
+              ? 'Out of stock: ${item.name}'
+              : 'Low stock: ${item.name}',
+          message:
+              'Physical count left ${item.name} at ${_formatQty(countedQuantity, item.unit)}.',
+          targetType: 'inventoryItem',
+          targetId: item.id,
+          createdAt: now,
+        );
+        transaction.set(
+          AlertsRepository(_firestore).alerts.doc(alert.id),
+          alert,
+        );
+      }
     });
   }
 
@@ -186,18 +270,32 @@ class InventoryRepository {
       throw ArgumentError('Enter positive values.');
     }
     final now = DateTime.now();
+    final createdAt = Timestamp.fromDate(now);
     final reference = fermentationBatches.doc();
-    await reference.set(
+    final batch = _firestore.batch();
+    batch.set(
+      reference,
       FermentationBatch(
         id: reference.id,
         userId: userId,
         wetWeightG: wetWeightG,
-        startedAt: Timestamp.fromDate(now),
+        startedAt: createdAt,
         durationHours: durationHours,
         endsAt: Timestamp.fromDate(now.add(Duration(hours: durationHours))),
         status: FermentationStatus.fermenting,
       ),
     );
+    ActivityLogService(_firestore).addToBatch(
+      batch,
+      userId: userId,
+      action: 'create',
+      entityType: 'fermentationBatch',
+      entityId: reference.id,
+      description:
+          'Started fermentation batch (${_formatQty(wetWeightG, InventoryUnit.g)}, ${durationHours}h).',
+      createdAt: createdAt,
+    );
+    await batch.commit();
   }
 
   Future<void> completeBatch({
@@ -224,6 +322,7 @@ class InventoryRepository {
           null) {
         throw StateError('Destination item is missing.');
       }
+      final now = Timestamp.now();
       final movement = stockMovements.doc();
       transaction.set(
         movement,
@@ -235,7 +334,7 @@ class InventoryRepository {
           type: StockMovementType.stockIn,
           quantity: finalWeightG,
           reason: 'Fermentation batch $batchId',
-          createdAt: Timestamp.now(),
+          createdAt: now,
         ),
       );
       transaction.update(inventoryItems.doc(destination.id), {
@@ -245,11 +344,39 @@ class InventoryRepository {
       transaction.update(batchReference, {
         'status': FermentationStatus.done.wireValue,
         'finalWeightG': finalWeightG,
-        'completedAt': Timestamp.now(),
+        'completedAt': now,
         'stockMovementId': movement.id,
       });
+      ActivityLogService(_firestore).addToTransaction(
+        transaction,
+        userId: userId,
+        action: 'complete',
+        entityType: 'fermentationBatch',
+        entityId: batchId,
+        description:
+            'Completed fermentation batch into ${destination.name} (${_formatQty(finalWeightG, InventoryUnit.g)}).',
+        createdAt: now,
+      );
+      final alert = AlertsRepository(_firestore).buildAlert(
+        userId: batch.userId,
+        type: AlertType.fermentation,
+        title: 'Fermentation batch completed',
+        message:
+            '${_formatQty(finalWeightG, InventoryUnit.g)} added to ${destination.name}.',
+        targetType: 'inventoryItem',
+        targetId: destination.id,
+        createdAt: now,
+      );
+      transaction.set(
+        AlertsRepository(_firestore).alerts.doc(alert.id),
+        alert,
+      );
     });
   }
+
+  static String _formatQty(int value, InventoryUnit unit) => unit == InventoryUnit.g
+      ? '${(value / 1000).toStringAsFixed(value % 1000 == 0 ? 0 : 2)} kg'
+      : '$value pcs';
 
   CollectionReference<InventoryItem> get inventoryItems => _firestore
       .collection('inventoryItems')

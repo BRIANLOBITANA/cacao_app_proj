@@ -3,6 +3,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import '../models/forecast.dart';
 import '../models/harvest_record.dart';
 import '../models/stockpile_alert.dart';
+import 'activity_log_service.dart';
 
 class ForecastingRepository {
   const ForecastingRepository(this._firestore);
@@ -52,6 +53,16 @@ class ForecastingRepository {
       final existing = (await transaction.get(reference)).data();
       if (existing == null) {
         transaction.set(reference, record);
+        ActivityLogService(_firestore).addToTransaction(
+          transaction,
+          userId: record.recordedBy,
+          action: 'create',
+          entityType: 'harvestRecord',
+          entityId: record.id,
+          description:
+              'Recorded harvest for ${record.periodMonth} (${(record.weightG / 1000).toStringAsFixed(1)} kg).',
+          createdAt: record.recordedAt,
+        );
         return;
       }
       if (existing.periodMonth != record.periodMonth ||

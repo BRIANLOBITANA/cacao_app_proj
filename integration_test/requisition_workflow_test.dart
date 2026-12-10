@@ -217,6 +217,7 @@ void main() {
       expect(stored.lines.map((l) => l.id), edited.map((l) => l.id));
       expect(await repo.getItem(number, 'line0'), isNull);
       final logs = await users.activityLogs
+          .where('userId', isEqualTo: actor.uid)
           .where('entityId', isEqualTo: number)
           .get();
       expect(logs.docs.map((doc) => doc.data().action).toSet(), {
@@ -262,6 +263,10 @@ void main() {
         'consolidators/android-c1': {
           'name': str('Test consolidator'),
           'isActive': {'booleanValue': true},
+        },
+        'suppliers/walkin': {
+          'name': str('Walk-in market'),
+          'isRegular': {'booleanValue': false},
         },
       });
       final approvedHeader = (await repo.getRequisition(number))!;

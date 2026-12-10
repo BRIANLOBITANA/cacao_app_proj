@@ -1,61 +1,352 @@
-import 'package:material_ui/material_ui.dart';
-import '../../../core/theme/app_colors.dart';
-import '../../../core/widgets/cabinet_card.dart';
-import 'package:flutter/foundation.dart' show kIsWeb, defaultTargetPlatform, TargetPlatform;
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../../core/activity_ui.dart';
+import '../../../core/app_providers.dart';
+import '../../../core/app_services.dart';
+import '../../../core/navigation/entity_navigator.dart';
 import '../../../core/staff_session.dart';
+import '../../../core/theme/app_colors.dart';
+import '../../../core/time_format.dart';
+import '../../../core/widgets/app_async_state.dart';
+import '../../../core/widgets/cabinet_card.dart';
+import '../../../models/activity_log.dart';
+import '../../../models/app_user.dart';
 import '../../../models/firestore_enums.dart';
+import '../../activity/presentation/activity_screen.dart';
+import '../../alerts/presentation/alerts_screen.dart';
+import '../../forecast/presentation/forecast_screen.dart';
+import '../../inventory/presentation/inventory_screen.dart';
+import '../../profile/presentation/profile_screen.dart';
 import '../../requisitions/presentation/requisition_list_screen.dart';
 import '../../requisitions/requisition_providers.dart';
-import '../../inventory/presentation/inventory_screen.dart';
 import '../../suppliers/presentation/suppliers_screen.dart';
-import '../../forecast/presentation/forecast_screen.dart';
 
 /// HomeScreen serves as the central hub for the cacao cooperative.
-///
-/// Flutter Concept - Scaffold with Profile in AppBar & Single Column Layout:
-/// - AppBar incorporates the user avatar and greeting alongside the notification bell.
-/// - Forecast alert card includes dynamic color coding for positive/negative states.
-/// - Single-column cabinet cards for straightforward mobile navigation.
-/// - Recent Activities container styled cleanly with cabinet card aesthetics.
 class HomeScreen extends ConsumerStatefulWidget {
-  const HomeScreen({super.key});
+  const HomeScreen({super.key, this.initialTab = 0});
+
+  final int initialTab;
 
   @override
   ConsumerState<HomeScreen> createState() => _HomeScreenState();
 }
 
 class _HomeScreenState extends ConsumerState<HomeScreen> {
-  int _selectedNavIndex = 0;
-
-  // Toggle variable: true = positive growth (+9.7%), false = decline/warning (-4.2%)
-  // Can be easily flipped to preview both states.
+  late int _selectedNavIndex;
   final bool _isForecastPositive = true;
+  String? _syncedBatchUid;
+
+  @override
+  void initState() {
+    super.initState();
+    _selectedNavIndex = widget.initialTab;
+  }
+
+  void _maybeSyncDueBatches(AppUser? staff, bool firebaseReady) {
+    if (!firebaseReady || staff == null || _syncedBatchUid == staff.uid) return;
+    _syncedBatchUid = staff.uid;
+    ref
+        .read(inventoryProvider)
+        .watchAllBatches()
+        .first
+        .then(
+          (batches) => ref
+              .read(alertsRepositoryProvider)
+              .syncDueFermentationAlerts(userId: staff.uid, batches: batches),
+        )
+        .catchError((Object _) {});
+  }
 
   @override
   Widget build(BuildContext context) {
+    final firebaseReady = AppScope.maybeOf(context) != null;
     final android = !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
-    final staff = android ? ref.watch(staffProvider).value : null;
-    if (staff?.role == UserRole.procurementOfficer) ref.watch(deviceReadyProvider);
+    final staff = ref.watch(staffProvider).value;
+    if (firebaseReady &&
+        android &&
+        staff?.role == UserRole.procurementOfficer) {
+      ref.watch(deviceReadyProvider);
+    }
+    _maybeSyncDueBatches(staff, firebaseReady);
+
     final name = staff?.name ?? 'Maria';
+    final unreadCount = ref.watch(unreadAlertsCountProvider);
+
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: AppBar(
         titleSpacing: 16,
-        title: Row(
+        title: _selectedNavIndex == 0
+            ? InkWell(
+                borderRadius: BorderRadius.circular(12),
+                onTap: () => setState(() => _selectedNavIndex = 2),
+                child: Row(
+                  children: [
+                    _HeaderAvatar(
+                      name: name,
+                      avatarBase64: staff?.avatarBase64,
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            'Welcome, $name',
+                            style: const TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.onAppBar,
+                              letterSpacing: -0.2,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          Text(
+                            staff?.displayCoOpName ?? 'San Pedro Cacao Co-op',
+                            style: const TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w500,
+                              color: Color(0xFFD7CCC8),
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              )
+            : Text(_selectedNavIndex == 1 ? 'Alerts' : 'Profile'),
+        actions: [
+          IconButton(
+            icon: Badge.count(
+              count: unreadCount,
+              isLabelVisible: unreadCount > 0,
+              backgroundColor: AppColors.buttonGold,
+              textColor: AppColors.primary,
+              child: const Icon(Icons.notifications_outlined),
+            ),
+            tooltip: 'Notifications',
+            onPressed: () => setState(() => _selectedNavIndex = 1),
+          ),
+          if (staff != null)
+            IconButton(
+              icon: const Icon(Icons.logout),
+              tooltip: 'Sign out',
+              onPressed: () => ref.read(authProvider).signOut(),
+            ),
+          const SizedBox(width: 8),
+        ],
+      ),
+      body: SafeArea(
+        child: IndexedStack(
+          index: _selectedNavIndex,
           children: [
-            // Staff avatar
-            Container(
+            _buildHomeBody(context, staff),
+            const AlertsView(),
+            const ProfileView(),
+          ],
+        ),
+      ),
+      bottomNavigationBar: BottomNavigationBar(
+        currentIndex: _selectedNavIndex,
+        onTap: (index) => setState(() => _selectedNavIndex = index),
+        items: [
+          const BottomNavigationBarItem(
+            icon: Icon(Icons.home_rounded),
+            label: 'Home',
+          ),
+          BottomNavigationBarItem(
+            icon: Badge.count(
+              count: unreadCount,
+              isLabelVisible: unreadCount > 0,
+              backgroundColor: AppColors.warning,
+              child: const Icon(Icons.notifications_outlined),
+            ),
+            label: 'Alerts',
+          ),
+          const BottomNavigationBarItem(
+            icon: Icon(Icons.person_outline_rounded),
+            label: 'Profile',
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildHomeBody(BuildContext context, AppUser? staff) {
+    final activityAsync = ref.watch(recentActivityProvider);
+
+    return SingleChildScrollView(
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _ForecastAlertCard(
+            isPositive: _isForecastPositive,
+            onTap: () {
+              Navigator.of(
+                context,
+              ).push(MaterialPageRoute(builder: (_) => const ForecastScreen()));
+            },
+          ),
+          const SizedBox(height: 20),
+          const Row(
+            children: [
+              Icon(
+                Icons.dashboard_customize_outlined,
+                size: 18,
+                color: AppColors.primary,
+              ),
+              SizedBox(width: 8),
+              Text(
+                'Operations Cabinets',
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.primary,
+                  letterSpacing: -0.2,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          CabinetCard(
+            icon: Icons.inventory_2_outlined,
+            iconColor: AppColors.primary,
+            title: 'Manage Inventory',
+            onTap: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const InventoryScreen()),
+              );
+            },
+          ),
+          if (staff != null)
+            CabinetCard(
+              icon: Icons.receipt_long_outlined,
+              title: 'Requisitions',
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => const RequisitionListScreen(),
+                ),
+              ),
+            ),
+          CabinetCard(
+            icon: Icons.verified_outlined,
+            iconColor: AppColors.success,
+            title: 'Supplier Quality',
+            onTap: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const SuppliersScreen()),
+              );
+            },
+          ),
+          CabinetCard(
+            icon: Icons.trending_up_rounded,
+            iconColor: AppColors.accentDark,
+            title: 'Harvest Outlook',
+            onTap: () {
+              Navigator.of(
+                context,
+              ).push(MaterialPageRoute(builder: (_) => const ForecastScreen()));
+            },
+          ),
+          const SizedBox(height: 20),
+          Row(
+            children: [
+              const Icon(
+                Icons.history_rounded,
+                size: 18,
+                color: AppColors.primary,
+              ),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Text(
+                  'Recent Activities',
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.primary,
+                    letterSpacing: -0.2,
+                  ),
+                ),
+              ),
+              TextButton(
+                onPressed: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => const ActivityScreen()),
+                  );
+                },
+                child: const Text('See all'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          _RecentActivitiesCard(
+            activityAsync: activityAsync,
+            onRetry: () => ref.invalidate(recentActivityProvider),
+            onTapActivity: (log) => openTargetEntity(
+              context,
+              entityType: log.entityType,
+              entityId: log.entityId,
+              firestore: ref.read(firestoreProvider),
+              onOpenProfile: () => setState(() => _selectedNavIndex = 2),
+            ),
+          ),
+          const SizedBox(height: 16),
+        ],
+      ),
+    );
+  }
+}
+
+class _HeaderAvatar extends StatelessWidget {
+  const _HeaderAvatar({required this.name, this.avatarBase64});
+
+  final String name;
+  final String? avatarBase64;
+
+  @override
+  Widget build(BuildContext context) {
+    Uint8List? bytes;
+    if (avatarBase64 != null && avatarBase64!.isNotEmpty) {
+      try {
+        bytes = base64Decode(avatarBase64!);
+      } catch (_) {
+        bytes = null;
+      }
+    }
+    final initial = name.trim().isEmpty
+        ? '?'
+        : name.trim().characters.first.toUpperCase();
+
+    return Container(
+      width: 38,
+      height: 38,
+      decoration: BoxDecoration(
+        color: AppColors.primary,
+        shape: BoxShape.circle,
+        border: Border.all(color: AppColors.buttonGold, width: 1.8),
+      ),
+      clipBehavior: Clip.antiAlias,
+      alignment: Alignment.center,
+      child: bytes != null
+          ? Image.memory(
+              bytes,
+              fit: BoxFit.cover,
               width: 38,
               height: 38,
-              decoration: BoxDecoration(
-                color: AppColors.primary,
-                shape: BoxShape.circle,
-                border: Border.all(color: AppColors.buttonGold, width: 1.8),
-              ),
-              alignment: Alignment.center,
-              child: Text(
-                name.trim().isEmpty ? '?' : name.trim().characters.first.toUpperCase(),
+              errorBuilder: (_, _, _) => Text(
+                initial,
                 style: const TextStyle(
                   color: AppColors.onAppBar,
                   fontSize: 14,
@@ -63,208 +354,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   letterSpacing: 0.5,
                 ),
               ),
-            ),
-            const SizedBox(width: 12),
-            // User greeting and cooperative name
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    'Welcome, $name',
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.onAppBar,
-                      letterSpacing: -0.2,
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  Text(
-                    'San Pedro Cacao Co-op',
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w500,
-                      color: Color(0xFFD7CCC8),
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ],
+            )
+          : Text(
+              initial,
+              style: const TextStyle(
+                color: AppColors.onAppBar,
+                fontSize: 14,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 0.5,
               ),
             ),
-          ],
-        ),
-        actions: [
-          IconButton(
-            icon: const Badge(
-              smallSize: 8,
-              backgroundColor: AppColors.buttonGold,
-              child: Icon(Icons.notifications_outlined),
-            ),
-            tooltip: 'Notifications',
-            onPressed: () {
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text('Notifications: 3 batches need attention in drying zone B.'),
-                ),
-              );
-            },
-          ),
-          if (staff != null) IconButton(icon: const Icon(Icons.logout), tooltip: 'Sign out',
-              onPressed: () => ref.read(authProvider).signOut()),
-          const SizedBox(width: 8),
-        ],
-      ),
-      body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // 1. Color-coded Forecast Alert Card
-              _ForecastAlertCard(
-                isPositive: _isForecastPositive,
-                onTap: () {
-                  Navigator.of(context).push(
-                    MaterialPageRoute(builder: (_) => const ForecastScreen()),
-                  );
-                },
-              ),
-
-              const SizedBox(height: 20),
-
-              // 2. Section Title: Operations Cabinets
-              const Row(
-                children: [
-                  Icon(
-                    Icons.dashboard_customize_outlined,
-                    size: 18,
-                    color: AppColors.primary,
-                  ),
-                  SizedBox(width: 8),
-                  Text(
-                    'Operations Cabinets',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.primary,
-                      letterSpacing: -0.2,
-                    ),
-                  ),
-                ],
-              ),
-
-              const SizedBox(height: 12),
-
-              // 3. Single Column Cabinets (Order: Inventory, Supplier, Forecast)
-              CabinetCard(
-                icon: Icons.inventory_2_outlined,
-                iconColor: AppColors.primary,
-                title: 'Manage Inventory',
-                onTap: () {
-                  Navigator.of(context).push(
-                    MaterialPageRoute(builder: (_) => const InventoryScreen()),
-                  );
-                },
-              ),
-              if (staff != null) CabinetCard(
-                icon: Icons.receipt_long_outlined,
-                title: 'Requisitions',
-                onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const RequisitionListScreen())),
-              ),
-              CabinetCard(
-                icon: Icons.verified_outlined,
-                iconColor: AppColors.success,
-                title: 'Supplier Quality',
-                onTap: () {
-                  Navigator.of(context).push(
-                    MaterialPageRoute(builder: (_) => const SuppliersScreen()),
-                  );
-                },
-              ),
-              CabinetCard(
-                icon: Icons.trending_up_rounded,
-                iconColor: AppColors.accentDark,
-                title: 'Harvest Outlook',
-                onTap: () {
-                  Navigator.of(context).push(
-                    MaterialPageRoute(builder: (_) => const ForecastScreen()),
-                  );
-                },
-              ),
-
-              const SizedBox(height: 20),
-
-              // 4. Section Title: Recent Activities (placed OUTSIDE the container)
-              const Row(
-                children: [
-                  Icon(
-                    Icons.history_rounded,
-                    size: 18,
-                    color: AppColors.primary,
-                  ),
-                  SizedBox(width: 8),
-                  Text(
-                    'Recent Activities',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.primary,
-                      letterSpacing: -0.2,
-                    ),
-                  ),
-                ],
-              ),
-
-              const SizedBox(height: 12),
-
-              // 5. Recent Activities Container (styled matching cabinet cards)
-              const _RecentActivitiesCard(),
-
-              const SizedBox(height: 16),
-            ],
-          ),
-        ),
-      ),
-      bottomNavigationBar: BottomNavigationBar(
-        currentIndex: _selectedNavIndex,
-        onTap: (index) {
-          setState(() => _selectedNavIndex = index);
-          if (index != 0) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text(
-                  index == 1
-                      ? 'Alerts: 3 batches pending review.'
-                      : 'Profile: $name',
-                ),
-                duration: const Duration(seconds: 2),
-              ),
-            );
-          }
-        },
-        items: const [
-          BottomNavigationBarItem(
-            icon: Icon(Icons.home_rounded),
-            label: 'Home',
-          ),
-          BottomNavigationBarItem(
-            icon: Badge(
-              label: Text('3'),
-              backgroundColor: AppColors.warning,
-              child: Icon(Icons.notifications_outlined),
-            ),
-            label: 'Alerts',
-          ),
-          BottomNavigationBarItem(
-            icon: Icon(Icons.person_outline_rounded),
-            label: 'Profile',
-          ),
-        ],
-      ),
     );
   }
 }
@@ -274,17 +373,22 @@ class _ForecastAlertCard extends StatelessWidget {
   final bool isPositive;
   final VoidCallback onTap;
 
-  const _ForecastAlertCard({
-    required this.isPositive,
-    required this.onTap,
-  });
+  const _ForecastAlertCard({required this.isPositive, required this.onTap});
 
   @override
   Widget build(BuildContext context) {
-    final borderColor = isPositive ? AppColors.forecastPositive : AppColors.forecastNegative;
-    final tintBg = isPositive ? AppColors.forecastPositiveLight : AppColors.forecastNegativeLight;
-    final iconColor = isPositive ? AppColors.forecastPositive : AppColors.forecastNegative;
-    final icon = isPositive ? Icons.trending_up_rounded : Icons.trending_down_rounded;
+    final borderColor = isPositive
+        ? AppColors.forecastPositive
+        : AppColors.forecastNegative;
+    final tintBg = isPositive
+        ? AppColors.forecastPositiveLight
+        : AppColors.forecastNegativeLight;
+    final iconColor = isPositive
+        ? AppColors.forecastPositive
+        : AppColors.forecastNegative;
+    final icon = isPositive
+        ? Icons.trending_up_rounded
+        : Icons.trending_down_rounded;
     final message = isPositive
         ? 'Forecast: ~340 kg of cacao beans expected next month (+9.7%)'
         : 'Forecast: ~280 kg expected next month (-4.2% decline alert)';
@@ -317,11 +421,7 @@ class _ForecastAlertCard extends StatelessWidget {
                     color: iconColor.withValues(alpha: 0.15),
                     borderRadius: BorderRadius.circular(8),
                   ),
-                  child: Icon(
-                    icon,
-                    size: 20,
-                    color: iconColor,
-                  ),
+                  child: Icon(icon, size: 20, color: iconColor),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -352,42 +452,17 @@ class _ForecastAlertCard extends StatelessWidget {
   }
 }
 
-/// Recent Activities container styled identically to cabinet cards
+/// Recent Activities container backed by real ActivityLog stream.
 class _RecentActivitiesCard extends StatelessWidget {
-  const _RecentActivitiesCard();
+  const _RecentActivitiesCard({
+    required this.activityAsync,
+    required this.onRetry,
+    required this.onTapActivity,
+  });
 
-  final List<Map<String, dynamic>> _activities = const [
-    {
-      'icon': Icons.wb_sunny_outlined,
-      'color': AppColors.warning,
-      'text': 'Batch 014 moved to drying bed 02',
-      'time': '15m ago',
-    },
-    {
-      'icon': Icons.inventory_2_outlined,
-      'color': AppColors.primary,
-      'text': 'Batch 011 bagged & stored (48 kg Criollo)',
-      'time': '1h ago',
-    },
-    {
-      'icon': Icons.rotate_right_rounded,
-      'color': AppColors.accentDark,
-      'text': 'Fermentation Box 2 aerated and turned',
-      'time': '3h ago',
-    },
-    {
-      'icon': Icons.verified_outlined,
-      'color': AppColors.success,
-      'text': 'Quality grade A awarded to Don Mateo lot',
-      'time': '5h ago',
-    },
-    {
-      'icon': Icons.local_shipping_outlined,
-      'color': AppColors.buttonGold,
-      'text': 'Tablea shipment dispatched (150 packs)',
-      'time': '1d ago',
-    },
-  ];
+  final AsyncValue<List<ActivityLog>> activityAsync;
+  final VoidCallback onRetry;
+  final ValueChanged<ActivityLog> onTapActivity;
 
   @override
   Widget build(BuildContext context) {
@@ -405,53 +480,68 @@ class _RecentActivitiesCard extends StatelessWidget {
         ],
       ),
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-      child: Column(
-        children: List.generate(_activities.length, (index) {
-          final activity = _activities[index];
-          final isLast = index == _activities.length - 1;
+      child: activityAsync.when(
+        loading: () =>
+            const AppAsyncState('Loading recent activity…', loading: true),
+        error: (error, _) =>
+            AppAsyncState('Could not load recent activity.', retry: onRetry),
+        data: (activities) {
+          if (activities.isEmpty) {
+            return const AppAsyncState('No recent activity yet.');
+          }
+          return Column(
+            children: List.generate(activities.length, (index) {
+              final activity = activities[index];
+              final isLast = index == activities.length - 1;
+              final style = activityStyle(activity.action, activity.entityType);
 
-          return Padding(
-            padding: EdgeInsets.only(bottom: isLast ? 0 : 12),
-            child: Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(7),
-                  decoration: BoxDecoration(
-                    color: AppColors.surfaceVariant,
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Icon(
-                    activity['icon'] as IconData,
-                    size: 16,
-                    color: activity['color'] as Color,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    activity['text'] as String,
-                    style: const TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.textPrimary,
-                      height: 1.25,
+              return Padding(
+                padding: EdgeInsets.only(bottom: isLast ? 0 : 10),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(10),
+                  onTap: () => onTapActivity(activity),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 2),
+                    child: Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(7),
+                          decoration: BoxDecoration(
+                            color: AppColors.surfaceVariant,
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Icon(style.icon, size: 16, color: style.color),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            activity.description,
+                            style: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: AppColors.textPrimary,
+                              height: 1.25,
+                            ),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          formatRelativeTime(activity.createdAt.toDate()),
+                          style: const TextStyle(
+                            fontSize: 11,
+                            color: AppColors.textMuted,
+                          ),
+                        ),
+                      ],
                     ),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
                   ),
                 ),
-                const SizedBox(width: 8),
-                Text(
-                  activity['time'] as String,
-                  style: const TextStyle(
-                    fontSize: 11,
-                    color: AppColors.textMuted,
-                  ),
-                ),
-              ],
-            ),
+              );
+            }),
           );
-        }),
+        },
       ),
     );
   }

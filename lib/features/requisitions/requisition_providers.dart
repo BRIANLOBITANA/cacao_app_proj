@@ -1,3 +1,4 @@
+import 'package:firebase_core/firebase_core.dart' show FirebaseException;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/staff_session.dart';
@@ -76,9 +77,17 @@ final catalogProvider = FutureProvider.autoDispose(
   (ref) => ref.watch(inventoryProvider).loadCatalog(),
 );
 
+bool isRequisitionListPreconditionError(Object error) =>
+    error is FirebaseException &&
+    error.plugin == 'cloud_firestore' &&
+    error.code == 'failed-precondition';
+
 final listProvider = StreamProvider.autoDispose
     .family<List<RequisitionEntry>, RequisitionStatus?>(
       (ref, status) => ref.watch(requisitionsProvider).watchList(status),
+      retry: (count, error) => isRequisitionListPreconditionError(error)
+          ? null
+          : ProviderContainer.defaultRetry(count, error),
     );
 final entryProvider = StreamProvider.autoDispose
     .family<RequisitionEntry?, String>(

@@ -65,12 +65,15 @@ class _ListState extends ConsumerState<RequisitionListScreen> {
               AppSpacing.smallGap,
               Expanded(
                 child: rows.when(
+                  skipLoadingOnRefresh: false,
                   loading: () => const AppAsyncState(
                     'Loading requisitions…',
                     loading: true,
                   ),
                   error: (e, _) => AppAsyncState(
-                    'Could not load requisitions. $e',
+                    status != null && isRequisitionListPreconditionError(e)
+                        ? 'This status filter is unavailable. Ask an administrator to check the requisition index, then try again.'
+                        : 'Could not load requisitions. $e',
                     retry: () => ref.invalidate(listProvider(status)),
                   ),
                   data: (entries) => entries.isEmpty

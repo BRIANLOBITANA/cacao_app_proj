@@ -188,7 +188,7 @@ test('purchasing requires paired assignment, cash, receipt and one reconciliatio
   await check(commit(buyer.token, write(path,{status:'purchased',revision:5},true),actionLog(rid,buyer,'purchase',5)));
   const reconciliation = [
     write(assignment,{status:'reconciled',amountReturned:100,reconciledByName:'Officer',
-      reconciledRecordedBy:admin.uid,reconciledAt:ts},true),
+      reconciledRecordedBy:admin.uid,reconciledAt:ts,reconciledReceiptIds:['r1','r2']},true),
     write(path,{status:'reconciled',openAssignmentCount:0,lastAssignmentId:'a1',revision:6},true),
     write('stockMovements/purchase_a1_r1',{itemId:'beans',itemName:'Beans',userId:admin.uid,
       type:'in',quantity:5,reason:'Purchase receipt OR-1',receiptPath:receipt,createdAt:ts}),
@@ -196,7 +196,13 @@ test('purchasing requires paired assignment, cash, receipt and one reconciliatio
       type:'in',quantity:2,reason:'Purchase receipt OR-2',receiptPath:assignment+'/receipts/r2',purchaseTotal:7,createdAt:ts}),
     write('inventoryItems/beans',{quantityOnHand:27,lastMovementId:'purchase_a1_r2'},true),
     actionLog(rid,admin,'reconcile',6),
+    write('alerts/' + rid + '-reconciled', {userId:buyer.uid,type:'requisition',
+      title:'Requisition reconciled',message:rid + ' has been fully reconciled.',
+      targetType:'requisition',targetId:rid,isRead:false,createdAt:ts}),
   ];
+  const staleReceipts = structuredClone(reconciliation);
+  staleReceipts[0].update.fields.reconciledReceiptIds = value(['r1']);
+  await check(commit(admin.token,...staleReceipts),403);
   await check(commit(admin.token,...reconciliation.slice(0,2),...reconciliation.slice(3)),403);
   await check(commit(admin.token,...reconciliation));
   await check(commit(admin.token,...reconciliation),403);

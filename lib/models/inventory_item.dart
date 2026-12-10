@@ -13,6 +13,7 @@ class InventoryItem {
     required this.quantityOnHand,
     required this.reorderLevel,
     this.lastMovementId,
+    this.isDemo = false,
   });
 
   final String id;
@@ -24,6 +25,7 @@ class InventoryItem {
   final int quantityOnHand;
   final int reorderLevel;
   final String? lastMovementId;
+  final bool isDemo;
 
   factory InventoryItem.fromFirestore(
     DocumentSnapshot<Map<String, dynamic>> snapshot, [
@@ -42,6 +44,7 @@ class InventoryItem {
       quantityOnHand: data['quantityOnHand'] as int,
       reorderLevel: data['reorderLevel'] as int,
       lastMovementId: data['lastMovementId'] as String?,
+      isDemo: data['isDemo'] as bool? ?? false,
     );
   }
 
@@ -54,5 +57,6 @@ class InventoryItem {
     'quantityOnHand': quantityOnHand,
     'reorderLevel': reorderLevel,
     if (lastMovementId != null) 'lastMovementId': lastMovementId,
+    if (isDemo) 'isDemo': true,
   };
 }

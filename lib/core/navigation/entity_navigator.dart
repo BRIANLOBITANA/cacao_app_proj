@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../features/forecast/presentation/forecast_screen.dart';
 import '../../features/inventory/presentation/inventory_screen.dart';
+import '../../data/inventory_repository.dart';
 import '../../features/requisitions/presentation/requisition_detail_screen.dart';
 import '../../features/suppliers/presentation/suppliers_screen.dart';
 import '../widgets/app_feedback.dart';
@@ -40,7 +41,10 @@ Future<void> openTargetEntity(
       return;
     }
     if (firestore != null) {
-      final snap = await firestore.collection('requisitions').doc(entityId).get();
+      final snap = await firestore
+          .collection('requisitions')
+          .doc(entityId)
+          .get();
       if (!snap.exists) {
         appMessage('This requisition no longer exists.');
         return;
@@ -56,42 +60,36 @@ Future<void> openTargetEntity(
   if (normalized == 'inventoryitem' || normalized == 'inventory') {
     if (entityId == null || entityId.isEmpty) {
       if (!context.mounted) return;
-      await Navigator.of(context).push(
-        MaterialPageRoute(builder: (_) => const InventoryScreen()),
-      );
+      await Navigator.of(context)
+          .push(MaterialPageRoute(builder: (_) => const InventoryScreen()));
       return;
     }
     if (firestore != null) {
-      final snap = await firestore
-          .collection('inventoryItems')
-          .doc(entityId)
-          .get();
-      if (!snap.exists) {
+      final item = await InventoryRepository(firestore)
+          .getInventoryItem(entityId);
+      if (item == null) {
         appMessage('This inventory item no longer exists.');
         return;
       }
     }
     if (!context.mounted) return;
-    await Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => ItemScreen(id: entityId)),
-    );
+    await Navigator.of(context)
+        .push(MaterialPageRoute(builder: (_) => ItemScreen(id: entityId)));
     return;
   }
 
   if (normalized == 'fermentationbatch' || normalized == 'batch') {
     if (firestore != null && entityId != null && entityId.isNotEmpty) {
-      final snap = await firestore
-          .collection('fermentationBatches')
-          .doc(entityId)
-          .get();
-      if (!snap.exists) {
+      final batch = await InventoryRepository(firestore)
+          .getFermentationBatch(entityId);
+      if (batch == null) {
         appMessage('This fermentation batch no longer exists.');
         return;
       }
     }
     if (!context.mounted) return;
     await Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => const BatchScreen()),
+      MaterialPageRoute(builder: (_) => BatchScreen(selectedBatchId: entityId)),
     );
     return;
   }
@@ -108,17 +106,15 @@ Future<void> openTargetEntity(
       }
     }
     if (!context.mounted) return;
-    await Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => const SuppliersScreen()),
-    );
+    await Navigator.of(context)
+        .push(MaterialPageRoute(builder: (_) => const SuppliersScreen()));
     return;
   }
 
   if (normalized == 'harvestrecord' || normalized == 'forecast') {
     if (!context.mounted) return;
-    await Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => const ForecastScreen()),
-    );
+    await Navigator.of(context)
+        .push(MaterialPageRoute(builder: (_) => const ForecastScreen()));
     return;
   }
 

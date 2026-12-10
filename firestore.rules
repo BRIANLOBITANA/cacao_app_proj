@@ -32,9 +32,13 @@ service cloud.firestore {
     function movementPath(id) {
       return /databases/$(database)/documents/stockMovements/$(id);
     }
+    function countPath(id) { return /databases/$(database)/documents/stockCounts/$(id); }
+    function productionPath(id) { return /databases/$(database)/documents/productionRuns/$(id); }
+    function dryingPath(id) { return /databases/$(database)/documents/dryingRuns/$(id); }
     function validItem(data) {
       return data.keys().hasAll(['name', 'category', 'variant', 'unit', 'quantityOnHand', 'reorderLevel'])
-        && data.keys().hasOnly(['name', 'category', 'variant', 'sizeG', 'unit', 'quantityOnHand', 'reorderLevel', 'lastMovementId'])
+        && data.keys().hasOnly(['name', 'category', 'variant', 'sizeG', 'unit', 'quantityOnHand', 'reorderLevel', 'lastMovementId', 'isDemo'])
+        && data.get('isDemo', false) is bool
         && data.name is string && data.name.size() > 0 && data.name.size() <= 120
         && data.category in ['bean', 'tablea', 'packaging']
         && data.variant in ['dried', 'fermented', 'fermented_tablea', 'regular_tablea', 'pouch', 'sticker']
@@ -46,7 +50,14 @@ service cloud.firestore {
     }
     function validMovement(data) {
       return data.keys().hasAll(['itemId', 'itemName', 'userId', 'type', 'quantity', 'reason', 'createdAt'])
-        && data.keys().hasOnly(['itemId', 'itemName', 'userId', 'type', 'quantity', 'reason', 'receiptPath', 'purchaseTotal', 'createdAt'])
+        && data.keys().hasOnly(['itemId', 'itemName', 'userId', 'type', 'quantity', 'reason', 'receiptPath', 'purchaseTotal', 'createdAt', 'batchCode', 'fermentationBatchId', 'reversalOf', 'stockCountId', 'productionRunId', 'dryingRunId', 'isDemo'])
+        && (!('reversalOf' in data) || (data.reversalOf is string && data.reversalOf.size() > 0))
+        && (!('stockCountId' in data) || data.stockCountId is string)
+        && (!('productionRunId' in data) || data.productionRunId is string)
+        && (!('dryingRunId' in data) || data.dryingRunId is string)
+        && data.get('isDemo', false) is bool
+        && (!('batchCode' in data) || data.batchCode == null || (data.batchCode is string && data.batchCode.matches('^FB-[0-9]{6}-[A-Z][1-9][0-9]*$')))
+        && (!('fermentationBatchId' in data) || (data.fermentationBatchId is string && data.fermentationBatchId.size() > 0))
         && data.itemId is string && data.itemId.size() > 0 && data.itemId.size() <= 60
         && data.itemName is string && data.itemName.size() > 0 && data.itemName.size() <= 120
         && data.userId is string && isOwner(data.userId)
@@ -67,7 +78,9 @@ service cloud.firestore {
     }
     function validBatch(data) {
       return data.keys().hasAll(['userId', 'wetWeightG', 'startedAt', 'durationHours', 'endsAt', 'status'])
-        && data.keys().hasOnly(['userId', 'wetWeightG', 'startedAt', 'durationHours', 'endsAt', 'status', 'finalWeightG', 'completedAt', 'stockMovementId', 'supplier', 'purchaseRef', 'boxNumber', 'purchaseWeightG', 'varianceG'])
+        && data.keys().hasOnly(['userId', 'wetWeightG', 'startedAt', 'durationHours', 'endsAt', 'status', 'finalWeightG', 'completedAt', 'stockMovementId', 'supplier', 'purchaseRef', 'boxNumber', 'purchaseWeightG', 'varianceG', 'batchCode', 'isDemo'])
+        && data.get('isDemo', false) is bool
+        && (!('batchCode' in data) || (data.batchCode is string && data.batchCode.matches('^FB-[0-9]{6}-[A-Z][1-9][0-9]*$')))
         && data.userId is string && data.userId.size() > 0 && data.userId.size() <= 128
         && data.wetWeightG is int && data.wetWeightG > 0
         && data.durationHours is int && data.durationHours > 0
@@ -75,7 +88,8 @@ service cloud.firestore {
         && data.status in ['fermenting', 'done']
         && (!('finalWeightG' in data) || data.finalWeightG == null || (data.finalWeightG is int && data.finalWeightG > 0))
         && (!('completedAt' in data) || data.completedAt == null || data.completedAt is timestamp)
-        && (!('stockMovementId' in data) || data.stockMovementId == null || (data.stockMovementId is string && data.stockMovementId.size() <= 128));
+        && (!('stockMovementId' in data) || data.stockMovementId == null || (data.stockMovementId is string && data.stockMovementId.size() <= 128))
+        && (!('supplier' in data) || validReceiving(data));
     }
     function validForecastGrams(value) {
       return value is int && value >= 0;
@@ -123,6 +137,99 @@ service cloud.firestore {
           'predictedSupplyG', 'source', 'adjustedBy', 'adjustmentNote'])
         && adjustedBy is string && adjustedBy.size() <= 128 && isOwner(adjustedBy)
         && (note == null || (note is string && note.size() <= 250));
+    }
+    function validCount(data, id) {
+      let difference = data.countedQuantity - data.systemQuantity;
+      return data.keys().hasAll(['itemId', 'userId', 'countedAt', 'systemQuantity', 'countedQuantity', 'difference'])
+        && data.keys().hasOnly(['itemId', 'userId', 'countedAt', 'systemQuantity', 'countedQuantity', 'difference', 'adjustmentMovementId', 'isDemo'])
+        && data.get('isDemo', false) is bool
+        && data.userId == request.auth.uid && data.itemId is string && exists(itemPath(data.itemId))
+        && data.countedAt is timestamp && data.systemQuantity is int && data.countedQuantity is int
+        && data.countedQuantity >= 0 && data.systemQuantity == get(itemPath(data.itemId)).data.quantityOnHand
+        && data.difference == difference
+        && (difference == 0
+          ? !('adjustmentMovementId' in data)
+          : data.get('adjustmentMovementId', null) == 'count_' + id
+            && existsAfter(movementPath('count_' + id))
+            && getAfter(itemPath(data.itemId)).data.quantityOnHand == data.countedQuantity);
+    }
+    function validProduction(data, id) {
+      return data.keys().hasAll(['userId', 'createdAt', 'driedBeanItemId', 'driedBeanWeightG', 'pouchItemId', 'pouchCount', 'stickerItemId', 'stickerCount', 'tableaItemId', 'tableaCount', 'movementIds'])
+        && data.keys().hasOnly(['userId', 'createdAt', 'driedBeanItemId', 'driedBeanWeightG', 'pouchItemId', 'pouchCount', 'stickerItemId', 'stickerCount', 'tableaItemId', 'tableaCount', 'movementIds', 'isDemo'])
+        && data.get('isDemo', false) is bool && data.userId == request.auth.uid && data.createdAt is timestamp
+        && data.driedBeanWeightG is int && data.driedBeanWeightG > 0
+        && data.pouchCount is int && data.pouchCount > 0
+        && data.stickerCount is int && data.stickerCount > 0
+        && data.tableaCount is int && data.tableaCount > 0
+        && data.driedBeanItemId is string && data.pouchItemId is string && data.stickerItemId is string && data.tableaItemId is string
+        && data.driedBeanItemId != data.pouchItemId && data.driedBeanItemId != data.stickerItemId && data.driedBeanItemId != data.tableaItemId
+        && data.pouchItemId != data.stickerItemId && data.pouchItemId != data.tableaItemId && data.stickerItemId != data.tableaItemId
+        && exists(itemPath(data.driedBeanItemId)) && exists(itemPath(data.pouchItemId))
+        && exists(itemPath(data.stickerItemId)) && exists(itemPath(data.tableaItemId))
+        && get(itemPath(data.driedBeanItemId)).data.variant == 'dried'
+        && get(itemPath(data.driedBeanItemId)).data.category == 'bean'
+        && get(itemPath(data.driedBeanItemId)).data.unit == 'g'
+        && get(itemPath(data.pouchItemId)).data.variant == 'pouch'
+        && get(itemPath(data.pouchItemId)).data.category == 'packaging'
+        && get(itemPath(data.pouchItemId)).data.unit == 'pcs'
+        && get(itemPath(data.stickerItemId)).data.variant == 'sticker'
+        && get(itemPath(data.stickerItemId)).data.category == 'packaging'
+        && get(itemPath(data.stickerItemId)).data.unit == 'pcs'
+        && get(itemPath(data.tableaItemId)).data.category == 'tablea'
+        && get(itemPath(data.tableaItemId)).data.unit == 'pcs'
+        && data.movementIds == [id + '_beans', id + '_pouches', id + '_stickers', id + '_tablea']
+        && existsAfter(movementPath(id + '_beans')) && existsAfter(movementPath(id + '_pouches'))
+        && existsAfter(movementPath(id + '_stickers')) && existsAfter(movementPath(id + '_tablea'));
+    }
+    function validDryingStart(data) {
+      return data.keys().hasAll(['userId', 'status', 'startedAt', 'fermentedItemId', 'inputWeightG', 'movementIds'])
+        && data.keys().hasOnly(['userId', 'status', 'startedAt', 'fermentedItemId', 'inputWeightG', 'movementIds', 'isDemo'])
+        && data.get('isDemo', false) is bool && data.userId == request.auth.uid
+        && data.status == 'drying' && data.startedAt is timestamp
+        && data.fermentedItemId is string && exists(itemPath(data.fermentedItemId))
+        && get(itemPath(data.fermentedItemId)).data.variant == 'fermented'
+        && get(itemPath(data.fermentedItemId)).data.category == 'bean'
+        && get(itemPath(data.fermentedItemId)).data.unit == 'g'
+        && data.inputWeightG is int && data.inputWeightG > 0
+        && data.inputWeightG <= get(itemPath(data.fermentedItemId)).data.quantityOnHand
+        && data.movementIds == [];
+    }
+    function validDryingDone(data, previous, id) {
+      return previous.status == 'drying' && validDryingStart(previous)
+        && data.diff(previous).affectedKeys().hasOnly(['status', 'completedAt', 'driedItemId', 'outputWeightG', 'movementIds'])
+        && data.status == 'done' && data.completedAt is timestamp
+        && data.driedItemId is string && data.driedItemId != previous.fermentedItemId
+        && exists(itemPath(data.driedItemId)) && get(itemPath(data.driedItemId)).data.variant == 'dried'
+        && get(itemPath(data.driedItemId)).data.category == 'bean'
+        && get(itemPath(data.driedItemId)).data.unit == 'g'
+        && data.outputWeightG is int && data.outputWeightG > 0 && data.outputWeightG <= previous.inputWeightG
+        && data.movementIds == [id + '_input', id + '_output']
+        && existsAfter(movementPath(id + '_input')) && existsAfter(movementPath(id + '_output'));
+    }
+    function validCountMovement(data, id) {
+      let count = getAfter(countPath(data.stockCountId)).data;
+      return !exists(countPath(data.stockCountId)) && existsAfter(countPath(data.stockCountId))
+        && id == 'count_' + data.stockCountId && count.adjustmentMovementId == id
+        && count.userId == data.userId && count.itemId == data.itemId
+        && data.reason == 'Stock count adjustment'
+        && data.quantity == (count.difference > 0 ? count.difference : -count.difference)
+        && data.type == (count.difference > 0 ? 'in' : 'out');
+    }
+    function validProductionMovement(data, id) {
+      let run = getAfter(productionPath(data.productionRunId)).data;
+      return !exists(productionPath(data.productionRunId)) && existsAfter(productionPath(data.productionRunId))
+        && run.userId == data.userId && data.reason == 'Production run ' + data.productionRunId
+        && ((id == data.productionRunId + '_beans' && run.driedBeanItemId == data.itemId && run.driedBeanWeightG == data.quantity && data.type == 'out')
+          || (id == data.productionRunId + '_pouches' && run.pouchItemId == data.itemId && run.pouchCount == data.quantity && data.type == 'out')
+          || (id == data.productionRunId + '_stickers' && run.stickerItemId == data.itemId && run.stickerCount == data.quantity && data.type == 'out')
+          || (id == data.productionRunId + '_tablea' && run.tableaItemId == data.itemId && run.tableaCount == data.quantity && data.type == 'in'));
+    }
+    function validDryingMovement(data, id) {
+      let run = getAfter(dryingPath(data.dryingRunId)).data;
+      return exists(dryingPath(data.dryingRunId)) && run.status == 'done'
+        && run.userId == data.userId && data.reason == 'Drying run ' + data.dryingRunId
+        && ((id == data.dryingRunId + '_input' && run.fermentedItemId == data.itemId && run.inputWeightG == data.quantity && data.type == 'out')
+          || (id == data.dryingRunId + '_output' && run.driedItemId == data.itemId && run.outputWeightG == data.quantity && data.type == 'in'));
     }
     function validNotificationPreferences(prefs) {
       return prefs is map
@@ -421,6 +528,7 @@ service cloud.firestore {
 
     match /inventoryItems/{id} {
       allow read: if isStaff();
+      allow delete: if isAdmin() && resource.data.get('isDemo', false) == true;
       allow create: if isAdmin() && uidUnchanged() && validItem(request.resource.data)
         && id.matches('^[A-Za-z0-9_-]{1,60}$') && request.resource.data.quantityOnHand == 0
         && !('lastMovementId' in request.resource.data);
@@ -440,7 +548,10 @@ service cloud.firestore {
     }
     match /fermentationBatches/{id} {
       allow read: if isStaff();
-      allow create: if isStaff() && validReceiving(request.resource.data) && validBatch(request.resource.data)
+      allow delete: if isAdmin() && resource.data.get('isDemo', false) == true;
+      allow create: if isStaff() && validBatch(request.resource.data)
+        && (!('supplier' in request.resource.data) || validReceiving(request.resource.data))
+        && ('batchCode' in request.resource.data)
         && isOwner(request.resource.data.userId) && request.resource.data.status == 'fermenting'
         && request.resource.data.finalWeightG == null && request.resource.data.stockMovementId == null;
       allow update: if isStaff() && validBatch(request.resource.data)
@@ -454,7 +565,25 @@ service cloud.firestore {
         && getAfter(movementPath(request.resource.data.stockMovementId)).data.userId == request.auth.uid
         && getAfter(movementPath(request.resource.data.stockMovementId)).data.type == 'in'
         && getAfter(movementPath(request.resource.data.stockMovementId)).data.reason == 'Fermentation batch ' + id
+        && getAfter(movementPath(request.resource.data.stockMovementId)).data.fermentationBatchId == id
+        && getAfter(movementPath(request.resource.data.stockMovementId)).data.get('batchCode', null) == resource.data.get('batchCode', null)
         && getAfter(movementPath(request.resource.data.stockMovementId)).data.quantity == request.resource.data.finalWeightG;
+    }
+    match /stockCounts/{id} {
+      allow read: if isStaff();
+      allow create: if isStaff() && validCount(request.resource.data, id);
+      allow delete: if isAdmin() && resource.data.get('isDemo', false) == true;
+    }
+    match /productionRuns/{id} {
+      allow read: if isStaff();
+      allow create: if isStaff() && validProduction(request.resource.data, id);
+      allow delete: if isAdmin() && resource.data.get('isDemo', false) == true;
+    }
+    match /dryingRuns/{id} {
+      allow read: if isStaff();
+      allow create: if isStaff() && validDryingStart(request.resource.data);
+      allow update: if isStaff() && validDryingDone(request.resource.data, resource.data, id);
+      allow delete: if isAdmin() && resource.data.get('isDemo', false) == true;
     }
     match /stockMovements/{movementId} {
       function validPurchaseMovement(data) {
@@ -478,9 +607,36 @@ service cloud.firestore {
           && data.reason is string && data.createdAt is timestamp;
       }
       allow read: if isStaff();
+      allow delete: if isAdmin() && resource.data.get('isDemo', false) == true;
       allow create: if isStaff() && (
         (request.resource.data.get('receiptPath', null) == null
           && validMovement(request.resource.data)
+          && ((request.resource.data.get('stockCountId', null) == null
+                && request.resource.data.get('productionRunId', null) == null
+                && request.resource.data.get('dryingRunId', null) == null
+                && request.resource.data.reason != 'Stock count adjustment'
+                && !request.resource.data.reason.matches('^Production run .*')
+                && !request.resource.data.reason.matches('^Drying run .*')
+                && (request.resource.data.get('reversalOf', null) == null ||
+            (movementId == 'undo_' + request.resource.data.reversalOf
+              && exists(movementPath(request.resource.data.reversalOf))
+              && !('reversalOf' in get(movementPath(request.resource.data.reversalOf)).data)
+              && !('receiptPath' in get(movementPath(request.resource.data.reversalOf)).data)
+              && !('fermentationBatchId' in get(movementPath(request.resource.data.reversalOf)).data)
+              && get(movementPath(request.resource.data.reversalOf)).data.userId == request.auth.uid
+              && request.resource.data.reason == 'Undo of movement'
+              && get(movementPath(request.resource.data.reversalOf)).data.itemId == request.resource.data.itemId
+              && get(movementPath(request.resource.data.reversalOf)).data.quantity == request.resource.data.quantity
+              && get(movementPath(request.resource.data.reversalOf)).data.type != request.resource.data.type)))
+              || (request.resource.data.get('stockCountId', null) is string
+                && !('productionRunId' in request.resource.data) && !('dryingRunId' in request.resource.data)
+                && !('reversalOf' in request.resource.data) && validCountMovement(request.resource.data, movementId))
+              || (request.resource.data.get('productionRunId', null) is string
+                && !('stockCountId' in request.resource.data) && !('dryingRunId' in request.resource.data)
+                && !('reversalOf' in request.resource.data) && validProductionMovement(request.resource.data, movementId))
+              || (request.resource.data.get('dryingRunId', null) is string
+                && !('stockCountId' in request.resource.data) && !('productionRunId' in request.resource.data)
+                && !('reversalOf' in request.resource.data) && validDryingMovement(request.resource.data, movementId)))
           && !('purchaseTotal' in request.resource.data)
           && exists(itemPath(request.resource.data.itemId))
           && get(itemPath(request.resource.data.itemId)).data.name == request.resource.data.itemName
@@ -576,7 +732,7 @@ service cloud.firestore {
     // Firestore grants access if any matching rule allows it.
     // Exclude the protected collections and everything beneath them.
     match /{collection}/{document=**} {
-      allow read, write: if !(collection in ['users', 'settings', 'usernames', 'activityLogs', 'alerts', 'deviceCodes', 'requisitions', 'scans', 'stockMovements', 'inventoryItems', 'fermentationBatches', 'forecasts'])
+      allow read, write: if !(collection in ['users', 'settings', 'usernames', 'activityLogs', 'alerts', 'deviceCodes', 'requisitions', 'scans', 'stockMovements', 'inventoryItems', 'fermentationBatches', 'stockCounts', 'productionRuns', 'dryingRuns', 'forecasts'])
                          && isStaff();
     }
   }

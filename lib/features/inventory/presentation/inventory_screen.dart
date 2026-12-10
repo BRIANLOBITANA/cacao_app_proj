@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:material_ui/material_ui.dart';
@@ -5,6 +7,10 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/theme/app_colors.dart';
+import '../../../core/app_spacing.dart';
+import '../../../core/widgets/inventory_stock_card.dart';
+import '../../../core/widgets/inventory_batch_card.dart';
+import '../../../core/widgets/inventory_quantity_field.dart';
 import '../../../core/staff_session.dart';
 import '../../../data/inventory_repository.dart';
 import '../../../data/users_repository.dart';
@@ -12,6 +18,8 @@ import '../../../models/fermentation_batch.dart';
 import '../../../models/firestore_enums.dart';
 import '../../../models/inventory_item.dart';
 import '../../../models/stock_movement.dart';
+import '../inventory_providers.dart';
+import 'inventory_workflows_screen.dart';
 
 final inventory = InventoryRepository(FirebaseFirestore.instance);
 final users = UsersRepository(FirebaseFirestore.instance);
@@ -19,6 +27,15 @@ String get uid => FirebaseAuth.instance.currentUser!.uid;
 String quantity(int value, InventoryUnit unit) => unit == InventoryUnit.g
     ? '${(value / 1000).toStringAsFixed(value % 1000 == 0 ? 0 : 3)} kg'
     : '$value pcs';
+int? oneDecimalKgToGrams(String raw) {
+  final value = raw.trim();
+  if (!RegExp(r'^\d+(?:\.\d)?$').hasMatch(value)) return null;
+  final parts = value.split('.');
+  final whole = int.tryParse(parts.first);
+  if (whole == null) return null;
+  return whole * 1000 + (parts.length == 2 ? int.parse(parts[1]) * 100 : 0);
+}
+
 String status(InventoryItem item) => item.quantityOnHand == 0
     ? 'Out'
     : item.quantityOnHand <= item.reorderLevel
@@ -31,11 +48,97 @@ Color statusColor(InventoryItem item) => item.quantityOnHand == 0
     : AppColors.success;
 void open(BuildContext context, Widget screen) =>
     Navigator.push(context, MaterialPageRoute(builder: (_) => screen));
+void openInventorySheet(BuildContext context, Widget form) =>
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (context) => FractionallySizedBox(
+        heightFactor: 0.9,
+        child: Padding(
+          padding: EdgeInsets.only(
+            bottom: MediaQuery.viewInsetsOf(context).bottom,
+          ),
+          child: form,
+        ),
+      ),
+    );
 
-class InventoryScreen extends ConsumerWidget {
-  const InventoryScreen({super.key});
+class InventoryScreen extends ConsumerStatefulWidget {
+  const InventoryScreen({super.key, this.catalog, this.batches});
+  final Stream<List<InventoryItem>>? catalog;
+  final Stream<List<FermentationBatch>>? batches;
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<InventoryScreen> createState() => _InventoryScreenState();
+}
+
+class _InventoryScreenState extends ConsumerState<InventoryScreen> {
+  String search = '';
+  InventoryCategory? category;
+  late final Timer clockTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    clockTimer = Timer.periodic(const Duration(minutes: 1), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    clockTimer.cancel();
+    super.dispose();
+  }
+
+  void openItemActions(InventoryItem item) {
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (sheetContext) => SafeArea(
+        child: Padding(
+          padding: AppSpacing.inset,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(item.name, style: Theme.of(context).textTheme.titleLarge),
+              ListTile(
+                title: const Text('Stock in'),
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  open(
+                    context,
+                    MovementScreen(item: item, type: StockMovementType.stockIn),
+                  );
+                },
+              ),
+              ListTile(
+                title: const Text('Stock out'),
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  open(
+                    context,
+                    MovementScreen(
+                      item: item,
+                      type: StockMovementType.stockOut,
+                    ),
+                  );
+                },
+              ),
+              ListTile(
+                title: const Text('View item'),
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  open(context, ItemScreen(id: item.id));
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final coOpName =
         ref.watch(staffProvider).value?.displayCoOpName ??
         'San Pedro Cacao Co-op';
@@ -43,33 +146,33 @@ class InventoryScreen extends ConsumerWidget {
       (
         'BEANS',
         [
-          ('Stock', Icons.inventory_2_outlined, Color(0xFF76544B)),
-          ('Batches', Icons.layers_outlined, Color(0xFF278844)),
-          ('Scan', Icons.qr_code_scanner, Color(0xFF207E7B)),
+          ('Stock', Icons.inventory_2_outlined),
+          ('Batches', Icons.layers_outlined),
+          ('Scan', Icons.qr_code_scanner),
         ],
       ),
       (
         'PROCESSING',
         [
-          ('Fermenting', Icons.science_outlined, Color(0xFF783B67)),
-          ('Drying', Icons.wb_sunny_outlined, Color(0xFFA97900)),
-          ('Bagging', Icons.shopping_bag_outlined, Color(0xFFB75B2D)),
+          ('Fermenting', Icons.science_outlined),
+          ('Drying', Icons.wb_sunny_outlined),
+          ('Bagging', Icons.shopping_bag_outlined),
         ],
       ),
       (
         'MOVEMENT',
         [
-          ('Receive', Icons.south_rounded, Color(0xFF278844)),
-          ('Dispatch', Icons.north_rounded, Color(0xFF52646F)),
-          ('Storage', Icons.warehouse_outlined, Color(0xFF76544B)),
+          ('Receive', Icons.south_rounded),
+          ('Dispatch', Icons.north_rounded),
+          ('Storage', Icons.warehouse_outlined),
         ],
       ),
       (
         'RECORDS',
         [
-          ('Counts', Icons.fact_check_outlined, Color(0xFF207E7B)),
-          ('Reports', Icons.bar_chart_rounded, Color(0xFF783B67)),
-          ('Settings', Icons.tune_rounded, Color(0xFF52646F)),
+          ('Counts', Icons.fact_check_outlined),
+          ('Reports', Icons.bar_chart_rounded),
+          ('Settings', Icons.tune_rounded),
         ],
       ),
     ];
@@ -83,6 +186,13 @@ class InventoryScreen extends ConsumerWidget {
           open(context, const BatchScreen());
         case 'Fermenting':
           open(context, const BatchScreen(activeOnly: true));
+        case 'Drying':
+          open(context, DryingRunsScreen(repository: inventory, userId: uid));
+        case 'Bagging':
+          open(
+            context,
+            ProductionRunsScreen(repository: inventory, userId: uid),
+          );
         case 'Receive':
           open(
             context,
@@ -96,7 +206,13 @@ class InventoryScreen extends ConsumerWidget {
         case 'Counts':
           open(
             context,
-            const SelectItemScreen(title: 'Counts', action: 'count'),
+            CountHistoryScreen(
+              repository: inventory,
+              onNewCount: () => open(
+                context,
+                const SelectItemScreen(title: 'Count stock', action: 'count'),
+              ),
+            ),
           );
         case 'Reports':
           open(context, const ReportsScreen());
@@ -129,84 +245,223 @@ class InventoryScreen extends ConsumerWidget {
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 560),
             child: ListView(
-              padding: const EdgeInsets.all(16),
+              padding: AppSpacing.inset,
               children: [
-                Container(
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFF2E8D9),
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(
-                      color: const Color(0xFFAA8055),
-                      width: 10,
-                    ),
-                  ),
-                  child: Column(
-                    children: [
-                      for (var i = 0; i < groups.length; i++) ...[
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(12, 14, 12, 16),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                groups[i].$1,
-                                style: const TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.bold,
-                                  color: AppColors.textSecondary,
+                StreamBuilder<List<InventoryItem>>(
+                  stream: widget.catalog ?? inventory.watchCatalog(),
+                  builder: (context, stock) {
+                    if (stock.hasError) {
+                      return Text('Could not load stock: ${stock.error}');
+                    }
+                    if (!stock.hasData) {
+                      return const Center(child: CircularProgressIndicator());
+                    }
+                    final items = stock.data!;
+                    final low = items
+                        .where(
+                          (item) => item.quantityOnHand <= item.reorderLevel,
+                        )
+                        .length;
+                    final visible = items
+                        .where(
+                          (item) =>
+                              (category == null || item.category == category) &&
+                              item.name.toLowerCase().contains(search),
+                        )
+                        .toList();
+                    visible.sort((a, b) {
+                      int rank(InventoryItem item) => item.quantityOnHand == 0
+                          ? 0
+                          : item.quantityOnHand <= item.reorderLevel
+                          ? 1
+                          : 2;
+                      return rank(a).compareTo(rank(b));
+                    });
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        StreamBuilder<List<FermentationBatch>>(
+                          stream:
+                              widget.batches ?? inventory.watchActiveBatches(),
+                          builder: (context, batches) {
+                            if (batches.hasError) {
+                              return Text(
+                                'Could not load batches: ${batches.error}',
+                              );
+                            }
+                            if (!batches.hasData) {
+                              return const Center(
+                                child: CircularProgressIndicator(),
+                              );
+                            }
+                            final active =
+                                batches.data ?? const <FermentationBatch>[];
+                            final ready = active
+                                .where(
+                                  (batch) => !batch.endsAt.toDate().isAfter(
+                                    DateTime.now(),
+                                  ),
+                                )
+                                .length;
+                            return Wrap(
+                              spacing: AppSpacing.small,
+                              children: [
+                                ActionChip(
+                                  label: Text('$low Low or out'),
+                                  onPressed: () => open(
+                                    context,
+                                    const StockScreen(
+                                      initialFilter: 'Low or out',
+                                    ),
+                                  ),
                                 ),
+                                ActionChip(
+                                  label: Text('${active.length} Fermenting'),
+                                  onPressed: () => open(
+                                    context,
+                                    const BatchScreen(activeOnly: true),
+                                  ),
+                                ),
+                                ActionChip(
+                                  label: Text('$ready Ready'),
+                                  onPressed: () => open(
+                                    context,
+                                    const BatchScreen(
+                                      activeOnly: true,
+                                      readyOnly: true,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            );
+                          },
+                        ),
+                        AppSpacing.smallGap,
+                        TextField(
+                          decoration: const InputDecoration(
+                            labelText: 'Search stock',
+                            prefixIcon: Icon(Icons.search),
+                          ),
+                          onChanged: (value) => setState(
+                            () => search = value.toLowerCase().trim(),
+                          ),
+                        ),
+                        Wrap(
+                          spacing: AppSpacing.small,
+                          children: [
+                            for (final choice in <InventoryCategory?>[
+                              null,
+                              ...InventoryCategory.values,
+                            ])
+                              ChoiceChip(
+                                label: Text(choice?.name ?? 'All'),
+                                selected: category == choice,
+                                onSelected: (_) =>
+                                    setState(() => category = choice),
                               ),
-                              const SizedBox(height: 18),
-                              Row(
+                          ],
+                        ),
+                        for (final group in InventoryCategory.values) ...[
+                          if (visible.any(
+                            (item) => item.category == group,
+                          )) ...[
+                            Text(
+                              group.name[0].toUpperCase() +
+                                  group.name.substring(1),
+                              style: Theme.of(context).textTheme.titleLarge,
+                            ),
+                            AppSpacing.smallGap,
+                            for (final item in visible.where(
+                              (item) => item.category == group,
+                            )) ...[
+                              InventoryStockCard(
+                                item: item,
+                                onTap: () => openItemActions(item),
+                              ),
+                              AppSpacing.smallGap,
+                            ],
+                          ],
+                        ],
+                        if (visible.isEmpty) ...[
+                          Text(
+                            items.isEmpty
+                                ? 'No stock items yet'
+                                : 'No matching stock items',
+                          ),
+                          if (items.isEmpty)
+                            TextButton(
+                              onPressed: () =>
+                                  open(context, const AddItemScreen()),
+                              child: const Text('Add an item'),
+                            ),
+                        ],
+                        AppSpacing.gap,
+                        FilledButton(
+                          onPressed: () => showModalBottomSheet<void>(
+                            context: context,
+                            builder: (sheetContext) => SafeArea(
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  for (final tile in groups[i].$2)
-                                    Expanded(
-                                      child: InkWell(
-                                        onTap: () => select(tile.$1),
-                                        child: Column(
-                                          children: [
-                                            Container(
-                                              width: 64,
-                                              height: 64,
-                                              decoration: BoxDecoration(
-                                                color: tile.$3,
-                                                borderRadius:
-                                                    BorderRadius.circular(18),
-                                              ),
-                                              child: Icon(
-                                                tile.$2,
-                                                color: Colors.white,
-                                                size: 30,
-                                              ),
+                                  for (final action in [
+                                    'Stock in',
+                                    'Stock out',
+                                    'Start fermentation',
+                                    'Count stock',
+                                  ])
+                                    ListTile(
+                                      title: Text(action),
+                                      onTap: () {
+                                        Navigator.pop(sheetContext);
+                                        if (action == 'Start fermentation') {
+                                          openInventorySheet(
+                                            context,
+                                            const StartBatchScreen(),
+                                          );
+                                        } else {
+                                          open(
+                                            context,
+                                            SelectItemScreen(
+                                              title: action,
+                                              action: action == 'Stock in'
+                                                  ? 'receive'
+                                                  : action == 'Stock out'
+                                                  ? 'dispatch'
+                                                  : 'count',
                                             ),
-                                            const SizedBox(height: 7),
-                                            Text(
-                                              tile.$1,
-                                              maxLines: 1,
-                                              style: const TextStyle(
-                                                fontSize: 12,
-                                                fontWeight: FontWeight.w600,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
+                                          );
+                                        }
+                                      },
                                     ),
                                 ],
                               ),
-                            ],
+                            ),
                           ),
+                          child: const Text('Manage stock'),
                         ),
-                        if (i < 3)
-                          const Divider(
-                            height: 1,
-                            thickness: 1,
-                            color: Color(0xFFB9B9B9),
-                          ),
+                        AppSpacing.gap,
                       ],
+                    );
+                  },
+                ),
+                for (final group in groups) ...[
+                  Text(group.$1, style: Theme.of(context).textTheme.titleLarge),
+                  Wrap(
+                    spacing: AppSpacing.small,
+                    children: [
+                      for (final tile in group.$2)
+                        ActionChip(
+                          avatar: Icon(
+                            tile.$2,
+                            color: Theme.of(context).colorScheme.primary,
+                          ),
+                          label: Text(tile.$1),
+                          onPressed: () => select(tile.$1),
+                        ),
                     ],
                   ),
-                ),
+                  AppSpacing.smallGap,
+                ],
               ],
             ),
           ),
@@ -216,7 +471,7 @@ class InventoryScreen extends ConsumerWidget {
   }
 }
 
-class CatalogList extends StatelessWidget {
+class CatalogList extends StatefulWidget {
   const CatalogList({
     super.key,
     required this.onSelected,
@@ -227,6 +482,13 @@ class CatalogList extends StatelessWidget {
   final String search;
   final String filter;
   @override
+  State<CatalogList> createState() => _CatalogListState();
+}
+
+class _CatalogListState extends State<CatalogList> {
+  Future<({List<InventoryItem> items, bool cached})>? allPages;
+
+  @override
   Widget build(BuildContext context) => StreamBuilder<List<InventoryItem>>(
     stream: inventory.watchCatalog(),
     builder: (context, snapshot) {
@@ -236,65 +498,103 @@ class CatalogList extends StatelessWidget {
       if (!snapshot.hasData) {
         return const Center(child: CircularProgressIndicator());
       }
-      final items = snapshot.data!
-          .where(
-            (item) =>
-                (item.name.toLowerCase().contains(search) ||
-                    item.id.toLowerCase().contains(search)) &&
-                (filter == 'All' || status(item) == filter),
-          )
-          .toList();
-      if (items.isEmpty) return const Center(child: Text('No matching items'));
-      return ListView.separated(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-        itemCount: items.length,
-        separatorBuilder: (_, _) =>
-            const Divider(height: 1, thickness: 1, color: Color(0xFFD0D0D0)),
-        itemBuilder: (context, index) {
-          final item = items[index];
-          return ListTile(
-            contentPadding: const EdgeInsets.symmetric(vertical: 6),
-            title: Text(
-              item.name,
-              style: const TextStyle(fontWeight: FontWeight.w700),
-            ),
-            subtitle: Text(
-              '${item.id} · ${item.variant.wireValue.replaceAll('_', ' ')}',
-            ),
-            trailing: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Text(
-                  quantity(item.quantityOnHand, item.unit),
-                  style: const TextStyle(
-                    fontWeight: FontWeight.bold,
-                    fontSize: 16,
-                  ),
-                ),
-                Text(
-                  status(item),
-                  style: TextStyle(color: statusColor(item), fontSize: 12),
-                ),
-              ],
-            ),
-            onTap: () => onSelected(item),
-          );
-        },
-      );
+      if (allPages != null) {
+        return FutureBuilder(
+          future: allPages,
+          builder: (context, pages) {
+            if (pages.hasError) {
+              return Center(
+                child: Text('Could not load more stock: ${pages.error}'),
+              );
+            }
+            if (!pages.hasData) {
+              return const Center(child: CircularProgressIndicator());
+            }
+            final current = {
+              for (final item in pages.data!.items) item.id: item,
+            };
+            for (final item in snapshot.data!) {
+              current[item.id] = item;
+            }
+            return _list(context, current.values.toList(), false);
+          },
+        );
+      }
+      return _list(context, snapshot.data!, snapshot.data!.length == 50);
     },
   );
+
+  Widget _list(BuildContext context, List<InventoryItem> source, bool more) {
+    final items = source
+        .where(
+          (item) =>
+              (item.name.toLowerCase().contains(widget.search) ||
+                  item.id.toLowerCase().contains(widget.search)) &&
+              (widget.filter == 'All' ||
+                  status(item) == widget.filter ||
+                  (widget.filter == 'Low or out' &&
+                      status(item) != 'In stock')),
+        )
+        .toList();
+    if (items.isEmpty && !more) {
+      return const Center(child: Text('No matching items'));
+    }
+    return ListView.separated(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      itemCount: items.length + (more ? 1 : 0),
+      separatorBuilder: (_, _) =>
+          const Divider(height: 1, thickness: 1, color: Color(0xFFD0D0D0)),
+      itemBuilder: (context, index) {
+        if (index == items.length) {
+          return TextButton(
+            onPressed: () => setState(() => allPages = inventory.loadCatalog()),
+            child: const Text('Load more items'),
+          );
+        }
+        final item = items[index];
+        return ListTile(
+          contentPadding: const EdgeInsets.symmetric(vertical: 6),
+          title: Text(
+            item.name,
+            style: const TextStyle(fontWeight: FontWeight.w700),
+          ),
+          subtitle: Text(
+            '${item.id} · ${item.variant.wireValue.replaceAll('_', ' ')}',
+          ),
+          trailing: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Text(
+                quantity(item.quantityOnHand, item.unit),
+                style: const TextStyle(
+                  fontWeight: FontWeight.bold,
+                  fontSize: 16,
+                ),
+              ),
+              Text(
+                status(item),
+                style: TextStyle(color: statusColor(item), fontSize: 12),
+              ),
+            ],
+          ),
+          onTap: () => widget.onSelected(item),
+        );
+      },
+    );
+  }
 }
 
 class StockScreen extends StatefulWidget {
-  const StockScreen({super.key});
+  const StockScreen({super.key, this.initialFilter = 'All'});
+  final String initialFilter;
   @override
   State<StockScreen> createState() => _StockScreenState();
 }
 
 class _StockScreenState extends State<StockScreen> {
   String search = '';
-  String filter = 'All';
+  late String filter = widget.initialFilter;
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Stock')),
@@ -315,7 +615,7 @@ class _StockScreenState extends State<StockScreen> {
           padding: const EdgeInsets.symmetric(horizontal: 16),
           child: Row(
             children: [
-              for (final choice in ['All', 'Low', 'Out'])
+              for (final choice in ['All', 'Low or out', 'Low', 'Out'])
                 Padding(
                   padding: const EdgeInsets.only(right: 8),
                   child: ChoiceChip(
@@ -349,6 +649,7 @@ class ItemScreen extends StatefulWidget {
 class _ItemScreenState extends State<ItemScreen> {
   int adjustment = 0;
   bool saving = false;
+  final Map<String, Future<FermentationBatch?>> _linkedBatches = {};
   @override
   Widget build(BuildContext context) => StreamBuilder<InventoryItem?>(
     stream: inventory.watchItem(widget.id),
@@ -382,13 +683,9 @@ class _ItemScreenState extends State<ItemScreen> {
               '${item.id} · ${item.variant.wireValue.replaceAll('_', ' ')}',
               style: const TextStyle(color: AppColors.textSecondary),
             ),
-            StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-              stream: FirebaseFirestore.instance
-                  .collection('inventoryItems')
-                  .doc(item.id)
-                  .snapshots(includeMetadataChanges: true),
-              builder: (context, writeState) =>
-                  writeState.data?.metadata.hasPendingWrites == true
+            StreamBuilder<({InventoryItem? item, bool pending})>(
+              stream: inventory.watchItemState(item.id),
+              builder: (context, writeState) => writeState.data?.pending == true
                   ? const Padding(
                       padding: EdgeInsets.only(top: 8),
                       child: Text(
@@ -483,40 +780,51 @@ class _ItemScreenState extends State<ItemScreen> {
                       style: TextStyle(fontWeight: FontWeight.bold),
                     ),
                     if (entries.isEmpty) const Text('No movements yet'),
-                    for (final movement in entries.take(5))
-                      ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        dense: true,
-                        title: Text(
-                          '${movement.type == StockMovementType.stockIn ? '+' : '-'}${quantity(movement.quantity, item.unit)} ${movement.reason}',
-                        ),
-                        subtitle: Text(
-                          movement.createdAt
-                              .toDate()
-                              .toLocal()
-                              .toString()
-                              .substring(0, 16),
+                    for (final movement in entries)
+                      FutureBuilder<FermentationBatch?>(
+                        future:
+                            movement.fermentationBatchId != null ||
+                                movement.reason.startsWith(
+                                  'Fermentation batch ',
+                                )
+                            ? _linkedBatches.putIfAbsent(
+                                movement.fermentationBatchId ??
+                                    movement.reason.substring(
+                                      'Fermentation batch '.length,
+                                    ),
+                                () => inventory.getFermentationBatch(
+                                  movement.fermentationBatchId ??
+                                      movement.reason.substring(
+                                        'Fermentation batch '.length,
+                                      ),
+                                ),
+                              )
+                            : Future.value(null),
+                        builder: (context, linked) => ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          dense: true,
+                          title: Text(
+                            '${movement.type == StockMovementType.stockIn ? '+' : '-'}${quantity(movement.quantity, item.unit)} ${movement.fermentationBatchId != null || movement.reason.startsWith('Fermentation batch ')
+                                ? linked.data == null
+                                      ? 'Fermentation batch details unavailable'
+                                      : 'From batch ${linked.data!.displayCode}'
+                                : movement.reason}',
+                          ),
+                          subtitle: Text(
+                            linked.data == null
+                                ? movement.createdAt
+                                      .toDate()
+                                      .toLocal()
+                                      .toString()
+                                      .substring(0, 16)
+                                : '${linked.data!.stageAt(DateTime.now())} · ${quantity(linked.data!.displayWeightG, InventoryUnit.g)} · ${linked.data!.startedAt.toDate().toLocal().toString().substring(0, 10)}',
+                          ),
                         ),
                       ),
-                    StreamBuilder<List<FermentationBatch>>(
-                      stream: inventory.watchAllBatches(),
-                      builder: (context, batches) {
-                        final movementIds = entries
-                            .map((movement) => movement.id)
-                            .toSet();
-                        final linked =
-                            batches.data
-                                ?.where(
-                                  (batch) => movementIds.contains(
-                                    batch.stockMovementId,
-                                  ),
-                                )
-                                .toList() ??
-                            [];
-                        return linked.isEmpty
-                            ? const SizedBox.shrink()
-                            : Text('Last batch ${linked.first.id}');
-                      },
+                    TextButton(
+                      onPressed: () =>
+                          open(context, MovementHistoryScreen(item: item)),
+                      child: const Text('View all movements'),
                     ),
                   ],
                 );
@@ -545,7 +853,7 @@ class _ItemScreenState extends State<ItemScreen> {
                         : () async {
                             setState(() => saving = true);
                             try {
-                              await inventory.recordMovement(
+                              final movementId = await inventory.recordMovement(
                                 item: item,
                                 userId: uid,
                                 type: adjustment > 0
@@ -556,9 +864,25 @@ class _ItemScreenState extends State<ItemScreen> {
                               );
                               if (context.mounted) {
                                 setState(() => adjustment = 0);
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(
-                                    content: Text('Adjustment saved'),
+                                final messenger = ScaffoldMessenger.of(context);
+                                messenger.showSnackBar(
+                                  SnackBar(
+                                    content: const Text('Adjustment saved'),
+                                    action: SnackBarAction(
+                                      label: 'Undo',
+                                      onPressed: () async {
+                                        try {
+                                          await inventory.reverseMovement(
+                                            movementId,
+                                            uid,
+                                          );
+                                        } catch (error) {
+                                          messenger.showSnackBar(
+                                            SnackBar(content: Text('$error')),
+                                          );
+                                        }
+                                      },
+                                    ),
                                   ),
                                 );
                               }
@@ -580,6 +904,135 @@ class _ItemScreenState extends State<ItemScreen> {
         ),
       );
     },
+  );
+}
+
+class MovementHistoryScreen extends StatefulWidget {
+  const MovementHistoryScreen({super.key, required this.item});
+  final InventoryItem item;
+
+  @override
+  State<MovementHistoryScreen> createState() => _MovementHistoryScreenState();
+}
+
+class _MovementHistoryScreenState extends State<MovementHistoryScreen> {
+  StockMovementType? filter;
+  final entries = <StockMovement>[];
+  final Map<String, Future<FermentationBatch?>> batches = {};
+  final Map<String, Future<String>> names = {};
+  bool loading = false;
+  bool more = true;
+  int generation = 0;
+
+  String? linkedBatchId(StockMovement movement) =>
+      movement.fermentationBatchId ??
+      (movement.reason.startsWith('Fermentation batch ')
+          ? movement.reason.substring('Fermentation batch '.length)
+          : null);
+
+  @override
+  void initState() {
+    super.initState();
+    load();
+  }
+
+  Future<void> load() async {
+    if (loading || !more) return;
+    final token = generation;
+    setState(() => loading = true);
+    try {
+      final page = await inventory.loadItemMovements(
+        widget.item.id,
+        type: filter,
+        after: entries.isEmpty ? null : entries.last,
+      );
+      if (!mounted || token != generation) return;
+      setState(() {
+        entries.addAll(page);
+        more = page.length == 20;
+      });
+    } catch (error) {
+      if (mounted && token == generation) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('$error')));
+      }
+    } finally {
+      if (mounted && token == generation) setState(() => loading = false);
+    }
+  }
+
+  void select(StockMovementType? value) {
+    setState(() {
+      filter = value;
+      entries.clear();
+      more = true;
+      loading = false;
+      generation++;
+    });
+    load();
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: Text('${widget.item.name} history')),
+    body: ListView(
+      padding: AppSpacing.inset,
+      children: [
+        Wrap(
+          spacing: AppSpacing.small,
+          children: [
+            for (final choice in <StockMovementType?>[
+              null,
+              StockMovementType.stockIn,
+              StockMovementType.stockOut,
+            ])
+              ChoiceChip(
+                label: Text(
+                  choice == null
+                      ? 'All'
+                      : choice == StockMovementType.stockIn
+                      ? 'In'
+                      : 'Out',
+                ),
+                selected: filter == choice,
+                onSelected: (_) => select(choice),
+              ),
+          ],
+        ),
+        if (entries.isEmpty && !loading) const Text('No movements found'),
+        for (final movement in entries)
+          FutureBuilder<FermentationBatch?>(
+            future: linkedBatchId(movement) == null
+                ? Future.value(null)
+                : batches.putIfAbsent(
+                    linkedBatchId(movement)!,
+                    () => inventory.getFermentationBatch(
+                      linkedBatchId(movement)!,
+                    ),
+                  ),
+            builder: (context, batch) => FutureBuilder<String>(
+              future: names.putIfAbsent(movement.userId, () async {
+                final user = await users.getUser(movement.userId);
+                return user?.name ?? movement.userId;
+              }),
+              builder: (context, actor) => Card(
+                child: ListTile(
+                  title: Text(
+                    '${movement.type == StockMovementType.stockIn ? '+' : '-'}${quantity(movement.quantity, widget.item.unit)} · ${movement.batchCode ?? batch.data?.displayCode ?? (linkedBatchId(movement) == null ? movement.reason : 'Fermentation batch details unavailable')}',
+                  ),
+                  subtitle: Text(
+                    '${actor.data ?? movement.userId} · ${movement.createdAt.toDate().toLocal().toString().substring(0, 16)}\n${batch.data == null ? movement.reason : '${batch.data!.stageAt(DateTime.now())} · ${quantity(batch.data!.displayWeightG, InventoryUnit.g)} · ${batch.data!.startedAt.toDate().toLocal().toString().substring(0, 10)}'}',
+                  ),
+                  isThreeLine: true,
+                ),
+              ),
+            ),
+          ),
+        if (loading) const Center(child: CircularProgressIndicator()),
+        if (more && !loading)
+          TextButton(onPressed: load, child: const Text('Load more')),
+      ],
+    ),
   );
 }
 
@@ -640,13 +1093,13 @@ class _MovementScreenState extends State<MovementScreen> {
       padding: const EdgeInsets.all(16),
       children: [
         Text(widget.item.name, style: Theme.of(context).textTheme.titleLarge),
-        StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-          stream: FirebaseFirestore.instance
-              .collection('inventoryItems')
-              .doc(widget.item.id)
-              .snapshots(includeMetadataChanges: true),
-          builder: (context, state) =>
-              state.data?.metadata.hasPendingWrites == true
+        if (widget.type == StockMovementType.stockOut)
+          Text(
+            'Available: ${quantity(widget.item.quantityOnHand, widget.item.unit)}',
+          ),
+        StreamBuilder<({InventoryItem? item, bool pending})>(
+          stream: inventory.watchItemState(widget.item.id),
+          builder: (context, state) => state.data?.pending == true
               ? const Text(
                   'Pending sync',
                   style: TextStyle(color: AppColors.warning),
@@ -689,9 +1142,20 @@ class _MovementScreenState extends State<MovementScreen> {
                     );
                     return;
                   }
+                  if (widget.type == StockMovementType.stockOut &&
+                      count.round() > widget.item.quantityOnHand) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          'Only ${quantity(widget.item.quantityOnHand, widget.item.unit)} is available.',
+                        ),
+                      ),
+                    );
+                    return;
+                  }
                   setState(() => saving = true);
                   try {
-                    await inventory.recordMovement(
+                    final movementId = await inventory.recordMovement(
                       item: widget.item,
                       userId: uid,
                       type: widget.type,
@@ -699,10 +1163,28 @@ class _MovementScreenState extends State<MovementScreen> {
                       reason: reason.text,
                     );
                     if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Movement saved')),
-                      );
+                      final messenger = ScaffoldMessenger.of(context);
                       Navigator.pop(context);
+                      messenger.showSnackBar(
+                        SnackBar(
+                          content: const Text('Movement saved'),
+                          action: SnackBarAction(
+                            label: 'Undo',
+                            onPressed: () async {
+                              try {
+                                await inventory.reverseMovement(
+                                  movementId,
+                                  uid,
+                                );
+                              } catch (error) {
+                                messenger.showSnackBar(
+                                  SnackBar(content: Text('$error')),
+                                );
+                              }
+                            },
+                          ),
+                        ),
+                      );
                     }
                   } catch (error) {
                     if (context.mounted) {
@@ -878,87 +1360,175 @@ String weightComparison(int variance) {
   return '$kind: ${quantity(variance.abs(), InventoryUnit.g)}';
 }
 
-class BatchScreen extends StatelessWidget {
+class BatchScreen extends StatefulWidget {
   const BatchScreen({
     super.key,
     this.activeOnly = false,
+    this.readyOnly = false,
     this.discrepancies = false,
+    this.selectedBatchId,
   });
-
   final bool activeOnly;
+  final bool readyOnly;
   final bool discrepancies;
+  final String? selectedBatchId;
+  @override
+  State<BatchScreen> createState() => _BatchScreenState();
+}
+
+class _BatchScreenState extends State<BatchScreen> {
+  Future<List<FermentationBatch>>? allPages;
+  late final Timer clockTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    clockTimer = Timer.periodic(const Duration(minutes: 1), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    clockTimer.cancel();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
-      title: Text(discrepancies ? 'Discrepancies' : activeOnly ? 'Fermenting' : 'Batches'),
+      title: Text(
+        widget.discrepancies
+            ? 'Discrepancies'
+            : widget.activeOnly
+            ? 'Fermenting'
+            : 'Batches',
+      ),
       actions: [
-        if (!discrepancies)
+        if (!widget.discrepancies)
           IconButton(
             tooltip: 'Discrepancy reports',
             icon: const Icon(Icons.report_problem_outlined),
-            onPressed: () => open(context, const BatchScreen(discrepancies: true)),
+            onPressed: () =>
+                open(context, const BatchScreen(discrepancies: true)),
           ),
       ],
     ),
-    floatingActionButton: discrepancies ? null : FloatingActionButton.extended(
-      onPressed: () => open(context, const StartBatchScreen()),
-      label: const Text('Start batch'),
-      icon: const Icon(Icons.add),
-    ),
+    floatingActionButton: widget.discrepancies
+        ? null
+        : FloatingActionButton.extended(
+            onPressed: () =>
+                openInventorySheet(context, const StartBatchScreen()),
+            label: const Text('Start batch'),
+            icon: const Icon(Icons.add),
+          ),
     body: StreamBuilder<List<FermentationBatch>>(
-      stream: inventory.watchAllBatches(),
+      stream: widget.activeOnly
+          ? inventory.watchActiveBatches()
+          : inventory.watchAllBatches(),
       builder: (context, snapshot) {
         if (snapshot.hasError) return Center(child: Text('${snapshot.error}'));
         if (!snapshot.hasData) {
           return const Center(child: CircularProgressIndicator());
         }
-        final batches = snapshot.data!
-            .where((batch) => !discrepancies || (batch.varianceG ?? 0) != 0)
-            .where(
-              (batch) =>
-                  !activeOnly || batch.status == FermentationStatus.fermenting,
-            )
-            .toList();
-        if (batches.isEmpty) {
-          return Center(child: Text(discrepancies ? 'No discrepancies' : 'No batches yet'));
+        if (allPages != null) {
+          return FutureBuilder<List<FermentationBatch>>(
+            future: allPages,
+            builder: (context, pages) {
+              if (pages.hasError) {
+                return Center(
+                  child: Text('Could not load more batches: ${pages.error}'),
+                );
+              }
+              if (!pages.hasData) {
+                return const Center(child: CircularProgressIndicator());
+              }
+              final current = {
+                for (final batch in pages.data!) batch.id: batch,
+              };
+              for (final batch in snapshot.data!) {
+                current[batch.id] = batch;
+              }
+              return _list(context, current.values.toList(), false);
+            },
+          );
         }
-        return ListView(
-          children: [
-            for (final batch in batches)
-              ListTile(
-                title: Text(batch.purchaseRef ?? batch.id),
-                subtitle: Text(
-                  [
-                    'Started: ${batch.startedAt.toDate().toLocal().toString().substring(0, 16)}',
-                    if (batch.supplier != null) '${batch.supplier} · Box ${batch.boxNumber}',
-                    '${quantity(batch.wetWeightG, InventoryUnit.g)} received · ${batch.status.wireValue}',
-                    if (batch.purchaseWeightG case final purchased?) 'Receipt: ${quantity(purchased, InventoryUnit.g)}',
-                    if (batch.varianceG case final variance?)
-                      weightComparison(variance),
-                  ].join('\n'),
-                ),
-                trailing: batch.status == FermentationStatus.fermenting
-                    ? const Icon(Icons.chevron_right)
-                    : null,
-                onTap: batch.status == FermentationStatus.fermenting
-                    ? () => open(context, CompleteBatchScreen(batch: batch))
-                    : null,
-              ),
-          ],
-        );
+        return _list(context, snapshot.data!, snapshot.data!.length == 50);
       },
     ),
   );
+
+  Widget _list(
+    BuildContext context,
+    List<FermentationBatch> source,
+    bool more,
+  ) {
+    final batches = source
+        .where((batch) => !widget.discrepancies || (batch.varianceG ?? 0) != 0)
+        .where(
+          (batch) =>
+              !widget.activeOnly ||
+              batch.status == FermentationStatus.fermenting,
+        )
+        .where(
+          (batch) =>
+              !widget.readyOnly || batch.stageAt(DateTime.now()) == 'Ready',
+        )
+        .toList();
+    if (widget.selectedBatchId != null) {
+      batches.sort(
+        (a, b) =>
+            (b.id == widget.selectedBatchId ? 1 : 0) -
+            (a.id == widget.selectedBatchId ? 1 : 0),
+      );
+    }
+    if (batches.isEmpty && !more) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(widget.discrepancies ? 'No discrepancies' : 'No batches yet'),
+            TextButton(
+              onPressed: () =>
+                  openInventorySheet(context, const StartBatchScreen()),
+              child: const Text('Start fermentation'),
+            ),
+          ],
+        ),
+      );
+    }
+    return ListView(
+      children: [
+        for (final batch in batches) ...[
+          InventoryBatchCard(
+            batch: batch,
+            now: DateTime.now(),
+            onComplete: () =>
+                openInventorySheet(context, CompleteBatchScreen(batch: batch)),
+          ),
+          AppSpacing.smallGap,
+        ],
+        if (more)
+          TextButton(
+            onPressed: () => setState(
+              () => allPages = inventory.loadBatches(
+                activeOnly: widget.activeOnly,
+              ),
+            ),
+            child: const Text('Load more batches'),
+          ),
+      ],
+    );
+  }
 }
 
-class StartBatchScreen extends StatefulWidget {
+class StartBatchScreen extends ConsumerStatefulWidget {
   const StartBatchScreen({super.key});
   @override
-  State<StartBatchScreen> createState() => _StartBatchScreenState();
+  ConsumerState<StartBatchScreen> createState() => _StartBatchScreenState();
 }
 
-class _StartBatchScreenState extends State<StartBatchScreen> {
+class _StartBatchScreenState extends ConsumerState<StartBatchScreen> {
   final supplier = TextEditingController();
   final purchase = TextEditingController();
   final box = TextEditingController();
@@ -971,7 +1541,7 @@ class _StartBatchScreenState extends State<StartBatchScreen> {
   }
 
   final weight = TextEditingController();
-  final hours = TextEditingController();
+  final hours = TextEditingController(text: '144');
   bool saving = false;
   @override
   void dispose() {
@@ -990,6 +1560,14 @@ class _StartBatchScreenState extends State<StartBatchScreen> {
     body: ListView(
       padding: const EdgeInsets.all(16),
       children: [
+        InventoryQuantityField(
+          controller: weight,
+          label: 'Wet weight (kg)',
+          unit: 'kg',
+          decimalPlaces: 3,
+          onChanged: (_) => setState(() {}),
+        ),
+        AppSpacing.smallGap,
         for (final (controller, label) in [
           (supplier, 'Supplier'),
           (purchase, 'Purchase receipt reference'),
@@ -1003,7 +1581,6 @@ class _StartBatchScreenState extends State<StartBatchScreen> {
           ),
         for (final (controller, label) in [
           (expected, 'Weight on purchase receipt (kg)'),
-          (weight, 'Wet weight (kg)'),
         ])
           TextField(
             controller: controller,
@@ -1020,11 +1597,27 @@ class _StartBatchScreenState extends State<StartBatchScreen> {
                 child: Text(weightComparison(received - purchased)),
               ),
         const SizedBox(height: 12),
+        Wrap(
+          spacing: AppSpacing.small,
+          children: [
+            for (final days in [5, 6, 7])
+              ChoiceChip(
+                label: Text('$days days'),
+                selected: hours.text == '${days * 24}',
+                onSelected: (_) => setState(() => hours.text = '${days * 24}'),
+              ),
+          ],
+        ),
         TextField(
           controller: hours,
           keyboardType: TextInputType.number,
           decoration: const InputDecoration(labelText: 'Duration (hours)'),
+          onChanged: (_) => setState(() {}),
         ),
+        if (int.tryParse(hours.text) != null)
+          Text(
+            'Ends ${DateTime.now().add(Duration(hours: int.parse(hours.text))).toLocal().toString().substring(0, 16)}',
+          ),
         const SizedBox(height: 18),
         FilledButton(
           onPressed: saving
@@ -1033,20 +1626,32 @@ class _StartBatchScreenState extends State<StartBatchScreen> {
                   final received = grams(weight.text);
                   final purchased = grams(expected.text);
                   final duration = int.tryParse(hours.text) ?? 0;
-                  final missingDetails = [supplier, purchase, box]
-                      .any((field) => field.text.trim().isEmpty);
-                  if (received == null || received <= 0 ||
-                      purchased == null || purchased <= 0 ||
-                      duration <= 0 || missingDetails) {
+                  final missingDetails = [
+                    supplier,
+                    purchase,
+                    box,
+                  ].any((field) => field.text.trim().isEmpty);
+                  if (received == null ||
+                      received <= 0 ||
+                      purchased == null ||
+                      purchased <= 0 ||
+                      duration <= 0 ||
+                      missingDetails) {
                     ScaffoldMessenger.of(context).showSnackBar(
                       const SnackBar(
-                        content: Text('Enter supplier, receipt, box, positive weights and duration.'),
+                        content: Text(
+                          'Enter supplier, receipt, box, positive weights and duration.',
+                        ),
                       ),
                     );
                     return;
                   }
                   setState(() => saving = true);
                   try {
+                    final startedAt = DateTime.now();
+                    final batchCode = await ref
+                        .read(batchCodesProvider)
+                        .next(startedAt: startedAt);
                     await inventory.startBatch(
                       userId: uid,
                       supplier: supplier.text,
@@ -1055,6 +1660,28 @@ class _StartBatchScreenState extends State<StartBatchScreen> {
                       purchaseWeightG: purchased,
                       wetWeightG: received,
                       durationHours: duration,
+                      startedAt: startedAt,
+                      batchCode: batchCode,
+                      scheduleNotification: (id, endsAt) async {
+                        try {
+                          await ref
+                              .read(fermentationNotificationsProvider)
+                              .schedule(id, batchCode, endsAt);
+                        } catch (_) {
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text(
+                                  'The reminder could not be scheduled.',
+                                ),
+                              ),
+                            );
+                          }
+                        }
+                      },
+                      cancelNotification: ref
+                          .read(fermentationNotificationsProvider)
+                          .cancel,
                     );
                     if (context.mounted) Navigator.pop(context);
                   } catch (error) {
@@ -1072,14 +1699,15 @@ class _StartBatchScreenState extends State<StartBatchScreen> {
   );
 }
 
-class CompleteBatchScreen extends StatefulWidget {
+class CompleteBatchScreen extends ConsumerStatefulWidget {
   const CompleteBatchScreen({super.key, required this.batch});
   final FermentationBatch batch;
   @override
-  State<CompleteBatchScreen> createState() => _CompleteBatchScreenState();
+  ConsumerState<CompleteBatchScreen> createState() =>
+      _CompleteBatchScreenState();
 }
 
-class _CompleteBatchScreenState extends State<CompleteBatchScreen> {
+class _CompleteBatchScreenState extends ConsumerState<CompleteBatchScreen> {
   final weight = TextEditingController();
   String? destinationId;
   bool saving = false;
@@ -1091,12 +1719,24 @@ class _CompleteBatchScreenState extends State<CompleteBatchScreen> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(widget.batch.id)),
+    appBar: AppBar(title: Text(widget.batch.displayCode)),
     body: ListView(
       padding: const EdgeInsets.all(16),
       children: [
+        StreamBuilder<({FermentationBatch? batch, bool pending})>(
+          stream: inventory.watchBatchState(widget.batch.id),
+          builder: (context, snapshot) => snapshot.data?.pending == true
+              ? const Text(
+                  'Pending sync',
+                  style: TextStyle(color: AppColors.warning),
+                )
+              : const SizedBox.shrink(),
+        ),
         Text(
           'Wet weight ${quantity(widget.batch.wetWeightG, InventoryUnit.g)}',
+        ),
+        Text(
+          '${widget.batch.stageAt(DateTime.now())} · ${quantity(widget.batch.displayWeightG, InventoryUnit.g)} · ${widget.batch.startedAt.toDate().toLocal().toString().substring(0, 10)}',
         ),
         Text('Ends ${widget.batch.endsAt.toDate().toLocal()}'),
         const SizedBox(height: 12),
@@ -1129,20 +1769,25 @@ class _CompleteBatchScreenState extends State<CompleteBatchScreen> {
           },
         ),
         const SizedBox(height: 12),
-        TextField(
+        InventoryQuantityField(
           controller: weight,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          decoration: const InputDecoration(labelText: 'Final weight (kg)'),
+          label: 'Final weight',
+          unit: 'kg',
+          onChanged: (_) => setState(() {}),
         ),
+        if (oneDecimalKgToGrams(weight.text) != null)
+          Text(
+            'Weight lost ${((widget.batch.wetWeightG - oneDecimalKgToGrams(weight.text)!) / 1000).toStringAsFixed(1)} kg',
+          ),
         const SizedBox(height: 18),
         FilledButton(
           onPressed: saving
               ? null
               : () async {
-                  final grams = (double.tryParse(weight.text) ?? 0) * 1000;
+                  final grams = oneDecimalKgToGrams(weight.text) ?? 0;
                   if (destinationId == null ||
                       grams <= 0 ||
-                      grams != grams.round()) {
+                      grams > widget.batch.wetWeightG) {
                     ScaffoldMessenger.of(context).showSnackBar(
                       const SnackBar(
                         content: Text('Select an item and valid final weight.'),
@@ -1160,10 +1805,18 @@ class _CompleteBatchScreenState extends State<CompleteBatchScreen> {
                     }
                     await inventory.completeBatch(
                       batchId: widget.batch.id,
+                      source: widget.batch,
                       destination: destination,
                       userId: uid,
-                      finalWeightG: grams.round(),
+                      finalWeightG: grams,
                     );
+                    try {
+                      await ref
+                          .read(fermentationNotificationsProvider)
+                          .cancel(widget.batch.id);
+                    } catch (_) {
+                      // Completion is already saved if cancelling a device reminder fails.
+                    }
                     if (context.mounted) Navigator.pop(context);
                   } catch (error) {
                     if (context.mounted) {
@@ -1256,6 +1909,48 @@ class InventorySettingsScreen extends StatelessWidget {
               title: const Text('Add item'),
               trailing: const Icon(Icons.add),
               onTap: () => open(context, const AddItemScreen()),
+            ),
+            ListTile(
+              title: const Text('Remove demo data'),
+              subtitle: const Text('Deletes only records marked as demo'),
+              onTap: () async {
+                final confirmed = await showDialog<bool>(
+                  context: context,
+                  builder: (dialog) => AlertDialog(
+                    title: const Text('Remove demo data?'),
+                    content: const Text(
+                      'This removes demo inventory records and their demo history.',
+                    ),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(dialog, false),
+                        child: const Text('Cancel'),
+                      ),
+                      FilledButton(
+                        onPressed: () => Navigator.pop(dialog, true),
+                        child: const Text('Remove'),
+                      ),
+                    ],
+                  ),
+                );
+                if (confirmed != true || !context.mounted) return;
+                try {
+                  final removed = await inventory.removeDemoData();
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text('Removed $removed demo records.')),
+                    );
+                  }
+                } catch (error) {
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text('Could not remove demo data: $error'),
+                      ),
+                    );
+                  }
+                }
+              },
             ),
             const Padding(
               padding: EdgeInsets.all(16),

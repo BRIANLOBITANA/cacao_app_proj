@@ -1,0 +1,110 @@
+// Run with firebase emulators:exec --only auth,firestore --project demo-cacao-req.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+
+const project = 'demo-cacao-req';
+const root = `projects/${project}/databases/(default)/documents/`;
+const db = `http://127.0.0.1:8080/v1/${root.slice(0, -1)}`;
+const auth = 'http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:signUp?key=demo';
+const stamp = { timestampValue: '2026-12-10T01:00:00Z' };
+
+function encode(value) {
+  if (value === null) return { nullValue: 'NULL_VALUE' };
+  if (value?.timestampValue) return value;
+  if (typeof value === 'string') return { stringValue: value };
+  if (typeof value === 'number') return { integerValue: String(value) };
+  if (typeof value === 'boolean') return { booleanValue: value };
+  throw new Error(`Unsupported value ${value}`);
+}
+
+function write(path, data) {
+  return { update: { name: root + path,
+    fields: Object.fromEntries(Object.entries(data).map(([key, val]) => [key, encode(val)])) } };
+}
+
+async function commit(token, writes) {
+  return fetch(`${db}:commit`, { method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ writes }) });
+}
+
+test('batch codes and demo marker are accepted; malformed labels and workflow writes are rejected', async () => {
+  const name = `inventory-${randomUUID()}@example.test`;
+  const signed = await fetch(auth, { method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: name, password: 'test-password', returnSecureToken: true }) });
+  assert.equal(signed.status, 200);
+  const { idToken, localId } = await signed.json();
+  const profile = await commit('owner', [write(`users/${localId}`, {
+    name: 'Inventory Tester', username: localId, email: name,
+    role: 'procurement_officer', createdAt: stamp,
+  })]);
+  assert.equal(profile.status, 200, await profile.text());
+
+  const valid = {
+    userId: localId, wetWeightG: 5000, startedAt: stamp,
+    durationHours: 120, endsAt: stamp, status: 'fermenting',
+    finalWeightG: null, stockMovementId: null,
+    batchCode: 'FB-261210-A1', isDemo: true,
+  };
+  const accepted = await commit(idToken, [write(`fermentationBatches/${randomUUID()}`, valid)]);
+  assert.equal(accepted.status, 200, await accepted.text());
+  const malformed = await commit(idToken, [write(`fermentationBatches/${randomUUID()}`, {
+    ...valid, batchCode: 'FB-wrong',
+  })]);
+  assert.equal(malformed.status, 403);
+  const forbidden = await commit(idToken, [write(`stockCounts/${randomUUID()}`, {
+    itemId: 'beans', userId: localId, countedAt: stamp,
+    systemQuantity: 5, countedQuantity: 4, difference: -1,
+  })]);
+  assert.equal(forbidden.status, 403);
+
+  const itemId = `beans-${randomUUID()}`;
+  const batchId = `batch-${randomUUID()}`;
+  const seeded = await commit('owner', [write(`inventoryItems/${itemId}`, {
+    name: 'Fermented beans', category: 'bean', variant: 'fermented', unit: 'g',
+    quantityOnHand: 0, reorderLevel: 1000,
+  })]);
+  assert.equal(seeded.status, 200, await seeded.text());
+  const started = await commit(idToken, [write(`fermentationBatches/${batchId}`, valid)]);
+  assert.equal(started.status, 200, await started.text());
+
+  function completion() {
+    const movementId = randomUUID();
+    const batchPath = root + `fermentationBatches/${batchId}`;
+    const itemPath = root + `inventoryItems/${itemId}`;
+    return [
+      write(`stockMovements/${movementId}`, {
+        itemId, itemName: 'Fermented beans', userId: localId,
+        type: 'in', quantity: 4000, reason: `Fermentation batch ${batchId}`,
+        batchCode: valid.batchCode, fermentationBatchId: batchId, createdAt: stamp,
+      }),
+      { update: { name: itemPath, fields: { lastMovementId: encode(movementId) } },
+        updateMask: { fieldPaths: ['lastMovementId'] },
+        updateTransforms: [{ fieldPath: 'quantityOnHand', increment: encode(4000) }] },
+      { update: { name: batchPath, fields: {
+        status: encode('done'), finalWeightG: encode(4000),
+        completedAt: encode(stamp), stockMovementId: encode(movementId),
+      } }, updateMask: { fieldPaths: ['status', 'finalWeightG', 'completedAt', 'stockMovementId'] } },
+      write(`activityLogs/${randomUUID()}`, {
+        userId: localId, action: 'complete', entityType: 'fermentationBatch',
+        entityId: batchId, description: 'Completed fermentation batch', createdAt: stamp,
+      }),
+      write(`alerts/${randomUUID()}`, {
+        userId: localId, type: 'fermentation', title: 'Batch completed',
+        message: 'Fermented beans updated', targetType: 'inventoryItem', targetId: itemId,
+        isRead: false, createdAt: stamp,
+      }),
+    ];
+  }
+  const first = await commit(idToken, completion());
+  assert.equal(first.status, 200, await first.text());
+  const repeated = await commit(idToken, completion());
+  assert.equal(repeated.status, 403);
+  const item = await fetch(`${db}/inventoryItems/${itemId}`, {
+    headers: { Authorization: `Bearer ${idToken}` },
+  });
+  assert.equal(item.status, 200);
+  assert.equal((await item.json()).fields.quantityOnHand.integerValue, '4000');
+});

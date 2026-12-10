@@ -53,7 +53,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     _syncedBatchUid = staff.uid;
     ref
         .read(inventoryProvider)
-        .watchAllBatches()
+        .watchActiveBatches()
         .first
         .then(
           (batches) => ref

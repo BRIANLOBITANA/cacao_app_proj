@@ -19,6 +19,8 @@ class FermentationBatch {
     this.finalWeightG,
     this.completedAt,
     this.stockMovementId,
+    this.batchCode,
+    this.isDemo = false,
   });
 
   final String id;
@@ -36,6 +38,26 @@ class FermentationBatch {
   final int? finalWeightG;
   final Timestamp? completedAt;
   final String? stockMovementId;
+  final String? batchCode;
+  final bool isDemo;
+
+  String get displayCode {
+    if (batchCode != null && batchCode!.isNotEmpty) return batchCode!;
+    final day = startedAt.toDate().toLocal();
+    final date =
+        '${day.year.toString().padLeft(4, '0')}-${day.month.toString().padLeft(2, '0')}-${day.day.toString().padLeft(2, '0')}';
+    return '$date · ${id.length <= 4 ? id : id.substring(id.length - 4)}';
+  }
+
+  String stageAt(DateTime now) => status == FermentationStatus.done
+      ? 'Done'
+      : endsAt.toDate().isAfter(now)
+      ? 'Fermenting'
+      : 'Ready';
+
+  int get displayWeightG => status == FermentationStatus.done
+      ? finalWeightG ?? wetWeightG
+      : wetWeightG;
 
   factory FermentationBatch.fromFirestore(
     DocumentSnapshot<Map<String, dynamic>> snapshot, [
@@ -58,6 +80,8 @@ class FermentationBatch {
       finalWeightG: data['finalWeightG'] as int?,
       completedAt: data['completedAt'] as Timestamp?,
       stockMovementId: data['stockMovementId'] as String?,
+      batchCode: data['batchCode'] as String?,
+      isDemo: data['isDemo'] as bool? ?? false,
     );
   }
 
@@ -76,5 +100,7 @@ class FermentationBatch {
     'finalWeightG': finalWeightG,
     'completedAt': completedAt,
     'stockMovementId': stockMovementId,
+    if (batchCode != null) 'batchCode': batchCode,
+    if (isDemo) 'isDemo': true,
   };
 }

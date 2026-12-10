@@ -1,315 +1,243 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:material_ui/material_ui.dart';
+
+import '../../../core/app_services.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../../core/theme/app_spacing.dart';
 import '../../../core/widgets/status_badge.dart';
+import '../../../core/weights.dart';
+import '../../../data/quality_repository.dart';
+import '../../../data/suppliers_repository.dart';
+import '../../../models/firestore_enums.dart';
+import '../../../models/supplier.dart';
+import 'new_inspection_screen.dart';
+import 'supplier_contacts.dart';
 
-/// Supplier Quality Screen.
-///
-/// Displays cooperative farm quality audits, performance ratings, and defect rates.
-///
-/// Flutter Concept - Custom Card Layouts:
-/// Combining Row, Column, and flexible Expanded widgets allows creating informative
-/// multi-metric cards that adapt seamlessly across narrow and wide screens.
-class SuppliersScreen extends StatelessWidget {
-  const SuppliersScreen({super.key});
+class SuppliersScreen extends StatefulWidget {
+  const SuppliersScreen({super.key, this.suppliers});
 
-  final List<Map<String, dynamic>> _suppliers = const [
-    {
-      'name': 'Don Mateo Rivera',
-      'farm': 'Finca El Sol',
-      'location': 'Alta Verapaz, Sector 4',
-      'rating': 4.9,
-      'grade': 'Grade A+',
-      'gradeType': StatusType.optimal,
-      'defects': '0.8% defect rate',
-      'defectCount': 'Very Low',
-      'batchesCount': 28,
-      'description': 'Reliable supplier of well-fermented Criollo beans, consistently delivers on schedule.',
-      'initials': 'MR',
-    },
-    {
-      'name': 'Elena Ramos',
-      'farm': 'Parcela Las Brisas',
-      'location': 'Cobán Highlands',
-      'rating': 4.8,
-      'grade': 'Grade A',
-      'gradeType': StatusType.optimal,
-      'defects': '1.2% defect rate',
-      'defectCount': 'Low',
-      'batchesCount': 22,
-      'description': 'High-elevation shade-grown cacao with excellent bean uniformity and low moisture.',
-      'initials': 'ER',
-    },
-    {
-      'name': 'Finca Santa Rosa',
-      'farm': 'Cooperativa Agrícola',
-      'location': 'Rio Dulce Valley',
-      'rating': 4.6,
-      'grade': 'Grade A',
-      'gradeType': StatusType.optimal,
-      'defects': '1.9% defect rate',
-      'defectCount': 'Low',
-      'batchesCount': 35,
-      'description': 'Top producer of aromatic Trinitario lots with consistent post-harvest protocol adherence.',
-      'initials': 'SR',
-    },
-    {
-      'name': 'Carlos Mendez',
-      'farm': 'Rancho Flor de Cacao',
-      'location': 'San Pedro Valley',
-      'rating': 4.2,
-      'grade': 'Grade B+',
-      'gradeType': StatusType.attention,
-      'defects': '3.4% defect rate',
-      'defectCount': 'Moderate',
-      'batchesCount': 14,
-      'description': 'Steady harvest volumes; currently transitioning farm practices to reduce slaty beans.',
-      'initials': 'CM',
-    },
-    {
-      'name': 'Sociedad Bosque Verde',
-      'farm': 'Agroforestería Comunitaria',
-      'location': 'Sierra de las Minas',
-      'rating': 4.9,
-      'grade': 'Grade A+',
-      'gradeType': StatusType.optimal,
-      'defects': '0.5% defect rate',
-      'defectCount': 'Minimal',
-      'batchesCount': 19,
-      'description': 'Award-winning agroforestry collective delivering hand-sorted, export-grade micro-lots.',
-      'initials': 'BV',
-    },
-  ];
+  /// Optional stream keeps the screen easy to exercise in widget tests.
+  final Stream<List<Supplier>>? suppliers;
+
+  @override
+  State<SuppliersScreen> createState() => _SuppliersScreenState();
+}
+
+class _SuppliersScreenState extends State<SuppliersScreen> {
+  late final repository = SuppliersRepository(FirebaseFirestore.instance);
+  late final savedSuppliers = repository.watchSuppliers();
+
+  void _openInspection(AppServices? services, {String? supplierId}) {
+    if (services == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Supplier grading is unavailable.')),
+      );
+      return;
+    }
+    Navigator.push(
+      context,
+      MaterialPageRoute<void>(
+        builder: (_) => NewInspectionScreen(initialSupplierId: supplierId),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
+    final services = AppScope.maybeOf(context);
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: AppBar(
         title: const Text('Supplier Quality'),
         actions: [
           IconButton(
-            icon: const Icon(Icons.sort_rounded),
-            tooltip: 'Sort suppliers',
-            onPressed: () {
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text('Sorted by highest quality rating.')),
-              );
-            },
+            tooltip: 'Supplier contacts',
+            icon: const Icon(Icons.contacts_outlined),
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute<void>(
+                builder: (_) => SupplierContacts(repository),
+              ),
+            ),
           ),
         ],
       ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // 1. Section Header (starts right under the app bar)
-            const Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    'Active Member Farms (12)',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.primary,
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+      floatingActionButton: services == null
+          ? null
+          : FloatingActionButton.extended(
+              onPressed: () => _openInspection(services),
+              icon: const Icon(Icons.fact_check_outlined),
+              label: const Text('Record inspection'),
+            ),
+      body: StreamBuilder<List<Supplier>>(
+        stream: widget.suppliers ?? savedSuppliers,
+        builder: (context, snapshot) {
+          if (snapshot.hasError) {
+            return const Center(child: Text('Could not load suppliers.'));
+          }
+          if (!snapshot.hasData) {
+            return const Center(child: CircularProgressIndicator());
+          }
+
+          final suppliers = snapshot.requireData
+              .where((supplier) => supplier.id != SuppliersRepository.walkInId)
+              .toList();
+          if (suppliers.isEmpty) {
+            return const Center(
+              child: Text('Add your first supplier in Supplier contacts.'),
+            );
+          }
+
+          return ListView(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 100),
+            children: [
+              Text(
+                'Tap a supplier to enter an inspection and calculate its grade.',
+                style: Theme.of(context).textTheme.bodyMedium,
+              ),
+              const SizedBox(height: 12),
+              for (final supplier in suppliers) ...[
+                _SupplierCard(
+                  supplier: supplier,
+                  onTap: () => _openInspection(
+                    services,
+                    supplierId: supplier.id,
                   ),
                 ),
-                SizedBox(width: 8),
+                const SizedBox(height: 10),
+              ],
+              if (services != null) ...[
+                const SizedBox(height: 12),
                 Text(
-                  'Average Grade: A',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: AppColors.success,
-                  ),
+                  'Recent inspections',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                const SizedBox(height: 8),
+                _RecentInspections(
+                  stream: services.quality.watchRecentInspectionEntries(),
                 ),
               ],
-            ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
 
-            const SizedBox(height: 12),
+class _SupplierCard extends StatelessWidget {
+  const _SupplierCard({required this.supplier, required this.onTap});
 
-            // 2. Supplier Cards List
-            ListView.separated(
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              itemCount: _suppliers.length,
-              separatorBuilder: (context, index) => const SizedBox(height: 12),
-              itemBuilder: (context, index) {
-                final supplier = _suppliers[index];
-                return _SupplierCard(supplier: supplier);
-              },
-            ),
+  final Supplier supplier;
+  final VoidCallback onTap;
 
-            const SizedBox(height: 24),
-          ],
+  @override
+  Widget build(BuildContext context) {
+    final grade = supplier.currentGrade;
+    final gradeType = switch (grade) {
+      SupplierGrade.a => StatusType.optimal,
+      SupplierGrade.b => StatusType.attention,
+      SupplierGrade.c || SupplierGrade.d => StatusType.alert,
+      null => StatusType.neutral,
+    };
+
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(AppSpacing.lg),
+          child: Row(
+            children: [
+              const CircleAvatar(
+                child: Icon(Icons.agriculture_outlined),
+              ),
+              const SizedBox(width: AppSpacing.md),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      supplier.name,
+                      style: Theme.of(context).textTheme.titleMedium,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    const SizedBox(height: AppSpacing.xs),
+                    Text(
+                      [
+                        supplier.isRegular
+                            ? 'Regular supplier'
+                            : 'Non-regular supplier',
+                        ?supplier.address,
+                        ?supplier.phone,
+                      ].join(' Â· '),
+                      style: Theme.of(context).textTheme.bodySmall,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: AppSpacing.sm),
+              StatusBadge(
+                label: grade == null ? 'Not yet graded' : 'Grade ${grade.wireValue}',
+                type: gradeType,
+              ),
+            ],
+          ),
         ),
       ),
     );
   }
 }
 
-/// Individual supplier quality card
-class _SupplierCard extends StatelessWidget {
-  final Map<String, dynamic> supplier;
+class _RecentInspections extends StatelessWidget {
+  const _RecentInspections({required this.stream});
 
-  const _SupplierCard({required this.supplier});
+  final Stream<List<InspectionEntry>> stream;
 
   @override
-  Widget build(BuildContext context) {
-    final double rating = supplier['rating'] as double;
-
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: AppColors.border, width: 1.8),
-        boxShadow: const [
-          BoxShadow(
-            color: AppColors.shadow,
-            blurRadius: 8,
-            offset: Offset(0, 3),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+  Widget build(BuildContext context) => StreamBuilder<List<InspectionEntry>>(
+    stream: stream,
+    builder: (context, snapshot) {
+      if (snapshot.hasError) {
+        return const Text('Could not load recent inspections.');
+      }
+      final entries = snapshot.data;
+      if (entries == null) {
+        return const Center(child: CircularProgressIndicator());
+      }
+      if (entries.isEmpty) return const Text('No inspections recorded yet.');
+      return Column(
         children: [
-          // Top Row: Avatar Initials, Name, Grade Badge
-          Row(
-            children: [
-              Container(
-                width: 42,
-                height: 42,
-                decoration: BoxDecoration(
-                  color: AppColors.surfaceVariant,
-                  shape: BoxShape.circle,
-                  border: Border.all(color: AppColors.border, width: 1.5),
+          for (final entry in entries)
+            Card(
+              child: ListTile(
+                title: Text(entry.inspection.supplierName),
+                subtitle: Text(
+                  '${_formatDate(entry.inspection.inspectedAt.toDate())} Â· '
+                  '${formatKg(entry.inspection.defectiveWeightG)} of '
+                  '${formatKg(entry.inspection.totalWeightG)} kg defective '
+                  '(${formatDefectPercent(entry.inspection.defectiveWeightG, entry.inspection.totalWeightG)})'
+                  '${entry.pendingSync ? ' Â· Pending sync' : ''}',
                 ),
-                alignment: Alignment.center,
-                child: Text(
-                  supplier['initials'] as String,
-                  style: const TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.primary,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      supplier['name'] as String,
-                      style: const TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w700,
-                        color: AppColors.textPrimary,
-                      ),
-                    ),
-                    Text(
-                      '${supplier['farm']} • ${supplier['location']}',
-                      style: const TextStyle(
-                        fontSize: 12,
-                        color: AppColors.textSecondary,
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ],
+                trailing: StatusBadge(
+                  label: 'Grade ${entry.inspection.grade.wireValue}',
+                  type: entry.inspection.grade == SupplierGrade.a
+                      ? StatusType.optimal
+                      : entry.inspection.grade == SupplierGrade.b
+                      ? StatusType.attention
+                      : StatusType.alert,
                 ),
               ),
-              StatusBadge(
-                label: supplier['grade'] as String,
-                type: supplier['gradeType'] as StatusType,
-              ),
-            ],
-          ),
-
-          const SizedBox(height: 14),
-
-          // Rating & Defects Stat Row
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            decoration: BoxDecoration(
-              color: AppColors.surfaceVariant.withValues(alpha: 0.5),
-              borderRadius: BorderRadius.circular(12),
             ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                // Star Rating
-                Row(
-                  children: [
-                    const Icon(
-                      Icons.star_rounded,
-                      color: AppColors.accent,
-                      size: 18,
-                    ),
-                    const SizedBox(width: 4),
-                    Text(
-                      rating.toStringAsFixed(1),
-                      style: const TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                        color: AppColors.primary,
-                      ),
-                    ),
-                    const SizedBox(width: 4),
-                    Text(
-                      '(${supplier['batchesCount']} batches)',
-                      style: const TextStyle(
-                        fontSize: 11,
-                        color: AppColors.textMuted,
-                      ),
-                    ),
-                  ],
-                ),
-
-                // Defect Percentage
-                Row(
-                  children: [
-                    const Icon(
-                      Icons.check_circle_rounded,
-                      color: AppColors.success,
-                      size: 14,
-                    ),
-                    const SizedBox(width: 4),
-                    Text(
-                      supplier['defects'] as String,
-                      style: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: AppColors.primary,
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-
-          const SizedBox(height: 10),
-
-          // Supplier description (max 2 lines with ellipsis)
-          Text(
-            supplier['description'] as String,
-            style: const TextStyle(
-              fontSize: 12,
-              color: AppColors.textSecondary,
-              height: 1.35,
-            ),
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-          ),
         ],
-      ),
-    );
-  }
+      );
+    },
+  );
 }
+
+String _formatDate(DateTime date) =>
+    '${date.year}-${date.month.toString().padLeft(2, '0')}-'
+    '${date.day.toString().padLeft(2, '0')}';

@@ -63,8 +63,8 @@ Future<Uint8List> requisitionPdf(
             for (final line in saved.lines)
               [
                 line.itemName,
-                line.quantityRequested.toString(),
-                pesos(line.estimatedUnitPrice),
+                quantityLabel(line.quantityRequested, line.pricingUnit),
+                priceLabel(line.estimatedUnitPrice, line.pricingUnit),
                 amountPesos(lineAmount(line)),
               ],
           ],

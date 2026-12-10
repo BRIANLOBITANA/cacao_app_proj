@@ -2,10 +2,11 @@ import 'dart:async';
 
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../models/fermentation_batch.dart';
 import '../../../models/firestore_enums.dart';
-import 'inventory_screen.dart' show inventory;
+import '../inventory_providers.dart';
 
 /// A shared staff reminder. Completing a batch clears it on every open device.
 class FermentationNotice extends StatefulWidget {
@@ -29,22 +30,21 @@ class _FermentationNoticeState extends State<FermentationNotice> {
   );
 }
 
-class _StaffBatches extends StatefulWidget {
+class _StaffBatches extends ConsumerStatefulWidget {
   const _StaffBatches({super.key});
 
   @override
-  State<_StaffBatches> createState() => _StaffBatchesState();
+  ConsumerState<_StaffBatches> createState() => _StaffBatchesState();
 }
 
-class _StaffBatchesState extends State<_StaffBatches> {
-  late final batches = inventory.watchAllBatches();
+class _StaffBatchesState extends ConsumerState<_StaffBatches> {
+  late final batches = ref.read(inventoryRepositoryProvider).watchAllBatches();
 
   @override
   Widget build(BuildContext context) => StreamBuilder<List<FermentationBatch>>(
     stream: batches,
-    builder: (context, snapshot) => BatchDeadlineNotice(
-      batches: snapshot.data ?? const [],
-    ),
+    builder: (context, snapshot) =>
+        BatchDeadlineNotice(batches: snapshot.data ?? const []),
   );
 }
 

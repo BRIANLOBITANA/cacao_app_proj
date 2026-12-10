@@ -1,0 +1,139 @@
+import 'package:cacao_app_prototype/core/staff_session.dart';
+import 'package:cacao_app_prototype/data/requisitions_repository.dart';
+import 'package:cacao_app_prototype/features/receiving/presentation/receiving_screen.dart';
+import 'package:cacao_app_prototype/features/requisitions/requisition_providers.dart';
+import 'package:cacao_app_prototype/models/app_user.dart';
+import 'package:cacao_app_prototype/models/assignment_receipt.dart';
+import 'package:cacao_app_prototype/models/firestore_enums.dart';
+import 'package:cacao_app_prototype/models/requisition.dart';
+import 'package:cacao_app_prototype/models/requisition_assignment.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+void main() {
+  final staff = AppUser(
+    uid: 'staff',
+    name: 'Buyer',
+    username: 'buyer',
+    email: 'buyer@test.local',
+    role: UserRole.procurementOfficer,
+    createdAt: Timestamp.now(),
+  );
+  final header = Requisition(
+    id: 'req',
+    requisitionNo: 'REQ-TEST',
+    triggerType: RequisitionTriggerType.urgentRequest,
+    preparedBy: 'staff',
+    preparedByName: 'Buyer',
+    status: RequisitionStatus.reconciled,
+    notes: '',
+    createdAt: Timestamp.now(),
+    revision: 5,
+  );
+  final assignment = RequisitionAssignment(
+    id: 'a',
+    consolidatorId: 'c',
+    consolidatorName: 'Consolidator',
+    supplierId: 's',
+    supplierName: 'Farm Supplier',
+    assignedAt: Timestamp.now(),
+    status: AssignmentStatus.reconciled,
+  );
+  const receipt = AssignmentReceipt(
+    id: 'r',
+    receiptNo: 'OR-1',
+    itemId: 'beans',
+    itemName: 'Cacao beans',
+    quantity: 10,
+    receivedQuantity: 3,
+    unitPrice: 100,
+  );
+
+  testWidgets('Receiving lists outstanding lines from reconciled purchases', (
+    tester,
+  ) async {
+    final line = (
+      header: header,
+      assignment: assignment,
+      receipt: receipt,
+      pending: false,
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          staffProvider.overrideWith((_) => Stream.value(staff)),
+          receivingQueueProvider.overrideWith(
+            (_) async => <ReceivingQueueEntry>[line],
+          ),
+        ],
+        child: const MaterialApp(home: ReceivingScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Receiving'), findsOneWidget);
+    expect(find.text('Cacao beans'), findsOneWidget);
+    expect(find.textContaining('REQ-TEST · Farm Supplier'), findsOneWidget);
+    expect(find.textContaining('Remaining 7'), findsOneWidget);
+  });
+
+  testWidgets('Receiving requires a staff session', (tester) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          staffProvider.overrideWith((_) => Stream.value(null)),
+          receivingQueueProvider.overrideWith(
+            (_) async => <ReceivingQueueEntry>[],
+          ),
+        ],
+        child: const MaterialApp(home: ReceivingScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Staff access is required'), findsOneWidget);
+  });
+
+  testWidgets(
+    'wet arrival uses kg, a fermentation box, and six days by default',
+    (tester) async {
+      const wet = AssignmentReceipt(
+        id: 'wet',
+        receiptNo: 'OR-WET',
+        itemId: 'wet_cacao_beans_purchase',
+        itemName: 'Wet cacao beans',
+        quantity: 5000,
+        receivedQuantity: 2000,
+        unitPrice: 12000,
+        pricingUnit: 'kg',
+        kind: 'wetBeans',
+      );
+      final line = (
+        header: header,
+        assignment: assignment,
+        receipt: wet,
+        pending: false,
+      );
+      const key = (id: 'req', assignmentId: 'a', receiptId: 'wet');
+      const path = 'requisitions/req/assignments/a/receipts/wet';
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            staffProvider.overrideWith((_) => Stream.value(staff)),
+            receivingsProvider(key).overrideWith((_) => Stream.value([])),
+            receiptMovementsProvider(path)
+                .overrideWith((_) => Stream.value([])),
+          ],
+          child: MaterialApp(home: ReceivingDetailScreen(line)),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Purchased 5 kg'), findsOneWidget);
+      expect(find.text('Delivered wet weight (kg)'), findsOneWidget);
+      expect(find.text('Fermentation box number'), findsOneWidget);
+      expect(find.text('6 days'), findsOneWidget);
+      expect(find.text('Close short delivery'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+}

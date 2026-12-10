@@ -76,6 +76,22 @@ void main() {
       );
       expect(countRead.difference, -500);
       expect(countRead.isDemo, true);
+      expect(countRead.investigationNote, isNull);
+      final investigated = StockCount(
+        id: 'count-with-note',
+        itemId: 'dried',
+        userId: 'staff',
+        countedAt: now,
+        systemQuantity: 1000,
+        countedQuantity: 900,
+        investigationNote: '100 g spilled during transfer.',
+      );
+      expect(
+        StockCount.fromFirestore(
+          LocalSnapshot('count-with-note', investigated.toFirestore()),
+        ).investigationNote,
+        '100 g spilled during transfer.',
+      );
 
       final production = ProductionRun(
         id: 'run',

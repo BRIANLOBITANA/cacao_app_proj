@@ -5,11 +5,13 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/app_spacing.dart';
 import '../../../core/staff_session.dart';
+import '../../../core/weights.dart';
 import '../../../core/widgets/app_async_state.dart';
 import '../../../core/widgets/app_feedback.dart';
 import '../../../core/widgets/app_form_fields.dart';
 import '../../../core/widgets/app_list_row.dart';
 import '../../../core/widgets/status_badge.dart';
+import '../../../data/requisitions_repository.dart';
 import '../../../models/assignment_receipt.dart';
 import '../../../models/firestore_enums.dart';
 import '../../../models/inventory_item.dart';
@@ -40,12 +42,13 @@ class _AssignmentState extends ConsumerState<RequisitionAssignmentScreen> {
   final receiptForm = GlobalKey<FormState>();
   final reconcileForm = GlobalKey<FormState>();
   final amountIssued = TextEditingController();
-  final issuedBy = TextEditingController();
+  String? issuedByCashierId;
   final ackNo = TextEditingController();
   final receiptNo = TextEditingController();
   final amountReturned = TextEditingController();
-  final reconciledBy = TextEditingController();
+  String? reconciledByCashierId;
   final entries = <_ReceiptEntry>[_ReceiptEntry()];
+  bool receiptPrefilled = false;
   bool busy = false;
 
   @override
@@ -61,14 +64,7 @@ class _AssignmentState extends ConsumerState<RequisitionAssignmentScreen> {
 
   @override
   void dispose() {
-    for (final c in [
-      amountIssued,
-      issuedBy,
-      ackNo,
-      receiptNo,
-      amountReturned,
-      reconciledBy,
-    ]) {
+    for (final c in [amountIssued, ackNo, receiptNo, amountReturned]) {
       c.dispose();
     }
     for (final entry in entries) {
@@ -87,8 +83,51 @@ class _AssignmentState extends ConsumerState<RequisitionAssignmentScreen> {
     appMessage('$label queued.');
   }
 
+  void fillReceiptFromRequest(
+    SavedRequisition requested,
+    List<InventoryItem> catalog,
+  ) {
+    final oldEntries = List<_ReceiptEntry>.of(entries);
+    entries.clear();
+    for (final line in requested.lines) {
+      final item = catalog
+          .where((candidate) => candidate.id == line.itemId)
+          .firstOrNull;
+      final wet = line.isWetBeans || item?.category == InventoryCategory.bean;
+      if (!wet && item == null) continue;
+      final weight = wet || item?.unit == InventoryUnit.g;
+      final entry = _ReceiptEntry()
+        ..itemId = wet ? wetBeansItemId : line.itemId;
+      entry.quantity.text = weight
+          ? formatKg(line.quantityRequested)
+          : line.quantityRequested.toString();
+      entry.price.text = decimalPesos(
+        weight && line.pricingUnit != 'kg'
+            ? line.estimatedUnitPrice * 1000
+            : line.estimatedUnitPrice,
+      );
+      entries.add(entry);
+    }
+    if (entries.isEmpty) entries.add(_ReceiptEntry());
+    receiptPrefilled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      for (final entry in oldEntries) {
+        entry.dispose();
+      }
+    });
+  }
+
   Future<void> issue(RequisitionAssignment assignment, bool regular) async {
     if (busy || !cashForm.currentState!.validate()) return;
+    final cashier = ref
+        .read(cashiersProvider)
+        .value
+        ?.where((c) => c.id == issuedByCashierId && c.isActive)
+        .firstOrNull;
+    if (cashier == null) {
+      appMessage('Select an active cashier.');
+      return;
+    }
     final actor = ref.read(staffProvider).value;
     final partner = ref
         .read(partnersProvider)
@@ -118,7 +157,7 @@ class _AssignmentState extends ConsumerState<RequisitionAssignmentScreen> {
             partner,
             actor,
             amountIssued: parseCentavos(amountIssued.text)!,
-            issuedByName: issuedBy.text,
+            issuedByName: cashier.name,
             acknowledgmentReceiptNo: ackNo.text,
           ),
       'Cash advance',
@@ -134,7 +173,8 @@ class _AssignmentState extends ConsumerState<RequisitionAssignmentScreen> {
     final lines = <AssignmentReceipt>[];
     for (final entry in entries) {
       final item = itemById[entry.itemId];
-      if (item == null) {
+      final wet = entry.itemId == wetBeansItemId;
+      if (item == null && !wet) {
         appMessage('Select an inventory item on every line.');
         return;
       }
@@ -142,34 +182,49 @@ class _AssignmentState extends ConsumerState<RequisitionAssignmentScreen> {
         AssignmentReceipt(
           id: '',
           receiptNo: receiptNo.text.trim(),
-          itemId: item.id,
-          itemName: item.name,
-          quantity: int.parse(entry.quantity.text.trim()),
+          itemId: wet ? wetBeansItemId : item!.id,
+          itemName: wet ? wetBeansName : item!.name,
+          quantity: wet || item?.unit == InventoryUnit.g
+              ? parseKgToGrams(entry.quantity.text)!
+              : int.parse(entry.quantity.text.trim()),
           unitPrice: parseCentavos(entry.price.text)!,
+          pricingUnit: wet || item?.unit == InventoryUnit.g ? 'kg' : 'pcs',
+          kind: wet ? 'wetBeans' : null,
         ),
       );
     }
-    queued(
-      ref
+    setState(() => busy = true);
+    try {
+      await ref
           .read(requisitionsProvider)
           .addReceipts(
             widget.id,
             assignment,
             receiptNo: receiptNo.text,
             lines: lines,
-          ),
-      'Receipt',
-    );
+          );
+    } catch (error) {
+      appMessage('Receipt could not be saved: $error');
+      if (mounted) setState(() => busy = false);
+      return;
+    }
+    if (!mounted) return;
     receiptNo.clear();
     setState(() {
-      for (final entry in entries) {
-        entry.dispose();
-      }
+      final oldEntries = List<_ReceiptEntry>.of(entries);
       entries
         ..clear()
         ..add(_ReceiptEntry());
+      receiptPrefilled = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        for (final entry in oldEntries) {
+          entry.dispose();
+        }
+      });
     });
     ref.invalidate(receiptsProvider(key));
+    appMessage('Receipt saved.');
+    setState(() => busy = false);
   }
 
   Future<void> reconcile(
@@ -177,6 +232,15 @@ class _AssignmentState extends ConsumerState<RequisitionAssignmentScreen> {
     List<AssignmentReceipt> lines,
   ) async {
     if (busy || !reconcileForm.currentState!.validate()) return;
+    final cashier = ref
+        .read(cashiersProvider)
+        .value
+        ?.where((c) => c.id == reconciledByCashierId && c.isActive)
+        .firstOrNull;
+    if (cashier == null) {
+      appMessage('Select an active cashier.');
+      return;
+    }
     final actor = ref.read(staffProvider).value;
     final header = ref.read(entryProvider(widget.id)).value?.requisition;
     if (actor == null || header == null || assignment.amountIssued == null) {
@@ -189,8 +253,8 @@ class _AssignmentState extends ConsumerState<RequisitionAssignmentScreen> {
       returned,
     );
     final message = difference == BigInt.zero
-        ? 'Stock will be added for every receipt line.'
-        : 'Difference: ${signedAmountPesos(difference)}. The cash does not balance. Continue anyway?';
+        ? 'This settles cash. Record physical deliveries separately.'
+        : 'Difference: ${signedAmountPesos(difference)}. The cash does not balance. Record physical deliveries separately. Continue anyway?';
     if (!await confirmAction(
           context,
           'Reconcile assignment?',
@@ -208,7 +272,7 @@ class _AssignmentState extends ConsumerState<RequisitionAssignmentScreen> {
             assignment,
             actor,
             amountReturned: returned,
-            reconciledByName: reconciledBy.text,
+            reconciledByName: cashier.name,
           ),
       'Reconciliation',
     );
@@ -219,10 +283,12 @@ class _AssignmentState extends ConsumerState<RequisitionAssignmentScreen> {
     final assignment = ref.watch(assignmentProvider(key));
     final receipts = ref.watch(receiptsProvider(key));
     final partners = ref.watch(partnersProvider);
+    final cashiers = ref.watch(cashiersProvider);
     final catalog = ref.watch(catalogProvider);
+    final requested = ref.watch(detailProvider(widget.id)).value;
     final header = ref.watch(entryProvider(widget.id)).value?.requisition;
     return Scaffold(
-      appBar: AppBar(title: const Text('Assignment')),
+      appBar: AppBar(title: const Text('Purchase assignment')),
       body: SafeArea(
         child: ListView(
           padding: AppSpacing.page,
@@ -253,6 +319,7 @@ class _AssignmentState extends ConsumerState<RequisitionAssignmentScreen> {
                       style: Theme.of(context).textTheme.titleLarge,
                     ),
                     Text('Supplier: ${a.supplierName}'),
+                    Text('Assigned ${dateLabel(a.assignedAt.toDate())}'),
                     AppSpacing.smallGap,
                     Wrap(
                       spacing: AppSpacing.small,
@@ -261,6 +328,17 @@ class _AssignmentState extends ConsumerState<RequisitionAssignmentScreen> {
                         if (entry.pending) const PendingSyncIcon(),
                       ],
                     ),
+                    AppSpacing.gap,
+                    Text(switch (a.status) {
+                      AssignmentStatus.assigned =>
+                        'Next: record the cash advance for this buyer.',
+                      AssignmentStatus.issued =>
+                        header?.status == RequisitionStatus.purchased
+                            ? 'Next: check delivery in Receiving, then settle the cash below.'
+                            : 'Next: record the purchase receipt. Deliveries are entered in Receiving.',
+                      AssignmentStatus.reconciled =>
+                        'This assignment is settled.',
+                    }),
                     AppSpacing.gap,
                     if (a.status == AssignmentStatus.assigned) ...[
                       Text(
@@ -287,14 +365,46 @@ class _AssignmentState extends ConsumerState<RequisitionAssignmentScreen> {
                                   : null,
                             ),
                             AppSpacing.gap,
-                            AppFormField(
-                              label: 'Cashier’s name',
-                              requiredField: true,
-                              controller: issuedBy,
-                              validator: (v) => v == null || v.trim().isEmpty
-                                  ? 'Enter the cashier’s name.'
-                                  : null,
+                            cashiers.when(
+                              loading: () => const AppAsyncState(
+                                'Loading cashiers…',
+                                loading: true,
+                              ),
+                              error: (e, _) => AppAsyncState(
+                                'Could not load cashiers. $e',
+                                retry: () => ref.invalidate(cashiersProvider),
+                              ),
+                              data: (list) => DropdownButtonFormField<String>(
+                                isExpanded: true,
+                                initialValue:
+                                    list.any(
+                                      (c) =>
+                                          c.id == issuedByCashierId &&
+                                          c.isActive,
+                                    )
+                                    ? issuedByCashierId
+                                    : null,
+                                decoration: const InputDecoration(
+                                  labelText: 'Cashier’s name *',
+                                ),
+                                items: [
+                                  for (final c in list.where((c) => c.isActive))
+                                    DropdownMenuItem(
+                                      value: c.id,
+                                      child: Text(c.name),
+                                    ),
+                                ],
+                                onChanged: (id) =>
+                                    setState(() => issuedByCashierId = id),
+                                validator: (id) =>
+                                    id == null ? 'Select a cashier.' : null,
+                              ),
                             ),
+                            if (cashiers.value != null &&
+                                !cashiers.value!.any((c) => c.isActive))
+                              const Text(
+                                'No active cashiers. Ask an administrator to add one.',
+                              ),
                             if (supplier?.isRegular == true) ...[
                               AppSpacing.gap,
                               AppFormField(
@@ -308,7 +418,10 @@ class _AssignmentState extends ConsumerState<RequisitionAssignmentScreen> {
                             ],
                             AppSpacing.gap,
                             ElevatedButton(
-                              onPressed: supplier == null
+                              onPressed:
+                                  supplier == null ||
+                                      cashiers.value == null ||
+                                      !cashiers.value!.any((c) => c.isActive)
                                   ? null
                                   : () => issue(a, supplier.isRegular),
                               child: const Text('Record cash advance'),
@@ -324,11 +437,16 @@ class _AssignmentState extends ConsumerState<RequisitionAssignmentScreen> {
                         Text(
                           'Acknowledgment receipt: ${a.acknowledgmentReceiptNo}',
                         ),
+                      if (a.issuedAt != null)
+                        Text('Issued: ${dateLabel(a.issuedAt!.toDate())}'),
                       AppSpacing.gap,
                     ],
                     Text(
                       'Purchase receipts',
                       style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    const Text(
+                      'Record physical deliveries in Receiving from Home.',
                     ),
                     AppSpacing.smallGap,
                     receipts.when(
@@ -349,7 +467,12 @@ class _AssignmentState extends ConsumerState<RequisitionAssignmentScreen> {
                             AppListRow(
                               title: line.itemName,
                               subtitle:
-                                  '${line.receiptNo} · ${line.quantity} × ${pesos(line.unitPrice)} = ${amountPesos(receiptAmount(line))}',
+                                  '${line.receiptNo} · ${quantityLabel(line.quantity, line.pricingUnit)} × ${priceLabel(line.unitPrice, line.pricingUnit)} = ${amountPesos(receiptAmount(line))}\nDelivered: ${quantityLabel(line.receivedQuantity, line.pricingUnit)} of ${quantityLabel(line.quantity, line.pricingUnit)}',
+                            ),
+                            _ReceiptHistory(
+                              requisitionId: widget.id,
+                              assignmentId: a.id,
+                              receipt: line,
                             ),
                             AppSpacing.smallGap,
                           ],
@@ -364,6 +487,10 @@ class _AssignmentState extends ConsumerState<RequisitionAssignmentScreen> {
                             Text(
                               'Difference: ${signedAmountPesos(cashDifference(a.amountIssued ?? 0, lines, a.amountReturned ?? 0))}',
                             ),
+                            if (a.reconciledAt != null)
+                              Text(
+                                'Settled: ${dateLabel(a.reconciledAt!.toDate())}',
+                              ),
                           ] else if (header?.status ==
                                   RequisitionStatus.purchased &&
                               lines.isNotEmpty) ...[
@@ -392,14 +519,47 @@ class _AssignmentState extends ConsumerState<RequisitionAssignmentScreen> {
                                         : null,
                                   ),
                                   AppSpacing.gap,
-                                  AppFormField(
-                                    label: 'Reconciled by',
-                                    requiredField: true,
-                                    controller: reconciledBy,
-                                    validator: (v) =>
-                                        v == null || v.trim().isEmpty
-                                        ? 'Enter the reconciler’s name.'
-                                        : null,
+                                  cashiers.when(
+                                    loading: () => const AppAsyncState(
+                                      'Loading cashiers…',
+                                      loading: true,
+                                    ),
+                                    error: (e, _) => AppAsyncState(
+                                      'Could not load cashiers. $e',
+                                      retry: () =>
+                                          ref.invalidate(cashiersProvider),
+                                    ),
+                                    data: (list) =>
+                                        DropdownButtonFormField<String>(
+                                          isExpanded: true,
+                                          initialValue:
+                                              list.any(
+                                                (c) =>
+                                                    c.id ==
+                                                        reconciledByCashierId &&
+                                                    c.isActive,
+                                              )
+                                              ? reconciledByCashierId
+                                              : null,
+                                          decoration: const InputDecoration(
+                                            labelText: 'Reconciled by *',
+                                          ),
+                                          items: [
+                                            for (final c in list.where(
+                                              (c) => c.isActive,
+                                            ))
+                                              DropdownMenuItem(
+                                                value: c.id,
+                                                child: Text(c.name),
+                                              ),
+                                          ],
+                                          onChanged: (id) => setState(
+                                            () => reconciledByCashierId = id,
+                                          ),
+                                          validator: (id) => id == null
+                                              ? 'Select a cashier.'
+                                              : null,
+                                        ),
                                   ),
                                   AppSpacing.gap,
                                   Text(
@@ -423,7 +583,13 @@ class _AssignmentState extends ConsumerState<RequisitionAssignmentScreen> {
                                   ),
                                   AppSpacing.smallGap,
                                   ElevatedButton(
-                                    onPressed: () => reconcile(a, lines),
+                                    onPressed:
+                                        cashiers.value == null ||
+                                            !cashiers.value!.any(
+                                              (c) => c.isActive,
+                                            )
+                                        ? null
+                                        : () => reconcile(a, lines),
                                     child: const Text('Reconcile assignment'),
                                   ),
                                 ],
@@ -449,92 +615,233 @@ class _AssignmentState extends ConsumerState<RequisitionAssignmentScreen> {
                           'Could not load inventory. $e',
                           retry: () => ref.invalidate(catalogProvider),
                         ),
-                        data: (data) => Form(
-                          key: receiptForm,
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              if (data.cached)
-                                const Text('Showing cached inventory.'),
-                              AppFormField(
-                                label: 'Receipt number',
-                                requiredField: true,
-                                controller: receiptNo,
-                                validator: (v) => v == null || v.trim().isEmpty
-                                    ? 'Enter the receipt number.'
-                                    : null,
-                              ),
-                              for (var i = 0; i < entries.length; i++) ...[
-                                AppSpacing.gap,
-                                DropdownButtonFormField<String>(
-                                  key: ValueKey(entries[i]),
-                                  isExpanded: true,
-                                  initialValue: entries[i].itemId,
-                                  decoration: const InputDecoration(
-                                    labelText: 'Inventory item *',
+                        data: (data) {
+                          if (!receiptPrefilled &&
+                              requested != null &&
+                              entries.length == 1 &&
+                              entries.first.itemId == null &&
+                              entries.first.quantity.text.isEmpty &&
+                              entries.first.price.text.isEmpty) {
+                            WidgetsBinding.instance.addPostFrameCallback((_) {
+                              if (mounted && !receiptPrefilled) {
+                                setState(
+                                  () => fillReceiptFromRequest(
+                                    requested,
+                                    data.items,
                                   ),
-                                  items: [
-                                    for (final item in data.items)
-                                      DropdownMenuItem(
-                                        value: item.id,
-                                        child: Text(item.name),
-                                      ),
-                                  ],
-                                  onChanged: (id) =>
-                                      setState(() => entries[i].itemId = id),
-                                  validator: (id) => id == null
-                                      ? 'Select an inventory item.'
-                                      : null,
-                                ),
-                                AppSpacing.smallGap,
-                                AppFormField(
-                                  label:
-                                      'Quantity (${data.items.where((item) => item.id == entries[i].itemId).firstOrNull?.unit.wireValue ?? 'g or pcs'})',
-                                  requiredField: true,
-                                  controller: entries[i].quantity,
-                                  keyboardType: TextInputType.number,
-                                  validator: (v) =>
-                                      (int.tryParse((v ?? '').trim()) ?? 0) <= 0
-                                      ? 'Enter a whole number greater than zero.'
-                                      : null,
-                                ),
-                                AppSpacing.smallGap,
-                                AppFormField(
-                                  label: 'Unit price',
-                                  requiredField: true,
-                                  controller: entries[i].price,
-                                  prefix: '₱',
-                                  keyboardType:
-                                      const TextInputType.numberWithOptions(
-                                        decimal: true,
-                                      ),
-                                  validator: (v) =>
-                                      parseCentavos(v ?? '') == null
-                                      ? 'Enter a price in pesos.'
-                                      : null,
-                                ),
-                                if (entries.length > 1)
-                                  TextButton(
+                                );
+                              }
+                            });
+                          }
+                          return Form(
+                            key: receiptForm,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                if (data.cached)
+                                  const Text('Showing cached inventory.'),
+                                if (requested != null)
+                                  TextButton.icon(
                                     onPressed: () => setState(
-                                      () => entries.removeAt(i).dispose(),
+                                      () => fillReceiptFromRequest(
+                                        requested,
+                                        data.items,
+                                      ),
                                     ),
-                                    child: const Text('Remove line'),
+                                    icon: const Icon(Icons.copy),
+                                    label: const Text('Fill from requisition'),
                                   ),
-                              ],
-                              TextButton.icon(
-                                onPressed: () => setState(
-                                  () => entries.add(_ReceiptEntry()),
+                                AppFormField(
+                                  label: 'Receipt number',
+                                  requiredField: true,
+                                  controller: receiptNo,
+                                  validator: (v) =>
+                                      v == null || v.trim().isEmpty
+                                      ? 'Enter the receipt number.'
+                                      : null,
                                 ),
-                                icon: const Icon(Icons.add),
-                                label: const Text('Add line'),
-                              ),
-                              ElevatedButton(
-                                onPressed: () => addReceipt(a, data.items),
-                                child: const Text('Record receipt'),
-                              ),
-                            ],
-                          ),
-                        ),
+                                for (var i = 0; i < entries.length; i++) ...[
+                                  AppSpacing.gap,
+                                  DropdownButtonFormField<String>(
+                                    key: ValueKey(entries[i]),
+                                    isExpanded: true,
+                                    initialValue: entries[i].itemId,
+                                    decoration: const InputDecoration(
+                                      labelText: 'Inventory item *',
+                                    ),
+                                    items: [
+                                      const DropdownMenuItem(
+                                        value: wetBeansItemId,
+                                        child: Text(wetBeansName),
+                                      ),
+                                      for (final item in data.items.where(
+                                        (item) =>
+                                            item.category !=
+                                            InventoryCategory.bean,
+                                      ))
+                                        DropdownMenuItem(
+                                          value: item.id,
+                                          child: Text(item.name),
+                                        ),
+                                    ],
+                                    onChanged: (id) => setState(() {
+                                      entries[i].itemId = id;
+                                      entries[i].quantity.clear();
+                                      entries[i].price.clear();
+                                    }),
+                                    validator: (id) => id == null
+                                        ? 'Select an inventory item.'
+                                        : null,
+                                  ),
+                                  AppSpacing.smallGap,
+                                  AppFormField(
+                                    label:
+                                        entries[i].itemId == wetBeansItemId ||
+                                            data.items
+                                                    .where(
+                                                      (item) =>
+                                                          item.id ==
+                                                          entries[i].itemId,
+                                                    )
+                                                    .firstOrNull
+                                                    ?.unit ==
+                                                InventoryUnit.g
+                                        ? 'Purchased weight (kg)'
+                                        : 'Purchased quantity (pieces)',
+                                    requiredField: true,
+                                    controller: entries[i].quantity,
+                                    keyboardType:
+                                        const TextInputType.numberWithOptions(
+                                          decimal: true,
+                                        ),
+                                    onChanged: (_) => setState(() {}),
+                                    validator: (v) {
+                                      final weight =
+                                          entries[i].itemId == wetBeansItemId ||
+                                          data.items
+                                                  .where(
+                                                    (item) =>
+                                                        item.id ==
+                                                        entries[i].itemId,
+                                                  )
+                                                  .firstOrNull
+                                                  ?.unit ==
+                                              InventoryUnit.g;
+                                      return (weight
+                                                      ? parseKgToGrams(v)
+                                                      : int.tryParse(
+                                                              (v ?? '').trim(),
+                                                            ) ??
+                                                            0) ==
+                                                  null ||
+                                              (weight
+                                                      ? parseKgToGrams(v) ?? 0
+                                                      : int.tryParse(
+                                                              (v ?? '').trim(),
+                                                            ) ??
+                                                            0) <=
+                                                  0
+                                          ? 'Enter a positive ${weight ? 'weight in kg' : 'whole quantity'}.'
+                                          : null;
+                                    },
+                                  ),
+                                  AppSpacing.smallGap,
+                                  AppFormField(
+                                    label:
+                                        entries[i].itemId == wetBeansItemId ||
+                                            data.items
+                                                    .where(
+                                                      (item) =>
+                                                          item.id ==
+                                                          entries[i].itemId,
+                                                    )
+                                                    .firstOrNull
+                                                    ?.unit ==
+                                                InventoryUnit.g
+                                        ? 'Actual price per kg'
+                                        : 'Actual price per piece',
+                                    requiredField: true,
+                                    controller: entries[i].price,
+                                    onChanged: (_) => setState(() {}),
+                                    prefix: '₱',
+                                    keyboardType:
+                                        const TextInputType.numberWithOptions(
+                                          decimal: true,
+                                        ),
+                                    validator: (v) =>
+                                        parseCentavos(v ?? '') == null
+                                        ? 'Enter a price in pesos.'
+                                        : null,
+                                  ),
+                                  if (entries[i].itemId != null)
+                                    Builder(
+                                      builder: (context) {
+                                        final item = data.items
+                                            .where(
+                                              (candidate) =>
+                                                  candidate.id ==
+                                                  entries[i].itemId,
+                                            )
+                                            .firstOrNull;
+                                        final weight =
+                                            entries[i].itemId ==
+                                                wetBeansItemId ||
+                                            item?.unit == InventoryUnit.g;
+                                        final quantity = weight
+                                            ? parseKgToGrams(
+                                                entries[i].quantity.text,
+                                              )
+                                            : int.tryParse(
+                                                entries[i].quantity.text,
+                                              );
+                                        final price = parseCentavos(
+                                          entries[i].price.text,
+                                        );
+                                        return quantity == null ||
+                                                quantity <= 0 ||
+                                                price == null
+                                            ? const SizedBox.shrink()
+                                            : Text(
+                                                'Receipt line total: ${amountPesos(pricedAmount(quantity, price, weight ? 'kg' : 'pcs'))}',
+                                              );
+                                      },
+                                    ),
+                                  if (entries.length > 1)
+                                    TextButton(
+                                      onPressed: () => setState(() {
+                                        final removed = entries.removeAt(i);
+                                        WidgetsBinding.instance
+                                            .addPostFrameCallback(
+                                              (_) => removed.dispose(),
+                                            );
+                                      }),
+                                      child: const Text('Remove line'),
+                                    ),
+                                ],
+                                Text(
+                                  'New receipt total: ${amountPesos(entries.fold(BigInt.zero, (sum, entry) {
+                                    final item = data.items.where((candidate) => candidate.id == entry.itemId).firstOrNull;
+                                    final weight = entry.itemId == wetBeansItemId || item?.unit == InventoryUnit.g;
+                                    final quantity = weight ? parseKgToGrams(entry.quantity.text) : int.tryParse(entry.quantity.text);
+                                    final price = parseCentavos(entry.price.text);
+                                    return quantity == null || quantity <= 0 || price == null ? sum : sum + pricedAmount(quantity, price, weight ? 'kg' : 'pcs');
+                                  }))}',
+                                ),
+                                TextButton.icon(
+                                  onPressed: () => setState(
+                                    () => entries.add(_ReceiptEntry()),
+                                  ),
+                                  icon: const Icon(Icons.add),
+                                  label: const Text('Add line'),
+                                ),
+                                ElevatedButton(
+                                  onPressed: () => addReceipt(a, data.items),
+                                  child: const Text('Record receipt'),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
                       ),
                     ],
                   ],
@@ -544,6 +851,68 @@ class _AssignmentState extends ConsumerState<RequisitionAssignmentScreen> {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _ReceiptHistory extends ConsumerWidget {
+  const _ReceiptHistory({
+    required this.requisitionId,
+    required this.assignmentId,
+    required this.receipt,
+  });
+  final String requisitionId;
+  final String assignmentId;
+  final AssignmentReceipt receipt;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final key = (
+      id: requisitionId,
+      assignmentId: assignmentId,
+      receiptId: receipt.id,
+    );
+    final receiptPath =
+        'requisitions/$requisitionId/assignments/$assignmentId/receipts/${receipt.id}';
+    final deliveries = ref.watch(receivingsProvider(key));
+    final movements = ref.watch(receiptMovementsProvider(receiptPath));
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        deliveries.when(
+          loading: () => const Text('Loading deliveries…'),
+          error: (error, _) => Text('Could not load deliveries: $error'),
+          data: (events) => Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (events.isEmpty && receipt.receivedQuantity == 0)
+                const Text('No deliveries recorded.'),
+              if (events.isEmpty && receipt.receivedQuantity > 0)
+                const Text(
+                  'Previously received; individual delivery records are unavailable.',
+                ),
+              for (final event in events)
+                Text(
+                  'Delivery ${event.id}: ${event.quantity} · ${event.receivedAt.toDate().toLocal()} · By ${event.recordedBy}${event.note.isEmpty ? '' : ' · ${event.note}'}${event.fermentationBatchId == null ? '' : ' · Fermentation ${event.fermentationBatchId}'}',
+                ),
+            ],
+          ),
+        ),
+        movements.when(
+          loading: () => const Text('Loading linked stock movements…'),
+          error: (error, _) => Text('Could not load stock movements: $error'),
+          data: (items) => Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (items.isEmpty) const Text('No stock movement linked yet.'),
+              for (final movement in items)
+                Text(
+                  'Stock ${movement.type.wireValue}: ${movement.quantity} · ${movement.reason} · ${movement.id}',
+                ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }

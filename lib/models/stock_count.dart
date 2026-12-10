@@ -8,6 +8,7 @@ class StockCount {
     required this.countedAt,
     required this.systemQuantity,
     required this.countedQuantity,
+    this.investigationNote,
     this.adjustmentMovementId,
     this.isDemo = false,
   });
@@ -18,6 +19,7 @@ class StockCount {
   final Timestamp countedAt;
   final int systemQuantity;
   final int countedQuantity;
+  final String? investigationNote;
   final String? adjustmentMovementId;
   final bool isDemo;
   int get difference => countedQuantity - systemQuantity;
@@ -34,6 +36,7 @@ class StockCount {
       countedAt: data['countedAt'] as Timestamp,
       systemQuantity: data['systemQuantity'] as int,
       countedQuantity: data['countedQuantity'] as int,
+      investigationNote: data['investigationNote'] as String?,
       adjustmentMovementId: data['adjustmentMovementId'] as String?,
       isDemo: data['isDemo'] as bool? ?? false,
     );
@@ -46,6 +49,7 @@ class StockCount {
     'systemQuantity': systemQuantity,
     'countedQuantity': countedQuantity,
     'difference': difference,
+    if (investigationNote != null) 'investigationNote': investigationNote,
     if (adjustmentMovementId != null)
       'adjustmentMovementId': adjustmentMovementId,
     if (isDemo) 'isDemo': true,

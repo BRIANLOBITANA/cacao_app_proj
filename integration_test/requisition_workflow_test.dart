@@ -363,6 +363,55 @@ void main() {
       expect(
         (await InventoryRepository(db).getInventoryItem('android-stock0'))!
             .quantityOnHand,
+        3,
+      );
+      expect(
+        (await InventoryRepository(db).getInventoryItem('android-stock1'))!
+            .quantityOnHand,
+        3,
+      );
+      final firstReceipt = (await repo.getReceipt(
+        number,
+        assignment.id,
+        withReceipts.receiptIds!.first,
+      ))!;
+      final secondReceipt = (await repo.getReceipt(
+        number,
+        assignment.id,
+        withReceipts.receiptIds!.last,
+      ))!;
+      final receivingQueue = await repo.loadReceivingQueue();
+      expect(
+        receivingQueue.where((line) => line.header.id == number).length,
+        2,
+      );
+      await repo.recordReceiving(
+        header: finalHeader,
+        assignment: (await repo.getAssignment(number, assignment.id))!,
+        receipt: firstReceipt,
+        receivingId: 'android-delivery-1',
+        quantity: 5,
+        note: 'Accepted',
+        actor: actor,
+      );
+      await repo.recordReceiving(
+        header: finalHeader,
+        assignment: (await repo.getAssignment(number, assignment.id))!,
+        receipt: secondReceipt,
+        receivingId: 'android-delivery-2',
+        quantity: 2,
+        note: 'Accepted',
+        actor: actor,
+      );
+      expect(
+        (await repo.loadReceivingQueue()).where(
+          (line) => line.header.id == number,
+        ),
+        isEmpty,
+      );
+      expect(
+        (await InventoryRepository(db).getInventoryItem('android-stock0'))!
+            .quantityOnHand,
         8,
       );
       expect(
@@ -372,9 +421,7 @@ void main() {
       );
       expect(
         (await InventoryRepository(db).stockMovements
-                .doc(
-                  'purchase_${assignment.id}_${withReceipts.receiptIds!.first}',
-                )
+                .doc('purchase_${assignment.id}_android-delivery-1')
                 .get())
             .exists,
         isTrue,

@@ -113,6 +113,18 @@ class _PurchasingState extends ConsumerState<RequisitionPurchasingScreen> {
                       header.requisitionNo,
                       style: Theme.of(context).textTheme.titleLarge,
                     ),
+                    Text(switch (header.status) {
+                      RequisitionStatus.approved =>
+                        assignments.value == null
+                            ? 'Loading the next purchasing step…'
+                            : assignments.value!.isEmpty
+                            ? 'Next: choose a buyer and supplier below.'
+                            : 'Next: open an assignment to issue cash and record receipts. Mark purchasing done when the purchase is recorded.',
+                      RequisitionStatus.purchased => 'Next: record physical deliveries in Receiving, then open each assignment to settle the cash.',
+                      RequisitionStatus.reconciled =>
+                        'Purchasing and cash settlement are complete.',
+                      _ => 'This request is not ready for purchasing.',
+                    }),
                     AppSpacing.smallGap,
                     Wrap(
                       spacing: AppSpacing.small,
@@ -126,6 +138,14 @@ class _PurchasingState extends ConsumerState<RequisitionPurchasingScreen> {
                       Text(
                         'Assign consolidator',
                         style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: TextButton.icon(
+                          onPressed: () => ref.invalidate(partnersProvider),
+                          icon: const Icon(Icons.refresh),
+                          label: const Text('Refresh names'),
+                        ),
                       ),
                       AppSpacing.smallGap,
                       partners.when(
@@ -144,6 +164,10 @@ class _PurchasingState extends ConsumerState<RequisitionPurchasingScreen> {
                               if (data.cached)
                                 const Text(
                                   'Showing cached partners. Confirm details before assigning.',
+                                ),
+                              if (!data.consolidators.any((c) => c.isActive))
+                                const Text(
+                                  'No active consolidators. Ask an administrator to add one.',
                                 ),
                               DropdownButtonFormField<String>(
                                 isExpanded: true,
@@ -212,7 +236,9 @@ class _PurchasingState extends ConsumerState<RequisitionPurchasingScreen> {
                       AppSpacing.gap,
                       if (actor?.role == UserRole.procurementOfficer)
                         OutlinedButton(
-                          onPressed: markDone,
+                          onPressed: assignments.value?.isNotEmpty == true
+                              ? markDone
+                              : null,
                           child: const Text('Mark purchasing done'),
                         ),
                       AppSpacing.gap,
@@ -238,7 +264,11 @@ class _PurchasingState extends ConsumerState<RequisitionPurchasingScreen> {
                           AppListRow(
                             title: a.consolidatorName,
                             subtitle:
-                                'Supplier: ${a.supplierName} · ${a.status.wireValue}',
+                                'Supplier: ${a.supplierName} · ${switch (a.status) {
+                                  AssignmentStatus.assigned => 'Needs cash advance',
+                                  AssignmentStatus.issued => 'Cash issued',
+                                  AssignmentStatus.reconciled => 'Settled',
+                                }}',
                             onTap: () => Navigator.push(
                               context,
                               MaterialPageRoute(

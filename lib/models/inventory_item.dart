@@ -9,6 +9,7 @@ class InventoryItem {
     required this.category,
     required this.variant,
     this.sizeG,
+    this.productVariant,
     required this.unit,
     required this.quantityOnHand,
     required this.reorderLevel,
@@ -21,6 +22,7 @@ class InventoryItem {
   final InventoryCategory category;
   final InventoryVariant variant;
   final int? sizeG;
+  final InventoryVariant? productVariant;
   final InventoryUnit unit;
   final int quantityOnHand;
   final int reorderLevel;
@@ -40,6 +42,11 @@ class InventoryItem {
       ),
       variant: InventoryVariant.values.byWireValue(data['variant'] as String),
       sizeG: data['sizeG'] as int?,
+      productVariant: data['productVariant'] == null
+          ? null
+          : InventoryVariant.values.byWireValue(
+              data['productVariant'] as String,
+            ),
       unit: InventoryUnit.values.byWireValue(data['unit'] as String),
       quantityOnHand: data['quantityOnHand'] as int,
       reorderLevel: data['reorderLevel'] as int,
@@ -53,6 +60,7 @@ class InventoryItem {
     'category': category.wireValue,
     'variant': variant.wireValue,
     'sizeG': sizeG,
+    if (productVariant != null) 'productVariant': productVariant!.wireValue,
     'unit': unit.wireValue,
     'quantityOnHand': quantityOnHand,
     'reorderLevel': reorderLevel,

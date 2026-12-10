@@ -35,6 +35,47 @@ class UsersRepository {
       .snapshots()
       .map((snapshot) => snapshot.docs.map((doc) => doc.data()).toList());
 
+  Future<void> createOfficerProfile({
+    required String uid,
+    required String name,
+    required String username,
+    required String email,
+  }) async {
+    final normalizedUsername = username.trim().toLowerCase();
+    final legacyUsers = await users
+        .where('username', isEqualTo: normalizedUsername)
+        .limit(1)
+        .get();
+    if (legacyUsers.docs.isNotEmpty) {
+      throw StateError('Username is already in use.');
+    }
+    final profile = users.doc(uid);
+    final usernameEntry = usernames.doc(normalizedUsername);
+    await _firestore.runTransaction((transaction) async {
+      final existing = await transaction.get(usernameEntry);
+      if (existing.exists) throw StateError('Username is already in use.');
+      transaction.set(
+        profile,
+        AppUser(
+          uid: uid,
+          name: name.trim(),
+          username: normalizedUsername,
+          email: email.trim().toLowerCase(),
+          role: UserRole.procurementOfficer,
+          createdAt: Timestamp.now(),
+        ),
+      );
+      transaction.set(
+        usernameEntry,
+        UsernameEntry(
+          username: normalizedUsername,
+          email: email.trim().toLowerCase(),
+          uid: uid,
+        ),
+      );
+    });
+  }
+
   Future<void> updateProfile({
     required String uid,
     required String name,

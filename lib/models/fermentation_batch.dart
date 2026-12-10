@@ -13,6 +13,7 @@ class FermentationBatch {
     required this.status,
     this.supplier,
     this.purchaseRef,
+    this.receiptPath,
     this.boxNumber,
     this.purchaseWeightG,
     this.varianceG,
@@ -32,6 +33,7 @@ class FermentationBatch {
   final FermentationStatus status;
   final String? supplier;
   final String? purchaseRef;
+  final String? receiptPath;
   final String? boxNumber;
   final int? purchaseWeightG;
   final int? varianceG;
@@ -74,6 +76,7 @@ class FermentationBatch {
       status: FermentationStatus.values.byWireValue(data['status'] as String),
       supplier: data['supplier'] as String?,
       purchaseRef: data['purchaseRef'] as String?,
+      receiptPath: data['receiptPath'] as String?,
       boxNumber: data['boxNumber'] as String?,
       purchaseWeightG: data['purchaseWeightG'] as int?,
       varianceG: data['varianceG'] as int?,
@@ -94,6 +97,7 @@ class FermentationBatch {
     'status': status.wireValue,
     if (supplier != null) 'supplier': supplier,
     if (purchaseRef != null) 'purchaseRef': purchaseRef,
+    if (receiptPath != null) 'receiptPath': receiptPath,
     if (boxNumber != null) 'boxNumber': boxNumber,
     if (purchaseWeightG != null) 'purchaseWeightG': purchaseWeightG,
     if (varianceG != null) 'varianceG': varianceG,

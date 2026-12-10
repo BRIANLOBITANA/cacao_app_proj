@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/staff_session.dart';
 import '../../data/inventory_repository.dart';
+import '../../data/activity_log_service.dart';
+import '../../data/forecasting_repository.dart';
 import '../../data/requisitions_repository.dart';
 import '../../data/suppliers_repository.dart';
 import '../../models/firestore_enums.dart';
@@ -10,10 +12,38 @@ import '../../models/requisition_assignment.dart';
 import '../../models/assignment_receipt.dart';
 import '../../models/requisition_review.dart';
 import '../../models/scan.dart';
+import '../../models/purchase_receiving.dart';
+import '../../models/activity_log.dart';
+import '../../models/stock_movement.dart';
+import '../../models/stockpile_alert.dart';
 import 'scan_capture_service.dart';
 import 'requisition_number.dart';
 
 typedef AssignmentEntry = ({RequisitionAssignment assignment, bool pending});
+typedef ReceivingKey = ({String id, String assignmentId, String receiptId});
+
+final requisitionActivityProvider = StreamProvider.autoDispose
+    .family<List<ActivityLog>, String>(
+      (ref, id) =>
+          ActivityLogService(ref.watch(firestoreProvider)).watchRequisition(id),
+    );
+final requisitionAlertsProvider = StreamProvider.autoDispose
+    .family<List<StockpileAlert>, String>(
+      (ref, id) =>
+          ForecastingRepository(ref.watch(firestoreProvider))
+              .watchRequisitionAlerts(id),
+    );
+final receiptMovementsProvider = StreamProvider.autoDispose
+    .family<List<StockMovement>, String>(
+      (ref, path) => ref.watch(inventoryProvider).watchReceiptMovements(path),
+    );
+
+final receivingsProvider = StreamProvider.autoDispose
+    .family<List<PurchaseReceiving>, ReceivingKey>(
+      (ref, key) => ref
+          .watch(requisitionsProvider)
+          .watchReceivings(key.id, key.assignmentId, key.receiptId),
+    );
 
 final captureProvider = Provider((ref) => ScanCaptureService());
 final reviewsPageProvider = StreamProvider.autoDispose
@@ -29,6 +59,10 @@ final scanProvider = FutureProvider.autoDispose.family<Scan?, String>(
 final requisitionsProvider = Provider(
   (ref) => RequisitionsRepository(ref.watch(firestoreProvider)),
 );
+final receivingQueueProvider =
+    FutureProvider.autoDispose<List<ReceivingQueueEntry>>(
+      (ref) => ref.watch(requisitionsProvider).loadReceivingQueue(),
+    );
 final inventoryProvider = Provider(
   (ref) => InventoryRepository(ref.watch(firestoreProvider)),
 );
@@ -37,6 +71,9 @@ final suppliersProvider = Provider(
 );
 final partnersProvider = FutureProvider.autoDispose(
   (ref) => ref.watch(suppliersProvider).loadPartners(),
+);
+final cashiersProvider = StreamProvider.autoDispose(
+  (ref) => ref.watch(suppliersProvider).watchCashiers(),
 );
 final assignmentsProvider = FutureProvider.autoDispose
     .family<List<RequisitionAssignment>, String>((ref, id) async {
@@ -69,9 +106,25 @@ final receiptsProvider = FutureProvider.autoDispose
     ) async {
       final assignment = (await ref.watch(assignmentProvider(key).future))
           ?.assignment;
-      return assignment == null
-          ? []
-          : ref.watch(requisitionsProvider).loadReceipts(key.id, assignment);
+      if (assignment == null) return [];
+      final lines = await ref
+          .watch(requisitionsProvider)
+          .loadReceipts(key.id, assignment);
+      if (assignment.status != AssignmentStatus.reconciled) return lines;
+      final inventory = ref.watch(inventoryProvider);
+      return Future.wait([
+        for (final line in lines)
+          if (line.receivedQuantity > 0)
+            Future.value(line)
+          else
+            inventory
+                .getStockMovement('purchase_${key.assignmentId}_${line.id}')
+                .then(
+                  (movement) => movement == null
+                      ? line
+                      : line.withReceivedQuantity(line.quantity),
+                ),
+      ]);
     });
 final catalogProvider = FutureProvider.autoDispose(
   (ref) => ref.watch(inventoryProvider).loadCatalog(),

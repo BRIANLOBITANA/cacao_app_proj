@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/app_spacing.dart';
 import '../../../core/staff_session.dart';
+import '../../../core/weights.dart';
 import '../../../core/widgets/app_async_state.dart';
 import '../../../core/widgets/app_feedback.dart';
 import '../../../core/widgets/app_form_fields.dart';
@@ -27,6 +28,7 @@ class _FormLine {
       );
   final RequisitionItem? original;
   String? selected;
+  bool hydrated = false;
   final TextEditingController quantity, price;
   void dispose() {
     quantity.dispose();
@@ -35,8 +37,9 @@ class _FormLine {
 }
 
 class RequisitionFormScreen extends ConsumerStatefulWidget {
-  const RequisitionFormScreen({super.key, this.original});
+  const RequisitionFormScreen({super.key, this.original, this.initialItemId});
   final SavedRequisition? original;
+  final String? initialItemId;
   @override
   ConsumerState<RequisitionFormScreen> createState() => _FormState();
 }
@@ -44,11 +47,15 @@ class RequisitionFormScreen extends ConsumerStatefulWidget {
 class _FormState extends ConsumerState<RequisitionFormScreen> {
   final form = GlobalKey<FormState>();
   late final notes = TextEditingController(text: widget.original?.header.notes);
-  late RequisitionTriggerType? trigger = widget.original?.header.triggerType;
+  late RequisitionTriggerType? trigger =
+      widget.original?.header.triggerType ??
+      (widget.initialItemId == null
+          ? null
+          : RequisitionTriggerType.lowStockAlert);
   late final lines = [
     for (final line in widget.original?.lines ?? <RequisitionItem>[])
       _FormLine(original: line, selected: line.itemId),
-    if (widget.original == null) _FormLine(),
+    if (widget.original == null) _FormLine(selected: widget.initialItemId),
   ];
   bool busy = false;
 
@@ -64,6 +71,17 @@ class _FormState extends ConsumerState<RequisitionFormScreen> {
   void prefill(List<InventoryItem> matches) {
     setState(() {
       for (final item in matches) {
+        final id = item.category == InventoryCategory.bean
+            ? wetBeansItemId
+            : item.id;
+        if (lines.any(
+          (line) =>
+              line.selected == id ||
+              (id == wetBeansItemId &&
+                  catalogBeanSelection(line.selected, matches)),
+        )) {
+          continue;
+        }
         final blank = lines
             .where(
               (l) =>
@@ -73,13 +91,16 @@ class _FormState extends ConsumerState<RequisitionFormScreen> {
             )
             .firstOrNull;
         if (blank == null) {
-          lines.add(_FormLine(selected: item.id));
+          lines.add(_FormLine(selected: id));
         } else {
-          blank.selected = item.id;
+          blank.selected = id;
         }
       }
     });
   }
+
+  bool catalogBeanSelection(String? id, List<InventoryItem> matches) => matches
+      .any((item) => item.id == id && item.category == InventoryCategory.bean);
 
   Future<void> save(Map<String, InventoryItem> catalog) async {
     if (busy || form.currentState?.validate() != true) return;
@@ -96,12 +117,30 @@ class _FormState extends ConsumerState<RequisitionFormScreen> {
         for (final line in lines)
           RequisitionItem(
             id: line.original?.id ?? repo.newLineId(),
-            itemId: line.selected!,
-            itemName: line.selected == line.original?.itemId
-                ? line.original!.itemName
+            itemId: catalog[line.selected]?.category == InventoryCategory.bean
+                ? wetBeansItemId
+                : line.selected!,
+            itemName:
+                line.selected == wetBeansItemId ||
+                    catalog[line.selected]?.category == InventoryCategory.bean
+                ? wetBeansName
                 : catalog[line.selected]!.name,
-            quantityRequested: int.parse(line.quantity.text.trim()),
+            quantityRequested:
+                line.selected == wetBeansItemId ||
+                    catalog[line.selected]?.unit == InventoryUnit.g
+                ? parseKgToGrams(line.quantity.text)!
+                : int.parse(line.quantity.text.trim()),
             estimatedUnitPrice: parseCentavos(line.price.text)!,
+            pricingUnit:
+                line.selected == wetBeansItemId ||
+                    catalog[line.selected]?.unit == InventoryUnit.g
+                ? 'kg'
+                : 'pcs',
+            kind:
+                line.selected == wetBeansItemId ||
+                    catalog[line.selected]?.category == InventoryCategory.bean
+                ? 'wetBeans'
+                : null,
           ),
       ];
       final number =
@@ -134,11 +173,19 @@ class _FormState extends ConsumerState<RequisitionFormScreen> {
 
   Widget lineCard(_FormLine line, Map<String, InventoryItem> catalog) {
     final item = catalog[line.selected];
-    final unit = switch (item?.unit) {
-      InventoryUnit.g => 'gram',
-      InventoryUnit.pcs => 'piece',
-      null => null,
-    };
+    final wet =
+        line.selected == wetBeansItemId ||
+        item?.category == InventoryCategory.bean;
+    final weight = wet || item?.unit == InventoryUnit.g;
+    if (!line.hydrated && line.original != null && weight) {
+      line.quantity.text = formatKg(line.original!.quantityRequested);
+      line.price.text = decimalPesos(
+        line.original!.pricingUnit == 'kg'
+            ? line.original!.estimatedUnitPrice
+            : line.original!.estimatedUnitPrice * 1000,
+      );
+      line.hydrated = true;
+    }
     final used = lines
         .where((other) => other != line)
         .map((other) => other.selected)
@@ -159,13 +206,23 @@ class _FormState extends ConsumerState<RequisitionFormScreen> {
               items: [
                 if (line.selected != null &&
                     item == null &&
-                    line.original != null)
+                    line.original != null &&
+                    line.selected != wetBeansItemId)
                   DropdownMenuItem(
                     value: line.selected,
                     child: Text(line.original!.itemName),
                   ),
+                if (!used.contains(wetBeansItemId))
+                  const DropdownMenuItem(
+                    value: wetBeansItemId,
+                    child: Text(wetBeansName),
+                  ),
+                if (item?.category == InventoryCategory.bean)
+                  DropdownMenuItem(value: item!.id, child: Text(wetBeansName)),
                 for (final i in catalog.values.where(
-                  (i) => !used.contains(i.id),
+                  (i) =>
+                      i.category != InventoryCategory.bean &&
+                      !used.contains(i.id),
                 ))
                   DropdownMenuItem(
                     value: i.id,
@@ -181,28 +238,38 @@ class _FormState extends ConsumerState<RequisitionFormScreen> {
             ),
             AppSpacing.smallGap,
             AppFormField(
-              label: unit == null ? 'Quantity' : 'Quantity (${unit}s)',
-              readOnly: unit == null,
+              label: wet
+                  ? 'Wet beans needed (kg)'
+                  : weight
+                  ? 'Quantity (kg)'
+                  : 'Quantity (pieces)',
+              readOnly: line.selected == null,
               requiredField: true,
               controller: line.quantity,
-              keyboardType: TextInputType.number,
+              keyboardType: TextInputType.numberWithOptions(decimal: weight),
+              onChanged: (_) => setState(() {}),
               validator: (value) {
                 final text = value?.trim() ?? '';
-                return !RegExp(r'^\d+$').hasMatch(text) ||
-                        (int.tryParse(text) ?? 0) <= 0
+                return weight
+                    ? (parseKgToGrams(text) ?? 0) <= 0
+                          ? 'Enter a positive weight in kg (up to 3 decimals).'
+                          : null
+                    : !RegExp(r'^\d+$').hasMatch(text) ||
+                          (int.tryParse(text) ?? 0) <= 0
                     ? 'Enter a positive whole quantity.'
                     : null;
               },
             ),
             AppSpacing.smallGap,
             AppFormField(
-              label: unit == null
-                  ? 'Estimated unit price'
-                  : 'Estimated unit price (per $unit)',
-              readOnly: unit == null,
+              label: weight
+                  ? 'Estimated price per kg'
+                  : 'Estimated price per piece',
+              readOnly: line.selected == null,
               requiredField: true,
               prefix: '₱ ',
               controller: line.price,
+              onChanged: (_) => setState(() {}),
               keyboardType: const TextInputType.numberWithOptions(
                 decimal: true,
               ),
@@ -210,7 +277,17 @@ class _FormState extends ConsumerState<RequisitionFormScreen> {
                   ? 'Enter a peso amount with up to two decimals.'
                   : null,
             ),
-            if (item == null && line.selected != null)
+            if (line.selected != null &&
+                (weight
+                    ? (parseKgToGrams(line.quantity.text) ?? 0) > 0
+                    : (int.tryParse(line.quantity.text) ?? 0) > 0) &&
+                parseCentavos(line.price.text) != null)
+              Text(
+                'Estimated cost: ${amountPesos(pricedAmount(weight ? parseKgToGrams(line.quantity.text)! : int.parse(line.quantity.text), parseCentavos(line.price.text)!, weight ? 'kg' : 'pcs'))}',
+              ),
+            if (item == null &&
+                line.selected != null &&
+                line.selected != wetBeansItemId)
               const Text(
                 'The inventory unit is unavailable. Reload inventory to change this quantity or price.',
               ),
@@ -274,11 +351,15 @@ class _FormState extends ConsumerState<RequisitionFormScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
+                      const Text(
+                        'Choose what is needed and enter the amount. Save the draft, then submit it for manager review.',
+                      ),
+                      AppSpacing.gap,
                       DropdownButtonFormField<RequisitionTriggerType>(
                         initialValue: trigger,
                         isExpanded: true,
                         decoration: const InputDecoration(
-                          labelText: 'Trigger type *',
+                          labelText: 'Reason for request *',
                         ),
                         items: [
                           for (final t in RequisitionTriggerType.values)
@@ -299,7 +380,7 @@ class _FormState extends ConsumerState<RequisitionFormScreen> {
                       ),
                       AppSpacing.gap,
                       Text(
-                        'Line items',
+                        'Items to purchase',
                         style: Theme.of(context).textTheme.titleMedium,
                       ),
                       if (catalog.cached)
@@ -315,6 +396,15 @@ class _FormState extends ConsumerState<RequisitionFormScreen> {
                         AppSpacing.smallGap,
                         lineCard(line, byId),
                       ],
+                      Text(
+                        'Estimated total: ${amountPesos(lines.fold(BigInt.zero, (sum, line) {
+                          final item = byId[line.selected];
+                          final weight = line.selected == wetBeansItemId || item?.unit == InventoryUnit.g;
+                          final quantity = weight ? parseKgToGrams(line.quantity.text) : int.tryParse(line.quantity.text);
+                          final price = parseCentavos(line.price.text);
+                          return quantity == null || quantity <= 0 || price == null ? sum : sum + pricedAmount(quantity, price, weight ? 'kg' : 'pcs');
+                        }))}',
+                      ),
                       TextButton.icon(
                         onPressed: () => setState(() => lines.add(_FormLine())),
                         icon: const Icon(Icons.add),

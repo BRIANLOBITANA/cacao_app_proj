@@ -143,6 +143,13 @@ class ActivityLogService {
       .snapshots()
       .map((snapshot) => snapshot.docs.map((doc) => doc.data()).toList());
 
+  Stream<List<ActivityLog>> watchRequisition(String requisitionId) => collection
+      .where('entityType', isEqualTo: 'requisition')
+      .where('entityId', isEqualTo: requisitionId)
+      .orderBy('createdAt', descending: true)
+      .snapshots()
+      .map((snapshot) => snapshot.docs.map((doc) => doc.data()).toList());
+
   /// Fetches a cursor-paginated slice of activity logs for [userId].
   Future<ActivityPage> fetchPage({
     required String userId,

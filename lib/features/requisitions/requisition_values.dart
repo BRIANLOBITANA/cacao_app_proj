@@ -1,6 +1,24 @@
 import '../../models/firestore_enums.dart';
 import '../../models/requisition_item.dart';
 import '../../models/assignment_receipt.dart';
+import '../../core/weights.dart';
+
+const wetBeansItemId = 'wet_cacao_beans_purchase';
+const wetBeansName = 'Wet cacao beans';
+
+BigInt pricedAmount(int quantity, int priceCentavos, String? pricingUnit) {
+  final product = BigInt.from(quantity) * BigInt.from(priceCentavos);
+  return pricingUnit == 'kg'
+      ? (product + BigInt.from(500)) ~/ BigInt.from(1000)
+      : product;
+}
+
+String quantityLabel(int quantity, String? pricingUnit) => pricingUnit == 'kg'
+    ? '${formatKg(quantity)} kg'
+    : '$quantity ${pricingUnit == 'pcs' ? 'pcs' : 'g'}';
+
+String priceLabel(int price, String? pricingUnit) =>
+    '${pesos(price)}/${pricingUnit ?? 'unit'}';
 
 String triggerLabel(RequisitionTriggerType trigger) => switch (trigger) {
   RequisitionTriggerType.lowStockAlert => 'Low stock alert',
@@ -22,15 +40,18 @@ int? parseCentavos(String value) {
 String decimalPesos(int centavos) =>
     '${centavos ~/ 100}.${twoDigits(centavos % 100)}';
 String pesos(int centavos) => '₱${decimalPesos(centavos)}';
-BigInt lineAmount(RequisitionItem line) =>
-    BigInt.from(line.quantityRequested) * BigInt.from(line.estimatedUnitPrice);
+BigInt lineAmount(RequisitionItem line) => pricedAmount(
+  line.quantityRequested,
+  line.estimatedUnitPrice,
+  line.pricingUnit,
+);
 String amountPesos(BigInt cents) {
   final hundred = BigInt.from(100);
   return '₱${cents ~/ hundred}.${twoDigits((cents % hundred).toInt())}';
 }
 
 BigInt receiptAmount(AssignmentReceipt line) =>
-    BigInt.from(line.quantity) * BigInt.from(line.unitPrice);
+    pricedAmount(line.quantity, line.unitPrice, line.pricingUnit);
 BigInt receiptTotal(Iterable<AssignmentReceipt> lines) =>
     lines.fold(BigInt.zero, (total, line) => total + receiptAmount(line));
 BigInt cashDifference(

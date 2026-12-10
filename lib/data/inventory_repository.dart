@@ -10,6 +10,7 @@ import '../models/assignment_receipt.dart';
 import '../models/firestore_enums.dart';
 import 'activity_log_service.dart';
 import 'alerts_repository.dart';
+import '../features/inventory/product_match.dart';
 
 class InventoryRepository {
   const InventoryRepository(this._firestore);
@@ -20,53 +21,37 @@ class InventoryRepository {
     WriteBatch batch,
     String requisitionId,
     String assignmentId,
-    List<AssignmentReceipt> receipts,
+    AssignmentReceipt receipt,
+    String receivingId,
+    int quantity,
     String userId,
   ) {
-    final totals = <String, int>{};
-    final lastMovements = <String, String>{};
     final now = Timestamp.now();
-    for (final line in receipts) {
-      if (line.quantity <= 0) {
-        throw ArgumentError('Receipt quantities must be positive.');
-      }
-      totals.update(
-        line.itemId,
-        (value) => value + line.quantity,
-        ifAbsent: () => line.quantity,
-      );
-      lastMovements[line.itemId] = 'purchase_${assignmentId}_${line.id}';
-    }
-    for (final line in receipts) {
-      final receiptPath =
-          'requisitions/$requisitionId/assignments/$assignmentId/receipts/${line.id}';
-      final movement = stockMovements.doc(
-        'purchase_${assignmentId}_${line.id}',
-      );
-      batch.set(
-        movement,
-        StockMovement(
-          id: movement.id,
-          itemId: line.itemId,
-          itemName: line.itemName,
-          userId: userId,
-          type: StockMovementType.stockIn,
-          quantity: line.quantity,
-          reason: 'Purchase receipt ${line.receiptNo}',
-          receiptPath: receiptPath,
-          purchaseTotal: lastMovements[line.itemId] == movement.id
-              ? totals[line.itemId]
-              : null,
-          createdAt: now,
-        ),
-      );
-    }
-    for (final entry in totals.entries) {
-      batch.update(inventoryItems.doc(entry.key), {
-        'quantityOnHand': FieldValue.increment(entry.value),
-        'lastMovementId': lastMovements[entry.key],
-      });
-    }
+    if (quantity <= 0) throw ArgumentError('Quantity must be positive.');
+    final receiptPath =
+        'requisitions/$requisitionId/assignments/$assignmentId/receipts/${receipt.id}';
+    final movement = stockMovements.doc(
+      'purchase_${assignmentId}_$receivingId',
+    );
+    batch.set(
+      movement,
+      StockMovement(
+        id: movement.id,
+        itemId: receipt.itemId,
+        itemName: receipt.itemName,
+        userId: userId,
+        type: StockMovementType.stockIn,
+        quantity: quantity,
+        reason: 'Received purchase receipt ${receipt.receiptNo}',
+        receiptPath: receiptPath,
+        receivingId: receivingId,
+        createdAt: now,
+      ),
+    );
+    batch.update(inventoryItems.doc(receipt.itemId), {
+      'quantityOnHand': FieldValue.increment(quantity),
+      'lastMovementId': movement.id,
+    });
   }
 
   Stream<List<InventoryItem>> watchCatalog() => inventoryItems
@@ -142,12 +127,14 @@ class InventoryRepository {
   Stream<List<FermentationBatch>> watchActiveBatches({int limit = 50}) =>
       fermentationBatches
           .where('status', isEqualTo: FermentationStatus.fermenting.wireValue)
-          .orderBy('endsAt')
           .limit(limit)
           .snapshots()
           .asyncMap((snapshot) async {
             final batches = snapshot.docs.map((doc) => doc.data()).toList();
-            if (snapshot.docs.length < limit) return batches;
+            if (snapshot.docs.length < limit) {
+              batches.sort((a, b) => a.endsAt.compareTo(b.endsAt));
+              return batches;
+            }
             var cursor = snapshot.docs.last;
             while (true) {
               final page = await fermentationBatches
@@ -155,12 +142,14 @@ class InventoryRepository {
                     'status',
                     isEqualTo: FermentationStatus.fermenting.wireValue,
                   )
-                  .orderBy('endsAt')
                   .startAfterDocument(cursor)
                   .limit(limit)
                   .get();
               batches.addAll(page.docs.map((doc) => doc.data()));
-              if (page.docs.length < limit) return batches;
+              if (page.docs.length < limit) {
+                batches.sort((a, b) => a.endsAt.compareTo(b.endsAt));
+                return batches;
+              }
               cursor = page.docs.last;
             }
           });
@@ -175,7 +164,6 @@ class InventoryRepository {
                   'status',
                   isEqualTo: FermentationStatus.fermenting.wireValue,
                 )
-                .orderBy('endsAt')
                 .limit(50)
           : fermentationBatches
                 .orderBy('startedAt', descending: true)
@@ -183,7 +171,10 @@ class InventoryRepository {
       if (cursor != null) query = query.startAfterDocument(cursor);
       final page = await query.get();
       result.addAll(page.docs.map((doc) => doc.data()));
-      if (page.docs.length < 50) return result;
+      if (page.docs.length < 50) {
+        if (activeOnly) result.sort((a, b) => a.endsAt.compareTo(b.endsAt));
+        return result;
+      }
       cursor = page.docs.last;
     } while (true);
   }
@@ -223,6 +214,44 @@ class InventoryRepository {
         );
       }
     });
+  }
+
+  /// Add the standard dried-bean stock definition once, without changing stock.
+  Future<void> ensureDriedBeansItem({required String userId}) async {
+    final existing = await inventoryItems
+        .where('variant', isEqualTo: InventoryVariant.dried.wireValue)
+        .get(const GetOptions(source: Source.server));
+    if (existing.docs.any((doc) {
+      final item = doc.data();
+      return item.category == InventoryCategory.bean &&
+          item.unit == InventoryUnit.g &&
+          !item.isDemo;
+    })) {
+      return;
+    }
+    try {
+      await createItem(
+        const InventoryItem(
+          id: 'operational_dried_beans',
+          name: 'Dried cacao beans',
+          category: InventoryCategory.bean,
+          variant: InventoryVariant.dried,
+          unit: InventoryUnit.g,
+          quantityOnHand: 0,
+          reorderLevel: 0,
+        ),
+        userId: userId,
+      );
+    } on StateError {
+      // Another administrator may have created the same standard item.
+      final item = await getInventoryItem('operational_dried_beans');
+      if (item == null ||
+          item.category != InventoryCategory.bean ||
+          item.variant != InventoryVariant.dried ||
+          item.unit != InventoryUnit.g) {
+        rethrow;
+      }
+    }
   }
 
   Future<void> updateReorderLevel(
@@ -370,9 +399,16 @@ class InventoryRepository {
     required InventoryItem item,
     required String userId,
     required int countedQuantity,
+    String? investigationNote,
   }) async {
     if (countedQuantity < 0) throw ArgumentError('Count cannot be negative.');
     final delta = countedQuantity - item.quantityOnHand;
+    final note = investigationNote?.trim();
+    if (delta != 0 && (note == null || note.isEmpty || note.length > 500)) {
+      throw ArgumentError(
+        'Explain the count difference in 500 characters or fewer.',
+      );
+    }
     final countRef = stockCounts.doc();
     final movementId = 'count_${countRef.id}';
     final now = Timestamp.now();
@@ -386,6 +422,7 @@ class InventoryRepository {
         countedAt: now,
         systemQuantity: item.quantityOnHand,
         countedQuantity: countedQuantity,
+        investigationNote: delta == 0 ? null : note,
         adjustmentMovementId: delta == 0 ? null : movementId,
       ),
     );
@@ -435,6 +472,15 @@ class InventoryRepository {
     required InventoryItem tablea,
     required int tableaCount,
   }) async {
+    final mismatch = productionMismatch(
+      tablea: tablea,
+      pouches: pouches,
+      stickers: stickers,
+      tableaCount: tableaCount,
+      pouchCount: pouchCount,
+      stickerCount: stickerCount,
+    );
+    if (mismatch != null) throw ArgumentError(mismatch);
     if (beans.category != InventoryCategory.bean ||
         beans.variant != InventoryVariant.dried ||
         beans.unit != InventoryUnit.g ||
@@ -508,6 +554,25 @@ class InventoryRepository {
         ),
         'lastMovementId': ids[i],
       });
+      final balance =
+          item.quantityOnHand +
+          (type == StockMovementType.stockIn ? amount : -amount);
+      if (balance <= item.reorderLevel) {
+        AlertsRepository(_firestore).addToBatch(
+          write,
+          userId: userId,
+          type: AlertType.lowStock,
+          title: balance == 0
+              ? 'Out of stock: ${item.name}'
+              : 'Low stock: ${item.name}',
+          message:
+              '${item.name} is at ${_formatQty(balance, item.unit)} '
+              '(reorder level ${_formatQty(item.reorderLevel, item.unit)}).',
+          targetType: 'inventoryItem',
+          targetId: item.id,
+          createdAt: now,
+        );
+      }
     }
     ActivityLogService(_firestore).addToBatch(
       write,
@@ -646,9 +711,14 @@ class InventoryRepository {
     Future<void> Function(String id, DateTime endsAt)? scheduleNotification,
     Future<void> Function(String id)? cancelNotification,
   }) async {
-    final invalidDetails = [supplier, purchaseRef, boxNumber]
-        .any((value) => value.trim().isEmpty || value.trim().length > 120);
-    if (invalidDetails || purchaseWeightG <= 0 || wetWeightG <= 0 ||
+    final invalidDetails = [
+      supplier,
+      purchaseRef,
+      boxNumber,
+    ].any((value) => value.trim().isEmpty || value.trim().length > 120);
+    if (invalidDetails ||
+        purchaseWeightG <= 0 ||
+        wetWeightG <= 0 ||
         durationHours <= 0) {
       throw ArgumentError('Enter positive values.');
     }
@@ -831,6 +901,12 @@ class InventoryRepository {
     return snapshot.data();
   }
 
+  Stream<List<StockMovement>> watchReceiptMovements(String receiptPath) =>
+      stockMovements
+          .where('receiptPath', isEqualTo: receiptPath)
+          .snapshots()
+          .map((snapshot) => snapshot.docs.map((doc) => doc.data()).toList());
+
   Stream<List<StockMovement>> watchStockMovements({int limit = 50}) =>
       stockMovements
           .orderBy('createdAt', descending: true)
@@ -889,6 +965,17 @@ class InventoryRepository {
       .limit(limit)
       .snapshots()
       .map((s) => s.docs.map((d) => d.data()).toList());
+
+  Stream<List<StockCount>> watchMonthlyCounts(DateTime month) {
+    final start = DateTime(month.year, month.month);
+    final end = DateTime(month.year, month.month + 1);
+    return stockCounts
+        .where('countedAt', isGreaterThanOrEqualTo: Timestamp.fromDate(start))
+        .where('countedAt', isLessThan: Timestamp.fromDate(end))
+        .snapshots()
+        .map((snapshot) => snapshot.docs.map((doc) => doc.data()).toList());
+  }
+
   Stream<List<ProductionRun>> watchProductionRuns({int limit = 50}) =>
       productionRuns
           .orderBy('createdAt', descending: true)
@@ -900,32 +987,4 @@ class InventoryRepository {
       .limit(limit)
       .snapshots()
       .map((s) => s.docs.map((d) => d.data()).toList());
-
-  Future<int> removeDemoData() async {
-    var removed = 0;
-    for (final name in [
-      'stockCounts',
-      'productionRuns',
-      'dryingRuns',
-      'stockMovements',
-      'fermentationBatches',
-      'inventoryItems',
-    ]) {
-      while (true) {
-        final page = await _firestore
-            .collection(name)
-            .where('isDemo', isEqualTo: true)
-            .limit(400)
-            .get();
-        if (page.docs.isEmpty) break;
-        final write = _firestore.batch();
-        for (final document in page.docs) {
-          write.delete(document.reference);
-        }
-        await write.commit();
-        removed += page.docs.length;
-      }
-    }
-    return removed;
-  }
 }

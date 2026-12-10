@@ -59,6 +59,47 @@ before(async () => {
   await check(commit('owner',write('deviceCodes/' + code,{registeredBy:buyer.uid,createdAt:ts})));
 
 });
+test('admin manages assignment names and staff can read them', async () => {
+  const consolidator = 'consolidators/' + code + '-directory';
+  const cashier = 'cashiers/' + code + '-directory';
+  await check(commit(buyer.token, write(consolidator, {name:'Buyer',isActive:true})), 403);
+  await check(commit(buyer.token, write(cashier, {name:'Cashier',isActive:true})), 403);
+  await check(commit(admin.token, write(consolidator, {name:'Consolidator',isActive:true,phone:null})));
+  await check(commit(admin.token, write(cashier, {name:'Cashier',isActive:true})));
+  await check(fetch(db+'/'+consolidator,{headers:{Authorization:'Bearer '+buyer.token}}));
+  await check(fetch(db+'/'+cashier,{headers:{Authorization:'Bearer '+buyer.token}}));
+  await check(commit(admin.token, write(cashier, {isActive:false}, true)));
+  await check(commit(buyer.token, write(cashier, {isActive:true}, true)), 403);
+  await check(commit(admin.token, write(cashier, {name:'  '}, true)), 403);
+  await check(fetch(db+'/'+cashier), 403);
+});
+test('wet receipts create linked batches and allow excess or closing a short delivery', async () => {
+  const rid = id + '-wet';
+  const path = 'requisitions/' + rid;
+  const assignment = path + '/assignments/wet-a';
+  const receipt = assignment + '/receipts/wet-r';
+  await check(commit('owner',
+    write(path, {...header(), requisitionNo:rid, status:'purchased', revision:5}),
+    write(assignment, {consolidatorId:'c1',consolidatorName:'Buyer',supplierId:'walkin',supplierName:'Walk-in market',assignedAt:ts,status:'issued',receiptIds:['wet-r']}),
+    write(receipt, {receiptNo:'OR-WET',itemId:'wet_cacao_beans_purchase',itemName:'Wet cacao beans',quantity:5000,unitPrice:10000,pricingUnit:'kg',kind:'wetBeans'})));
+  const arrival = (suffix, amount, total, batchId) => [
+    write(receipt+'/receivings/'+suffix, {quantity:amount,recordedBy:admin.uid,receivedAt:ts,note:'Wet arrival',fermentationBatchId:batchId}),
+    write(receipt,{receivedQuantity:total,lastReceivingId:suffix},true),
+    write('fermentationBatches/'+batchId, {userId:admin.uid,wetWeightG:amount,startedAt:ts,durationHours:144,endsAt:ts,
+      status:'fermenting',batchCode:'FB-261209-A'+(suffix === 'w1' ? '1' : '2'),supplier:'Walk-in market',purchaseRef:'OR-WET',boxNumber:'Box 1',receiptPath:receipt,
+      finalWeightG:null,completedAt:null,stockMovementId:null}),
+  ];
+  const mismatched = arrival('bad',2000,2000,'wet-bad');
+  mismatched[2].update.fields.wetWeightG = value(1000);
+  await check(commit(admin.token,...mismatched),403);
+  await check(commit(admin.token,...arrival('w1',2000,2000,'wet-new-1')));
+  await check(commit(admin.token,...arrival('w2',3500,5500,'wet-new-2')));
+  await check(commit(admin.token,...arrival('w3',100,5600,'wet-new-3')),403);
+  const shortReceipt = assignment+'/receipts/wet-short';
+  await check(commit('owner',write(shortReceipt,{receiptNo:'OR-SHORT',itemId:'wet_cacao_beans_purchase',itemName:'Wet cacao beans',quantity:3000,unitPrice:10000,pricingUnit:'kg',kind:'wetBeans',receivedQuantity:1000,lastReceivingId:'existing'})));
+  await check(commit(admin.token,write(shortReceipt,{deliveryClosed:true,deliveryCloseNote:'Supplier sent less',deliveryClosedBy:admin.uid,deliveryClosedAt:ts},true)));
+  await check(commit(admin.token,write(shortReceipt,{receivedQuantity:2000,lastReceivingId:'late'},true)),403);
+});
 test('only an officer can create an attributed draft and its audit entry together', async () => {
   const creation = [write(req,header()),write(req+'/items/line',line),log('create',1)];
   await check(commit(null,...creation),403);
@@ -66,6 +107,17 @@ test('only an officer can create an attributed draft and its audit entry togethe
   await check(commit(buyer.token,creation[0]),403);
   await check(commit(buyer.token,...creation));
   await check(fetch(db+'/'+req,{headers:{Authorization:'Bearer '+admin.token}}));
+  await check(fetch(db+'/activityLogs/'+id+'_create_1',{headers:{Authorization:'Bearer '+admin.token}}));
+  await check(fetch(db+'/activityLogs/'+id+'_create_1'),403);
+  const activityQuery = await fetch(db+':runQuery', {
+    method:'POST', headers:{'Content-Type':'application/json',Authorization:'Bearer '+admin.token},
+    body:JSON.stringify({structuredQuery:{from:[{collectionId:'activityLogs'}],
+      where:{compositeFilter:{op:'AND',filters:[
+        {fieldFilter:{field:{fieldPath:'entityType'},op:'EQUAL',value:{stringValue:'requisition'}}},
+        {fieldFilter:{field:{fieldPath:'entityId'},op:'EQUAL',value:{stringValue:id}}},
+      ]}},orderBy:[{field:{fieldPath:'createdAt'},direction:'DESCENDING'}]}}),
+  });
+  await check(activityQuery);
   await check(fetch(db+'/'+req),403);
 });
 test('draft edits are atomic and stale versions and invalid status changes are rejected',async () => {
@@ -183,6 +235,15 @@ test('purchasing requires paired assignment, cash, receipt and one reconciliatio
   await check(commit(admin.token, write(assignment, {receiptIds:['r1','r2']},true),
     write(receipt,{receiptNo:'OR-1',itemId:'beans',itemName:'Beans',quantity:5,unitPrice:80}),
     write(assignment+'/receipts/r2',{receiptNo:'OR-2',itemId:'beans',itemName:'Beans',quantity:2,unitPrice:80})));
+  const receivingQueue = (token) => fetch(db+':runQuery', {
+    method:'POST', headers:{'Content-Type':'application/json',
+      ...(token ? {Authorization:'Bearer '+token} : {})},
+    body:JSON.stringify({structuredQuery:{from:[{collectionId:'receipts',allDescendants:true}],
+      orderBy:[{field:{fieldPath:'__name__'},direction:'ASCENDING'}],limit:50}}),
+  });
+  await check(receivingQueue(admin.token));
+  await check(receivingQueue(buyer.token));
+  await check(receivingQueue(null),403);
   await check(commit(buyer.token, write(path,{status:'purchased',revision:5},true)),403);
   await check(commit(buyer.token, write(path,{status:'reconciled',revision:5},true)),403);
   await check(commit(buyer.token, write(path,{status:'purchased',revision:5},true),actionLog(rid,buyer,'purchase',5)));
@@ -190,11 +251,6 @@ test('purchasing requires paired assignment, cash, receipt and one reconciliatio
     write(assignment,{status:'reconciled',amountReturned:100,reconciledByName:'Officer',
       reconciledRecordedBy:admin.uid,reconciledAt:ts,reconciledReceiptIds:['r1','r2']},true),
     write(path,{status:'reconciled',openAssignmentCount:0,lastAssignmentId:'a1',revision:6},true),
-    write('stockMovements/purchase_a1_r1',{itemId:'beans',itemName:'Beans',userId:admin.uid,
-      type:'in',quantity:5,reason:'Purchase receipt OR-1',receiptPath:receipt,createdAt:ts}),
-    write('stockMovements/purchase_a1_r2',{itemId:'beans',itemName:'Beans',userId:admin.uid,
-      type:'in',quantity:2,reason:'Purchase receipt OR-2',receiptPath:assignment+'/receipts/r2',purchaseTotal:7,createdAt:ts}),
-    write('inventoryItems/beans',{quantityOnHand:27,lastMovementId:'purchase_a1_r2'},true),
     actionLog(rid,admin,'reconcile',6),
     write('alerts/' + rid + '-reconciled', {userId:buyer.uid,type:'requisition',
       title:'Requisition reconciled',message:rid + ' has been fully reconciled.',
@@ -203,19 +259,43 @@ test('purchasing requires paired assignment, cash, receipt and one reconciliatio
   const staleReceipts = structuredClone(reconciliation);
   staleReceipts[0].update.fields.reconciledReceiptIds = value(['r1']);
   await check(commit(admin.token,...staleReceipts),403);
-  await check(commit(admin.token,...reconciliation.slice(0,2),...reconciliation.slice(3)),403);
   await check(commit(admin.token,...reconciliation));
   await check(commit(admin.token,...reconciliation),403);
   await check(commit(null,write('stockMovements/other',{itemId:'beans'})),403);
   const inventory = await (await fetch(db+'/inventoryItems/beans',{headers:{Authorization:'Bearer '+admin.token}})).json();
-  assert.equal(inventory.fields.quantityOnHand.integerValue,'27');
+  assert.equal(inventory.fields.quantityOnHand.integerValue,'20');
+  const receiving = receipt + '/receivings/d1';
+  const delivery = [
+    write(receiving,{quantity:3,recordedBy:admin.uid,receivedAt:ts,note:'Partial delivery'}),
+    write(receipt,{receivedQuantity:3,lastReceivingId:'d1'},true),
+    write('stockMovements/purchase_a1_d1',{itemId:'beans',itemName:'Beans',userId:admin.uid,
+      type:'in',quantity:3,reason:'Received purchase receipt OR-1',
+      receiptPath:receipt,receivingId:'d1',createdAt:ts}),
+    write('inventoryItems/beans',{quantityOnHand:23,lastMovementId:'purchase_a1_d1'},true),
+  ];
+  await check(commit(admin.token,...delivery));
+  await check(commit(admin.token,...delivery),403);
+  await check(commit(admin.token,write(receipt,{receivedQuantity:6,lastReceivingId:'d2'},true)),403);
+  const wetReceipt = assignment + '/receipts/r2';
+  await check(commit('owner', write('fermentationBatches/wet-box', {
+    userId:admin.uid,wetWeightG:2,startedAt:ts,durationHours:144,endsAt:ts,
+    status:'fermenting',batchCode:'FB-261209-A1',
+  })));
+  await check(commit(admin.token,
+    write(wetReceipt+'/receivings/w1',{quantity:2,recordedBy:admin.uid,
+      receivedAt:ts,note:'Wet beans',fermentationBatchId:'wet-box'}),
+    write(wetReceipt,{receivedQuantity:2,lastReceivingId:'w1'},true),
+    write('fermentationBatches/wet-box',{receiptPath:wetReceipt},true)));
+  const afterWet = await (await fetch(db+'/inventoryItems/beans',
+    {headers:{Authorization:'Bearer '+admin.token}})).json();
+  assert.equal(afterWet.fields.quantityOnHand.integerValue,'23');
   const manual = write('stockMovements/manual-r1',{itemId:'beans',itemName:'Beans',userId:admin.uid,
     type:'in',quantity:3,reason:'Manual receipt',createdAt:ts});
   await check(commit(admin.token, manual),403);
   await check(commit(admin.token, manual,
-    write('inventoryItems/beans',{quantityOnHand:30,lastMovementId:'manual-r1'},true)));
+    write('inventoryItems/beans',{quantityOnHand:26,lastMovementId:'manual-r1'},true)));
   await check(commit(admin.token, manual,
-    write('inventoryItems/beans',{quantityOnHand:33,lastMovementId:'manual-r1'},true)),403);
+    write('inventoryItems/beans',{quantityOnHand:29,lastMovementId:'manual-r1'},true)),403);
 });
 
 test('regular suppliers require an acknowledgment number when cash is issued', async () => {

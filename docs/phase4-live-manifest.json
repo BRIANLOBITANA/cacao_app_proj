@@ -1,0 +1,1856 @@
+{
+  "project": "cacao-app-9e4c8",
+  "authDeleteUid": "65S2bdzHdZbwDkGTkC7EOOblSNx2",
+  "authDeleteEmail": "demo.procurement@cacao-app.example",
+  "operationalGrams": 39000,
+  "counts": {
+    "create": 30,
+    "update": 12,
+    "delete": 71
+  },
+  "create": [
+    "inventoryItems/operational_fermented_beans",
+    "inventoryItems/example_pouches",
+    "inventoryItems/example_tablea_regular",
+    "suppliers/example_supplier",
+    "consolidators/example_consolidator",
+    "requisitions/REQ-VTBDBZ8Q-20261210-9001",
+    "requisitions/REQ-VTBDBZ8Q-20261210-9001/items/line-1",
+    "requisitions/REQ-VTBDBZ8Q-20261210-9001/reviews/round-3",
+    "scans/example-scan-9001",
+    "requisitions/REQ-VTBDBZ8Q-20261210-9001/assignments/example-assignment",
+    "requisitions/REQ-VTBDBZ8Q-20261210-9001/assignments/example-assignment/receipts/example-receipt",
+    "requisitions/REQ-VTBDBZ8Q-20261210-9001/assignments/example-assignment/receipts/example-receipt/receivings/example-delivery",
+    "stockMovements/purchase_example-assignment_example-delivery",
+    "activityLogs/REQ-VTBDBZ8Q-20261210-9001_create_1",
+    "activityLogs/REQ-VTBDBZ8Q-20261210-9001_submit_2",
+    "activityLogs/REQ-VTBDBZ8Q-20261210-9001_approve_3",
+    "activityLogs/REQ-VTBDBZ8Q-20261210-9001_assign_4",
+    "activityLogs/REQ-VTBDBZ8Q-20261210-9001_purchase_5",
+    "activityLogs/REQ-VTBDBZ8Q-20261210-9001_reconcile_6",
+    "requisitions/REQ-VTBDBZ8Q-20261210-9002",
+    "requisitions/REQ-VTBDBZ8Q-20261210-9002/items/line-1",
+    "requisitions/REQ-VTBDBZ8Q-20261210-9002/reviews/round-3",
+    "scans/example-scan-9002",
+    "requisitions/REQ-VTBDBZ8Q-20261210-9002/assignments/dbjchs4qrOhHsPc3NvYl",
+    "requisitions/REQ-VTBDBZ8Q-20261210-9002/assignments/zL87bw53CIJhZKDUTzAq",
+    "activityLogs/REQ-VTBDBZ8Q-20261210-9002_assign_4",
+    "activityLogs/REQ-VTBDBZ8Q-20261210-9002_assign_5",
+    "activityLogs/REQ-VTBDBZ8Q-20261210-9002_create_1",
+    "activityLogs/REQ-VTBDBZ8Q-20261210-9002_submit_2",
+    "activityLogs/REQ-VTBDBZ8Q-20261210-9002_approve_3"
+  ],
+  "update": [
+    "activityLogs/bpwCWr70n7A7QA7khgn1",
+    "activityLogs/qrCdRtao8YnwW1G4zByh",
+    "activityLogs/y7DR9KLMRRWZ7EX9FJRl",
+    "alerts/cewkm9tBetLEGVyZEx5d",
+    "alerts/FRFLwHOZkH4qmxIRMyJO",
+    "alerts/IVWIWSdn5QpbBSAoi4WE",
+    "inspections/bDbgHK79QrXcxOZaUjB9",
+    "requisitions/REQ-VTBDBZ8Q-20261210-0001/items/Cp9OVFOVv7N3cdCTikxs",
+    "requisitions/REQ-VTBDBZ8Q-20261210-0002/assignments/U442CiKIKFfNK7VRezEf",
+    "requisitions/REQ-VTBDBZ8Q-20261210-0002/items/8XDHRvUcgb6wu8YhInP0",
+    "stockMovements/jXvHXMkCh8AIH7qfLYCx",
+    "stockMovements/xY0iRlZXZ4x6Y1ArgHs6"
+  ],
+  "delete": [
+    "activityLogs/REQ-SAMP2345-20261210-0001_create_1",
+    "activityLogs/REQ-SAMP2345-20261210-0002_create_1",
+    "activityLogs/REQ-SAMP2345-20261210-0002_submit_2",
+    "activityLogs/REQ-SAMP2345-20261210-0003_approve_3",
+    "activityLogs/REQ-SAMP2345-20261210-0003_assign_4",
+    "activityLogs/REQ-SAMP2345-20261210-0003_assign_5",
+    "activityLogs/REQ-SAMP2345-20261210-0003_create_1",
+    "activityLogs/REQ-SAMP2345-20261210-0003_submit_2",
+    "activityLogs/REQ-SAMP2345-20261210-0004_create_1",
+    "activityLogs/REQ-SAMP2345-20261210-0004_deny_3",
+    "activityLogs/REQ-SAMP2345-20261210-0004_submit_2",
+    "activityLogs/REQ-SAMP2345-20261210-0005_cancel_4",
+    "activityLogs/REQ-SAMP2345-20261210-0005_create_1",
+    "activityLogs/REQ-SAMP2345-20261210-0005_deny_3",
+    "activityLogs/REQ-SAMP2345-20261210-0005_submit_2",
+    "activityLogs/REQ-SAMP2345-20261210-0006_approve_3",
+    "activityLogs/REQ-SAMP2345-20261210-0006_assign_4",
+    "activityLogs/REQ-SAMP2345-20261210-0006_create_1",
+    "activityLogs/REQ-SAMP2345-20261210-0006_purchase_5",
+    "activityLogs/REQ-SAMP2345-20261210-0006_submit_2",
+    "activityLogs/REQ-SAMP2345-20261210-0007_approve_3",
+    "activityLogs/REQ-SAMP2345-20261210-0007_assign_4",
+    "activityLogs/REQ-SAMP2345-20261210-0007_create_1",
+    "activityLogs/REQ-SAMP2345-20261210-0007_purchase_5",
+    "activityLogs/REQ-SAMP2345-20261210-0007_reconcile_6",
+    "activityLogs/REQ-SAMP2345-20261210-0007_submit_2",
+    "consolidators/demo_active",
+    "demoSeeds/requisitions_v1",
+    "demoSeeds/requisitions_v1_reconciled",
+    "deviceCodes/63MCRVK9",
+    "deviceCodes/G6NPQ443",
+    "deviceCodes/SAMP2345",
+    "deviceCodes/ZAUT7WB8",
+    "inventoryItems/demo_beans_fermented",
+    "inventoryItems/demo_pouch_low_stock",
+    "inventoryItems/demo_tablea_regular",
+    "requisitions/REQ-SAMP2345-20261210-0001",
+    "requisitions/REQ-SAMP2345-20261210-0001/items/line-1",
+    "requisitions/REQ-SAMP2345-20261210-0002",
+    "requisitions/REQ-SAMP2345-20261210-0002/items/line-1",
+    "requisitions/REQ-SAMP2345-20261210-0003",
+    "requisitions/REQ-SAMP2345-20261210-0003/assignments/dbjchs4qrOhHsPc3NvYl",
+    "requisitions/REQ-SAMP2345-20261210-0003/assignments/zL87bw53CIJhZKDUTzAq",
+    "requisitions/REQ-SAMP2345-20261210-0003/items/line-1",
+    "requisitions/REQ-SAMP2345-20261210-0003/reviews/round-3",
+    "requisitions/REQ-SAMP2345-20261210-0004",
+    "requisitions/REQ-SAMP2345-20261210-0004/items/line-1",
+    "requisitions/REQ-SAMP2345-20261210-0004/reviews/round-3",
+    "requisitions/REQ-SAMP2345-20261210-0005",
+    "requisitions/REQ-SAMP2345-20261210-0005/items/line-1",
+    "requisitions/REQ-SAMP2345-20261210-0005/reviews/round-3",
+    "requisitions/REQ-SAMP2345-20261210-0006",
+    "requisitions/REQ-SAMP2345-20261210-0006/assignments/demo-assignment-6",
+    "requisitions/REQ-SAMP2345-20261210-0006/assignments/demo-assignment-6/receipts/demo-receipt-6",
+    "requisitions/REQ-SAMP2345-20261210-0006/items/line-1",
+    "requisitions/REQ-SAMP2345-20261210-0006/reviews/round-3",
+    "requisitions/REQ-SAMP2345-20261210-0007",
+    "requisitions/REQ-SAMP2345-20261210-0007/assignments/demo-assignment-7",
+    "requisitions/REQ-SAMP2345-20261210-0007/assignments/demo-assignment-7/receipts/demo-receipt-7a",
+    "requisitions/REQ-SAMP2345-20261210-0007/assignments/demo-assignment-7/receipts/demo-receipt-7b",
+    "requisitions/REQ-SAMP2345-20261210-0007/items/line-1",
+    "requisitions/REQ-SAMP2345-20261210-0007/items/line-2",
+    "requisitions/REQ-SAMP2345-20261210-0007/reviews/round-3",
+    "scans/demo-scan-3-1",
+    "scans/demo-scan-6-1",
+    "scans/demo-scan-7-1",
+    "scans/demo-scan-7-2",
+    "stockMovements/purchase_demo-assignment-7_demo-receipt-7a",
+    "stockMovements/purchase_demo-assignment-7_demo-receipt-7b",
+    "suppliers/demo_regular",
+    "users/65S2bdzHdZbwDkGTkC7EOOblSNx2"
+  ],
+  "createWrites": [
+    {
+      "path": "inventoryItems/operational_fermented_beans",
+      "fields": {
+        "name": {
+          "stringValue": "Fermented cacao beans"
+        },
+        "category": {
+          "stringValue": "bean"
+        },
+        "variant": {
+          "stringValue": "fermented"
+        },
+        "sizeG": {
+          "nullValue": "NULL_VALUE"
+        },
+        "unit": {
+          "stringValue": "g"
+        },
+        "reorderLevel": {
+          "integerValue": "500"
+        },
+        "lastMovementId": {
+          "stringValue": "jXvHXMkCh8AIH7qfLYCx"
+        }
+      },
+      "transforms": [
+        {
+          "fieldPath": "quantityOnHand",
+          "increment": {
+            "integerValue": "39000"
+          }
+        }
+      ]
+    },
+    {
+      "path": "inventoryItems/example_pouches",
+      "fields": {
+        "name": {
+          "stringValue": "[EXAMPLE] Packaging pouch"
+        },
+        "category": {
+          "stringValue": "packaging"
+        },
+        "variant": {
+          "stringValue": "pouch"
+        },
+        "sizeG": {
+          "nullValue": "NULL_VALUE"
+        },
+        "unit": {
+          "stringValue": "pcs"
+        },
+        "reorderLevel": {
+          "integerValue": "10"
+        },
+        "lastMovementId": {
+          "stringValue": "purchase_example-assignment_example-delivery"
+        }
+      },
+      "transforms": [
+        {
+          "fieldPath": "quantityOnHand",
+          "increment": {
+            "integerValue": "25"
+          }
+        }
+      ]
+    },
+    {
+      "path": "inventoryItems/example_tablea_regular",
+      "fields": {
+        "name": {
+          "stringValue": "[EXAMPLE] Regular tablea"
+        },
+        "category": {
+          "stringValue": "tablea"
+        },
+        "variant": {
+          "stringValue": "regular_tablea"
+        },
+        "sizeG": {
+          "integerValue": "35"
+        },
+        "unit": {
+          "stringValue": "pcs"
+        },
+        "quantityOnHand": {
+          "integerValue": "0"
+        },
+        "reorderLevel": {
+          "integerValue": "5"
+        }
+      },
+      "transforms": []
+    },
+    {
+      "path": "suppliers/example_supplier",
+      "fields": {
+        "isRegular": {
+          "booleanValue": true
+        },
+        "name": {
+          "stringValue": "[EXAMPLE] Regular Supplier"
+        },
+        "phone": {
+          "nullValue": "NULL_VALUE"
+        },
+        "currentGrade": {
+          "stringValue": "C"
+        }
+      },
+      "transforms": []
+    },
+    {
+      "path": "consolidators/example_consolidator",
+      "fields": {
+        "name": {
+          "stringValue": "[EXAMPLE] Active Consolidator"
+        },
+        "phone": {
+          "nullValue": "NULL_VALUE"
+        },
+        "isActive": {
+          "booleanValue": true
+        }
+      },
+      "transforms": []
+    },
+    {
+      "path": "requisitions/REQ-VTBDBZ8Q-20261210-9001",
+      "fields": {
+        "requisitionNo": {
+          "stringValue": "REQ-VTBDBZ8Q-20261210-9001"
+        },
+        "triggerType": {
+          "stringValue": "weekly_schedule"
+        },
+        "preparedBy": {
+          "stringValue": "eh6LXAmTjNSb2rBTHj3tHZzAmot2"
+        },
+        "preparedByName": {
+          "stringValue": "Example Staff"
+        },
+        "status": {
+          "stringValue": "reconciled"
+        },
+        "notes": {
+          "stringValue": "[EXAMPLE] Fictional completed purchase and delivery for training."
+        },
+        "createdAt": {
+          "timestampValue": "2026-12-10T10:16:32.746Z"
+        },
+        "itemIds": {
+          "arrayValue": {
+            "values": [
+              {
+                "stringValue": "line-1"
+              }
+            ]
+          }
+        },
+        "assignmentIds": {
+          "arrayValue": {
+            "values": [
+              {
+                "stringValue": "example-assignment"
+              }
+            ]
+          }
+        },
+        "openAssignmentCount": {
+          "integerValue": "0"
+        },
+        "lastAssignmentId": {
+          "stringValue": "example-assignment"
+        },
+        "revision": {
+          "integerValue": "6"
+        }
+      },
+      "transforms": []
+    },
+    {
+      "path": "requisitions/REQ-VTBDBZ8Q-20261210-9001/items/line-1",
+      "fields": {
+        "itemId": {
+          "stringValue": "example_pouches"
+        },
+        "itemName": {
+          "stringValue": "[EXAMPLE] Packaging pouch"
+        },
+        "quantityRequested": {
+          "integerValue": "25"
+        },
+        "estimatedUnitPrice": {
+          "integerValue": "200"
+        }
+      },
+      "transforms": []
+    },
+    {
+      "path": "requisitions/REQ-VTBDBZ8Q-20261210-9001/reviews/round-3",
+      "fields": {
+        "decision": {
+          "stringValue": "approved"
+        },
+        "reviewerName": {
+          "stringValue": "[EXAMPLE] Paper Manager"
+        },
+        "recordedBy": {
+          "stringValue": "rYvhlR5VA4bcYiTdgNXHe0Or8Gi1"
+        },
+        "scanIds": {
+          "arrayValue": {
+            "values": [
+              {
+                "stringValue": "example-scan-9001"
+              }
+            ]
+          }
+        },
+        "remarks": {
+          "stringValue": "[EXAMPLE] Fictional training approval; page is unsigned."
+        },
+        "decidedAt": {
+          "timestampValue": "2026-12-10T10:16:32.746Z"
+        }
+      },
+      "transforms": []
+    },
+    {
+      "path": "scans/example-scan-9001",
+      "fields": {
+        "requisitionId": {
+          "stringValue": "REQ-VTBDBZ8Q-20261210-9001"
+        },
+        "reviewId": {
+          "stringValue": "round-3"
+        },
+        "page": {
+          "integerValue": "1"
+        },
+        "mimeType": {
+          "stringValue": "image/jpeg"
+        },
+        "dataBase64": {
+          "sourceFile": "tool/example_approval.jpg",
+          "sha256": "247a0ba41e561e6edca81e907aedef5fe403ac1a9008cf894e6b0728ac0c1bcc",
+          "byteLength": 78962
+        },
+        "createdAt": {
+          "timestampValue": "2026-12-10T10:16:32.746Z"
+        }
+      },
+      "transforms": []
+    },
+    {
+      "path": "requisitions/REQ-VTBDBZ8Q-20261210-9001/assignments/example-assignment",
+      "fields": {
+        "consolidatorId": {
+          "stringValue": "example_consolidator"
+        },
+        "consolidatorName": {
+          "stringValue": "[EXAMPLE] Active Consolidator"
+        },
+        "supplierId": {
+          "stringValue": "example_supplier"
+        },
+        "supplierName": {
+          "stringValue": "[EXAMPLE] Regular Supplier"
+        },
+        "assignedAt": {
+          "timestampValue": "2026-12-10T10:16:32.746Z"
+        },
+        "status": {
+          "stringValue": "reconciled"
+        },
+        "receiptIds": {
+          "arrayValue": {
+            "values": [
+              {
+                "stringValue": "example-receipt"
+              }
+            ]
+          }
+        },
+        "reconciledReceiptIds": {
+          "arrayValue": {
+            "values": [
+              {
+                "stringValue": "example-receipt"
+              }
+            ]
+          }
+        },
+        "amountIssued": {
+          "integerValue": "5000"
+        },
+        "issuedByName": {
+          "stringValue": "[EXAMPLE] Cashier"
+        },
+        "issuedRecordedBy": {
+          "stringValue": "rYvhlR5VA4bcYiTdgNXHe0Or8Gi1"
+        },
+        "acknowledgmentReceiptNo": {
+          "stringValue": "EXAMPLE-ACK-001"
+        },
+        "issuedAt": {
+          "timestampValue": "2026-12-10T10:16:32.746Z"
+        },
+        "amountReturned": {
+          "integerValue": "0"
+        },
+        "reconciledByName": {
+          "stringValue": "[EXAMPLE] Reconciler"
+        },
+        "reconciledRecordedBy": {
+          "stringValue": "rYvhlR5VA4bcYiTdgNXHe0Or8Gi1"
+        },
+        "reconciledAt": {
+          "timestampValue": "2026-12-10T10:16:32.746Z"
+        }
+      },
+      "transforms": []
+    },
+    {
+      "path": "requisitions/REQ-VTBDBZ8Q-20261210-9001/assignments/example-assignment/receipts/example-receipt",
+      "fields": {
+        "receiptNo": {
+          "stringValue": "EXAMPLE-RCPT-001"
+        },
+        "itemId": {
+          "stringValue": "example_pouches"
+        },
+        "itemName": {
+          "stringValue": "[EXAMPLE] Packaging pouch"
+        },
+        "quantity": {
+          "integerValue": "25"
+        },
+        "unitPrice": {
+          "integerValue": "200"
+        },
+        "receivedQuantity": {
+          "integerValue": "25"
+        },
+        "lastReceivingId": {
+          "stringValue": "example-delivery"
+        }
+      },
+      "transforms": []
+    },
+    {
+      "path": "requisitions/REQ-VTBDBZ8Q-20261210-9001/assignments/example-assignment/receipts/example-receipt/receivings/example-delivery",
+      "fields": {
+        "quantity": {
+          "integerValue": "25"
+        },
+        "recordedBy": {
+          "stringValue": "rYvhlR5VA4bcYiTdgNXHe0Or8Gi1"
+        },
+        "receivedAt": {
+          "timestampValue": "2026-12-10T10:16:32.746Z"
+        },
+        "note": {
+          "stringValue": "[EXAMPLE] Fictional full delivery."
+        }
+      },
+      "transforms": []
+    },
+    {
+      "path": "stockMovements/purchase_example-assignment_example-delivery",
+      "fields": {
+        "itemId": {
+          "stringValue": "example_pouches"
+        },
+        "itemName": {
+          "stringValue": "[EXAMPLE] Packaging pouch"
+        },
+        "userId": {
+          "stringValue": "rYvhlR5VA4bcYiTdgNXHe0Or8Gi1"
+        },
+        "type": {
+          "stringValue": "in"
+        },
+        "quantity": {
+          "integerValue": "25"
+        },
+        "reason": {
+          "stringValue": "Received purchase receipt EXAMPLE-RCPT-001"
+        },
+        "receiptPath": {
+          "stringValue": "requisitions/REQ-VTBDBZ8Q-20261210-9001/assignments/example-assignment/receipts/example-receipt"
+        },
+        "receivingId": {
+          "stringValue": "example-delivery"
+        },
+        "createdAt": {
+          "timestampValue": "2026-12-10T10:16:32.746Z"
+        }
+      },
+      "transforms": []
+    },
+    {
+      "path": "activityLogs/REQ-VTBDBZ8Q-20261210-9001_create_1",
+      "fields": {
+        "userId": {
+          "stringValue": "eh6LXAmTjNSb2rBTHj3tHZzAmot2"
+        },
+        "action": {
+          "stringValue": "create"
+        },
+        "entityType": {
+          "stringValue": "requisition"
+        },
+        "entityId": {
+          "stringValue": "REQ-VTBDBZ8Q-20261210-9001"
+        },
+        "oldValues": {
+          "nullValue": "NULL_VALUE"
+        },
+        "newValues": {
+          "nullValue": "NULL_VALUE"
+        },
+        "description": {
+          "stringValue": "[EXAMPLE] Fictional requisition create."
+        },
+        "createdAt": {
+          "timestampValue": "2026-12-10T10:16:32.746Z"
+        }
+      },
+      "transforms": []
+    },
+    {
+      "path": "activityLogs/REQ-VTBDBZ8Q-20261210-9001_submit_2",
+      "fields": {
+        "userId": {
+          "stringValue": "eh6LXAmTjNSb2rBTHj3tHZzAmot2"
+        },
+        "action": {
+          "stringValue": "submit"
+        },
+        "entityType": {
+          "stringValue": "requisition"
+        },
+        "entityId": {
+          "stringValue": "REQ-VTBDBZ8Q-20261210-9001"
+        },
+        "oldValues": {
+          "nullValue": "NULL_VALUE"
+        },
+        "newValues": {
+          "nullValue": "NULL_VALUE"
+        },
+        "description": {
+          "stringValue": "[EXAMPLE] Fictional requisition submit."
+        },
+        "createdAt": {
+          "timestampValue": "2026-12-10T10:16:32.746Z"
+        }
+      },
+      "transforms": []
+    },
+    {
+      "path": "activityLogs/REQ-VTBDBZ8Q-20261210-9001_approve_3",
+      "fields": {
+        "userId": {
+          "stringValue": "eh6LXAmTjNSb2rBTHj3tHZzAmot2"
+        },
+        "action": {
+          "stringValue": "approve"
+        },
+        "entityType": {
+          "stringValue": "requisition"
+        },
+        "entityId": {
+          "stringValue": "REQ-VTBDBZ8Q-20261210-9001"
+        },
+        "oldValues": {
+          "nullValue": "NULL_VALUE"
+        },
+        "newValues": {
+          "nullValue": "NULL_VALUE"
+        },
+        "description": {
+          "stringValue": "[EXAMPLE] Fictional requisition approve."
+        },
+        "createdAt": {
+          "timestampValue": "2026-12-10T10:16:32.746Z"
+        }
+      },
+      "transforms": []
+    },
+    {
+      "path": "activityLogs/REQ-VTBDBZ8Q-20261210-9001_assign_4",
+      "fields": {
+        "userId": {
+          "stringValue": "eh6LXAmTjNSb2rBTHj3tHZzAmot2"
+        },
+        "action": {
+          "stringValue": "assign"
+        },
+        "entityType": {
+          "stringValue": "requisition"
+        },
+        "entityId": {
+          "stringValue": "REQ-VTBDBZ8Q-20261210-9001"
+        },
+        "oldValues": {
+          "nullValue": "NULL_VALUE"
+        },
+        "newValues": {
+          "nullValue": "NULL_VALUE"
+        },
+        "description": {
+          "stringValue": "[EXAMPLE] Fictional requisition assign."
+        },
+        "createdAt": {
+          "timestampValue": "2026-12-10T10:16:32.746Z"
+        }
+      },
+      "transforms": []
+    },
+    {
+      "path": "activityLogs/REQ-VTBDBZ8Q-20261210-9001_purchase_5",
+      "fields": {
+        "userId": {
+          "stringValue": "eh6LXAmTjNSb2rBTHj3tHZzAmot2"
+        },
+        "action": {
+          "stringValue": "purchase"
+        },
+        "entityType": {
+          "stringValue": "requisition"
+        },
+        "entityId": {
+          "stringValue": "REQ-VTBDBZ8Q-20261210-9001"
+        },
+        "oldValues": {
+          "nullValue": "NULL_VALUE"
+        },
+        "newValues": {
+          "nullValue": "NULL_VALUE"
+        },
+        "description": {
+          "stringValue": "[EXAMPLE] Fictional requisition purchase."
+        },
+        "createdAt": {
+          "timestampValue": "2026-12-10T10:16:32.746Z"
+        }
+      },
+      "transforms": []
+    },
+    {
+      "path": "activityLogs/REQ-VTBDBZ8Q-20261210-9001_reconcile_6",
+      "fields": {
+        "userId": {
+          "stringValue": "eh6LXAmTjNSb2rBTHj3tHZzAmot2"
+        },
+        "action": {
+          "stringValue": "reconcile"
+        },
+        "entityType": {
+          "stringValue": "requisition"
+        },
+        "entityId": {
+          "stringValue": "REQ-VTBDBZ8Q-20261210-9001"
+        },
+        "oldValues": {
+          "nullValue": "NULL_VALUE"
+        },
+        "newValues": {
+          "nullValue": "NULL_VALUE"
+        },
+        "description": {
+          "stringValue": "[EXAMPLE] Fictional requisition reconcile."
+        },
+        "createdAt": {
+          "timestampValue": "2026-12-10T10:16:32.746Z"
+        }
+      },
+      "transforms": []
+    },
+    {
+      "path": "requisitions/REQ-VTBDBZ8Q-20261210-9002",
+      "fields": {
+        "requisitionNo": {
+          "stringValue": "REQ-VTBDBZ8Q-20261210-9002"
+        },
+        "triggerType": {
+          "stringValue": "weekly_schedule"
+        },
+        "preparedBy": {
+          "stringValue": "eh6LXAmTjNSb2rBTHj3tHZzAmot2"
+        },
+        "preparedByName": {
+          "stringValue": "Example Staff"
+        },
+        "status": {
+          "stringValue": "approved"
+        },
+        "notes": {
+          "stringValue": "[EXAMPLE] Preserved staff assignments from an earlier sample request."
+        },
+        "createdAt": {
+          "timestampValue": "2026-12-10T10:16:32.746Z"
+        },
+        "itemIds": {
+          "arrayValue": {
+            "values": [
+              {
+                "stringValue": "line-1"
+              }
+            ]
+          }
+        },
+        "assignmentIds": {
+          "arrayValue": {
+            "values": [
+              {
+                "stringValue": "dbjchs4qrOhHsPc3NvYl"
+              },
+              {
+                "stringValue": "zL87bw53CIJhZKDUTzAq"
+              }
+            ]
+          }
+        },
+        "openAssignmentCount": {
+          "integerValue": "2"
+        },
+        "lastAssignmentId": {
+          "stringValue": "zL87bw53CIJhZKDUTzAq"
+        },
+        "revision": {
+          "integerValue": "5"
+        }
+      },
+      "transforms": []
+    },
+    {
+      "path": "requisitions/REQ-VTBDBZ8Q-20261210-9002/items/line-1",
+      "fields": {
+        "itemName": {
+          "stringValue": "[EXAMPLE] Regular tablea"
+        },
+        "quantityRequested": {
+          "integerValue": "20"
+        },
+        "estimatedUnitPrice": {
+          "integerValue": "300"
+        },
+        "itemId": {
+          "stringValue": "example_tablea_regular"
+        }
+      },
+      "transforms": []
+    },
+    {
+      "path": "requisitions/REQ-VTBDBZ8Q-20261210-9002/reviews/round-3",
+      "fields": {
+        "decision": {
+          "stringValue": "approved"
+        },
+        "reviewerName": {
+          "stringValue": "[EXAMPLE] Paper Manager"
+        },
+        "recordedBy": {
+          "stringValue": "rYvhlR5VA4bcYiTdgNXHe0Or8Gi1"
+        },
+        "scanIds": {
+          "arrayValue": {
+            "values": [
+              {
+                "stringValue": "example-scan-9002"
+              }
+            ]
+          }
+        },
+        "remarks": {
+          "stringValue": "[EXAMPLE] Original sample scan replaced with an unsigned example page."
+        },
+        "decidedAt": {
+          "timestampValue": "2026-12-10T10:16:32.746Z"
+        }
+      },
+      "transforms": []
+    },
+    {
+      "path": "scans/example-scan-9002",
+      "fields": {
+        "requisitionId": {
+          "stringValue": "REQ-VTBDBZ8Q-20261210-9002"
+        },
+        "reviewId": {
+          "stringValue": "round-3"
+        },
+        "page": {
+          "integerValue": "1"
+        },
+        "mimeType": {
+          "stringValue": "image/jpeg"
+        },
+        "dataBase64": {
+          "sourceFile": "tool/example_approval.jpg",
+          "sha256": "247a0ba41e561e6edca81e907aedef5fe403ac1a9008cf894e6b0728ac0c1bcc",
+          "byteLength": 78962
+        },
+        "createdAt": {
+          "timestampValue": "2026-12-10T10:16:32.746Z"
+        }
+      },
+      "transforms": []
+    },
+    {
+      "path": "requisitions/REQ-VTBDBZ8Q-20261210-9002/assignments/dbjchs4qrOhHsPc3NvYl",
+      "fields": {
+        "amountIssued": {
+          "nullValue": "NULL_VALUE"
+        },
+        "supplierId": {
+          "stringValue": "example_supplier"
+        },
+        "issuedRecordedBy": {
+          "nullValue": "NULL_VALUE"
+        },
+        "reconciledRecordedBy": {
+          "nullValue": "NULL_VALUE"
+        },
+        "receiptIds": {
+          "arrayValue": {
+            "values": []
+          }
+        },
+        "consolidatorName": {
+          "stringValue": "[EXAMPLE] Active Consolidator"
+        },
+        "consolidatorId": {
+          "stringValue": "example_consolidator"
+        },
+        "reconciledByName": {
+          "nullValue": "NULL_VALUE"
+        },
+        "amountReturned": {
+          "nullValue": "NULL_VALUE"
+        },
+        "supplierName": {
+          "stringValue": "[EXAMPLE] Regular Supplier"
+        },
+        "issuedAt": {
+          "nullValue": "NULL_VALUE"
+        },
+        "reconciledAt": {
+          "nullValue": "NULL_VALUE"
+        },
+        "acknowledgmentReceiptNo": {
+          "nullValue": "NULL_VALUE"
+        },
+        "status": {
+          "stringValue": "assigned"
+        },
+        "issuedByName": {
+          "nullValue": "NULL_VALUE"
+        },
+        "assignedAt": {
+          "timestampValue": "2026-12-10T10:16:23.472458Z"
+        }
+      },
+      "transforms": []
+    },
+    {
+      "path": "requisitions/REQ-VTBDBZ8Q-20261210-9002/assignments/zL87bw53CIJhZKDUTzAq",
+      "fields": {
+        "reconciledRecordedBy": {
+          "nullValue": "NULL_VALUE"
+        },
+        "reconciledByName": {
+          "nullValue": "NULL_VALUE"
+        },
+        "consolidatorName": {
+          "stringValue": "[EXAMPLE] Active Consolidator"
+        },
+        "acknowledgmentReceiptNo": {
+          "nullValue": "NULL_VALUE"
+        },
+        "receiptIds": {
+          "arrayValue": {
+            "values": []
+          }
+        },
+        "supplierId": {
+          "stringValue": "example_supplier"
+        },
+        "issuedRecordedBy": {
+          "nullValue": "NULL_VALUE"
+        },
+        "amountIssued": {
+          "nullValue": "NULL_VALUE"
+        },
+        "issuedByName": {
+          "nullValue": "NULL_VALUE"
+        },
+        "consolidatorId": {
+          "stringValue": "example_consolidator"
+        },
+        "issuedAt": {
+          "nullValue": "NULL_VALUE"
+        },
+        "assignedAt": {
+          "timestampValue": "2026-12-10T10:16:31.509732Z"
+        },
+        "amountReturned": {
+          "nullValue": "NULL_VALUE"
+        },
+        "reconciledAt": {
+          "nullValue": "NULL_VALUE"
+        },
+        "supplierName": {
+          "stringValue": "[EXAMPLE] Regular Supplier"
+        },
+        "status": {
+          "stringValue": "assigned"
+        }
+      },
+      "transforms": []
+    },
+    {
+      "path": "activityLogs/REQ-VTBDBZ8Q-20261210-9002_assign_4",
+      "fields": {
+        "createdAt": {
+          "timestampValue": "2026-12-10T10:16:23.472766Z"
+        },
+        "entityType": {
+          "stringValue": "requisition"
+        },
+        "description": {
+          "stringValue": "REQ-VTBDBZ8Q-20261210-9002 assigned a consolidator."
+        },
+        "action": {
+          "stringValue": "assign"
+        },
+        "oldValues": {
+          "nullValue": "NULL_VALUE"
+        },
+        "entityId": {
+          "stringValue": "REQ-VTBDBZ8Q-20261210-9002"
+        },
+        "userId": {
+          "stringValue": "eh6LXAmTjNSb2rBTHj3tHZzAmot2"
+        },
+        "newValues": {
+          "nullValue": "NULL_VALUE"
+        }
+      },
+      "transforms": []
+    },
+    {
+      "path": "activityLogs/REQ-VTBDBZ8Q-20261210-9002_assign_5",
+      "fields": {
+        "entityId": {
+          "stringValue": "REQ-VTBDBZ8Q-20261210-9002"
+        },
+        "userId": {
+          "stringValue": "eh6LXAmTjNSb2rBTHj3tHZzAmot2"
+        },
+        "createdAt": {
+          "timestampValue": "2026-12-10T10:16:31.510598Z"
+        },
+        "oldValues": {
+          "nullValue": "NULL_VALUE"
+        },
+        "action": {
+          "stringValue": "assign"
+        },
+        "description": {
+          "stringValue": "REQ-VTBDBZ8Q-20261210-9002 assigned a consolidator."
+        },
+        "entityType": {
+          "stringValue": "requisition"
+        },
+        "newValues": {
+          "nullValue": "NULL_VALUE"
+        }
+      },
+      "transforms": []
+    },
+    {
+      "path": "activityLogs/REQ-VTBDBZ8Q-20261210-9002_create_1",
+      "fields": {
+        "userId": {
+          "stringValue": "eh6LXAmTjNSb2rBTHj3tHZzAmot2"
+        },
+        "action": {
+          "stringValue": "create"
+        },
+        "entityType": {
+          "stringValue": "requisition"
+        },
+        "entityId": {
+          "stringValue": "REQ-VTBDBZ8Q-20261210-9002"
+        },
+        "oldValues": {
+          "nullValue": "NULL_VALUE"
+        },
+        "newValues": {
+          "nullValue": "NULL_VALUE"
+        },
+        "description": {
+          "stringValue": "[EXAMPLE] Preserved request create."
+        },
+        "createdAt": {
+          "timestampValue": "2026-12-10T10:16:32.746Z"
+        }
+      },
+      "transforms": []
+    },
+    {
+      "path": "activityLogs/REQ-VTBDBZ8Q-20261210-9002_submit_2",
+      "fields": {
+        "userId": {
+          "stringValue": "eh6LXAmTjNSb2rBTHj3tHZzAmot2"
+        },
+        "action": {
+          "stringValue": "submit"
+        },
+        "entityType": {
+          "stringValue": "requisition"
+        },
+        "entityId": {
+          "stringValue": "REQ-VTBDBZ8Q-20261210-9002"
+        },
+        "oldValues": {
+          "nullValue": "NULL_VALUE"
+        },
+        "newValues": {
+          "nullValue": "NULL_VALUE"
+        },
+        "description": {
+          "stringValue": "[EXAMPLE] Preserved request submit."
+        },
+        "createdAt": {
+          "timestampValue": "2026-12-10T10:16:32.746Z"
+        }
+      },
+      "transforms": []
+    },
+    {
+      "path": "activityLogs/REQ-VTBDBZ8Q-20261210-9002_approve_3",
+      "fields": {
+        "userId": {
+          "stringValue": "eh6LXAmTjNSb2rBTHj3tHZzAmot2"
+        },
+        "action": {
+          "stringValue": "approve"
+        },
+        "entityType": {
+          "stringValue": "requisition"
+        },
+        "entityId": {
+          "stringValue": "REQ-VTBDBZ8Q-20261210-9002"
+        },
+        "oldValues": {
+          "nullValue": "NULL_VALUE"
+        },
+        "newValues": {
+          "nullValue": "NULL_VALUE"
+        },
+        "description": {
+          "stringValue": "[EXAMPLE] Preserved request approve."
+        },
+        "createdAt": {
+          "timestampValue": "2026-12-10T10:16:32.746Z"
+        }
+      },
+      "transforms": []
+    }
+  ],
+  "updateWrites": [
+    {
+      "path": "activityLogs/bpwCWr70n7A7QA7khgn1",
+      "fields": {
+        "newValues": {
+          "mapValue": {
+            "fields": {
+              "grade": {
+                "stringValue": "C"
+              },
+              "totalWeightG": {
+                "integerValue": "10000"
+              },
+              "defectiveWeightG": {
+                "integerValue": "1000"
+              },
+              "supplierId": {
+                "stringValue": "example_supplier"
+              }
+            }
+          }
+        },
+        "description": {
+          "stringValue": "Inspected [EXAMPLE] Regular Supplier: 10.0% defective, grade C"
+        }
+      },
+      "updateTime": "2026-12-10T04:33:20.697871Z"
+    },
+    {
+      "path": "activityLogs/qrCdRtao8YnwW1G4zByh",
+      "fields": {
+        "description": {
+          "stringValue": "Completed fermentation batch into Fermented cacao beans (19 kg)."
+        }
+      },
+      "updateTime": "2026-12-10T04:10:38.266606Z"
+    },
+    {
+      "path": "activityLogs/y7DR9KLMRRWZ7EX9FJRl",
+      "fields": {
+        "description": {
+          "stringValue": "Completed fermentation batch into Fermented cacao beans (20 kg)."
+        }
+      },
+      "updateTime": "2026-12-10T04:10:06.662412Z"
+    },
+    {
+      "path": "alerts/cewkm9tBetLEGVyZEx5d",
+      "fields": {
+        "targetId": {
+          "stringValue": "operational_fermented_beans"
+        },
+        "message": {
+          "stringValue": "20 kg added to Fermented cacao beans."
+        }
+      },
+      "updateTime": "2026-12-10T04:10:06.662412Z"
+    },
+    {
+      "path": "alerts/FRFLwHOZkH4qmxIRMyJO",
+      "fields": {
+        "targetId": {
+          "stringValue": "example_supplier"
+        },
+        "title": {
+          "stringValue": "Low quality delivery: [EXAMPLE] Regular Supplier"
+        }
+      },
+      "updateTime": "2026-12-10T04:33:20.697871Z"
+    },
+    {
+      "path": "alerts/IVWIWSdn5QpbBSAoi4WE",
+      "fields": {
+        "targetId": {
+          "stringValue": "operational_fermented_beans"
+        },
+        "message": {
+          "stringValue": "19 kg added to Fermented cacao beans."
+        }
+      },
+      "updateTime": "2026-12-10T04:10:38.266606Z"
+    },
+    {
+      "path": "inspections/bDbgHK79QrXcxOZaUjB9",
+      "fields": {
+        "supplierId": {
+          "stringValue": "example_supplier"
+        },
+        "supplierName": {
+          "stringValue": "[EXAMPLE] Regular Supplier"
+        }
+      },
+      "updateTime": "2026-12-10T04:33:20.697871Z"
+    },
+    {
+      "path": "requisitions/REQ-VTBDBZ8Q-20261210-0001/items/Cp9OVFOVv7N3cdCTikxs",
+      "fields": {
+        "itemName": {
+          "stringValue": "Fermented cacao beans"
+        },
+        "itemId": {
+          "stringValue": "operational_fermented_beans"
+        }
+      },
+      "updateTime": "2026-12-10T10:01:24.475339Z"
+    },
+    {
+      "path": "requisitions/REQ-VTBDBZ8Q-20261210-0002/assignments/U442CiKIKFfNK7VRezEf",
+      "fields": {
+        "supplierName": {
+          "stringValue": "[EXAMPLE] Regular Supplier"
+        },
+        "consolidatorName": {
+          "stringValue": "[EXAMPLE] Active Consolidator"
+        },
+        "consolidatorId": {
+          "stringValue": "example_consolidator"
+        },
+        "supplierId": {
+          "stringValue": "example_supplier"
+        }
+      },
+      "updateTime": "2026-12-10T10:14:12.137085Z"
+    },
+    {
+      "path": "requisitions/REQ-VTBDBZ8Q-20261210-0002/items/8XDHRvUcgb6wu8YhInP0",
+      "fields": {
+        "itemId": {
+          "stringValue": "example_pouches"
+        },
+        "itemName": {
+          "stringValue": "[EXAMPLE] Packaging pouch"
+        }
+      },
+      "updateTime": "2026-12-10T10:09:39.520521Z"
+    },
+    {
+      "path": "stockMovements/jXvHXMkCh8AIH7qfLYCx",
+      "fields": {
+        "itemId": {
+          "stringValue": "operational_fermented_beans"
+        },
+        "itemName": {
+          "stringValue": "Fermented cacao beans"
+        }
+      },
+      "updateTime": "2026-12-10T04:10:38.266606Z"
+    },
+    {
+      "path": "stockMovements/xY0iRlZXZ4x6Y1ArgHs6",
+      "fields": {
+        "itemId": {
+          "stringValue": "operational_fermented_beans"
+        },
+        "itemName": {
+          "stringValue": "Fermented cacao beans"
+        }
+      },
+      "updateTime": "2026-12-10T04:10:06.662412Z"
+    }
+  ],
+  "values": {
+    "operational_fermented_beans": 39000,
+    "example_pouches": 25,
+    "example_tablea_regular": 0,
+    "exampleReceiptCentavos": 5000
+  },
+  "replacementRecords": {
+    "inventoryItems/operational_fermented_beans": {
+      "name": {
+        "stringValue": "Fermented cacao beans"
+      },
+      "category": {
+        "stringValue": "bean"
+      },
+      "variant": {
+        "stringValue": "fermented"
+      },
+      "sizeG": {
+        "nullValue": "NULL_VALUE"
+      },
+      "unit": {
+        "stringValue": "g"
+      },
+      "reorderLevel": {
+        "integerValue": "500"
+      },
+      "lastMovementId": {
+        "stringValue": "jXvHXMkCh8AIH7qfLYCx"
+      }
+    },
+    "inventoryItems/example_pouches": {
+      "name": {
+        "stringValue": "[EXAMPLE] Packaging pouch"
+      },
+      "category": {
+        "stringValue": "packaging"
+      },
+      "variant": {
+        "stringValue": "pouch"
+      },
+      "sizeG": {
+        "nullValue": "NULL_VALUE"
+      },
+      "unit": {
+        "stringValue": "pcs"
+      },
+      "reorderLevel": {
+        "integerValue": "10"
+      },
+      "lastMovementId": {
+        "stringValue": "purchase_example-assignment_example-delivery"
+      }
+    },
+    "inventoryItems/example_tablea_regular": {
+      "name": {
+        "stringValue": "[EXAMPLE] Regular tablea"
+      },
+      "category": {
+        "stringValue": "tablea"
+      },
+      "variant": {
+        "stringValue": "regular_tablea"
+      },
+      "sizeG": {
+        "integerValue": "35"
+      },
+      "unit": {
+        "stringValue": "pcs"
+      },
+      "quantityOnHand": {
+        "integerValue": "0"
+      },
+      "reorderLevel": {
+        "integerValue": "5"
+      }
+    },
+    "suppliers/example_supplier": {
+      "isRegular": {
+        "booleanValue": true
+      },
+      "name": {
+        "stringValue": "[EXAMPLE] Regular Supplier"
+      },
+      "phone": {
+        "nullValue": "NULL_VALUE"
+      },
+      "currentGrade": {
+        "stringValue": "C"
+      }
+    },
+    "consolidators/example_consolidator": {
+      "name": {
+        "stringValue": "[EXAMPLE] Active Consolidator"
+      },
+      "phone": {
+        "nullValue": "NULL_VALUE"
+      },
+      "isActive": {
+        "booleanValue": true
+      }
+    },
+    "requisitions/REQ-VTBDBZ8Q-20261210-9001": {
+      "requisitionNo": {
+        "stringValue": "REQ-VTBDBZ8Q-20261210-9001"
+      },
+      "triggerType": {
+        "stringValue": "weekly_schedule"
+      },
+      "preparedBy": {
+        "stringValue": "eh6LXAmTjNSb2rBTHj3tHZzAmot2"
+      },
+      "preparedByName": {
+        "stringValue": "Example Staff"
+      },
+      "status": {
+        "stringValue": "reconciled"
+      },
+      "notes": {
+        "stringValue": "[EXAMPLE] Fictional completed purchase and delivery for training."
+      },
+      "createdAt": {
+        "timestampValue": "2026-12-10T10:16:32.746Z"
+      },
+      "itemIds": {
+        "arrayValue": {
+          "values": [
+            {
+              "stringValue": "line-1"
+            }
+          ]
+        }
+      },
+      "assignmentIds": {
+        "arrayValue": {
+          "values": [
+            {
+              "stringValue": "example-assignment"
+            }
+          ]
+        }
+      },
+      "openAssignmentCount": {
+        "integerValue": "0"
+      },
+      "lastAssignmentId": {
+        "stringValue": "example-assignment"
+      },
+      "revision": {
+        "integerValue": "6"
+      }
+    },
+    "requisitions/REQ-VTBDBZ8Q-20261210-9001/assignments/example-assignment/receipts/example-receipt": {
+      "receiptNo": {
+        "stringValue": "EXAMPLE-RCPT-001"
+      },
+      "itemId": {
+        "stringValue": "example_pouches"
+      },
+      "itemName": {
+        "stringValue": "[EXAMPLE] Packaging pouch"
+      },
+      "quantity": {
+        "integerValue": "25"
+      },
+      "unitPrice": {
+        "integerValue": "200"
+      },
+      "receivedQuantity": {
+        "integerValue": "25"
+      },
+      "lastReceivingId": {
+        "stringValue": "example-delivery"
+      }
+    },
+    "requisitions/REQ-VTBDBZ8Q-20261210-9002": {
+      "requisitionNo": {
+        "stringValue": "REQ-VTBDBZ8Q-20261210-9002"
+      },
+      "triggerType": {
+        "stringValue": "weekly_schedule"
+      },
+      "preparedBy": {
+        "stringValue": "eh6LXAmTjNSb2rBTHj3tHZzAmot2"
+      },
+      "preparedByName": {
+        "stringValue": "Example Staff"
+      },
+      "status": {
+        "stringValue": "approved"
+      },
+      "notes": {
+        "stringValue": "[EXAMPLE] Preserved staff assignments from an earlier sample request."
+      },
+      "createdAt": {
+        "timestampValue": "2026-12-10T10:16:32.746Z"
+      },
+      "itemIds": {
+        "arrayValue": {
+          "values": [
+            {
+              "stringValue": "line-1"
+            }
+          ]
+        }
+      },
+      "assignmentIds": {
+        "arrayValue": {
+          "values": [
+            {
+              "stringValue": "dbjchs4qrOhHsPc3NvYl"
+            },
+            {
+              "stringValue": "zL87bw53CIJhZKDUTzAq"
+            }
+          ]
+        }
+      },
+      "openAssignmentCount": {
+        "integerValue": "2"
+      },
+      "lastAssignmentId": {
+        "stringValue": "zL87bw53CIJhZKDUTzAq"
+      },
+      "revision": {
+        "integerValue": "5"
+      }
+    }
+  },
+  "readPreconditions": [
+    {
+      "path": "activityLogs/bpwCWr70n7A7QA7khgn1",
+      "updateTime": "2026-12-10T04:33:20.697871Z"
+    },
+    {
+      "path": "activityLogs/qrCdRtao8YnwW1G4zByh",
+      "updateTime": "2026-12-10T04:10:38.266606Z"
+    },
+    {
+      "path": "activityLogs/REQ-SAMP2345-20261210-0001_create_1",
+      "updateTime": "2026-12-10T03:52:34.852114Z"
+    },
+    {
+      "path": "activityLogs/REQ-SAMP2345-20261210-0002_create_1",
+      "updateTime": "2026-12-10T03:52:34.852114Z"
+    },
+    {
+      "path": "activityLogs/REQ-SAMP2345-20261210-0002_submit_2",
+      "updateTime": "2026-12-10T03:52:34.852114Z"
+    },
+    {
+      "path": "activityLogs/REQ-SAMP2345-20261210-0003_approve_3",
+      "updateTime": "2026-12-10T03:52:34.852114Z"
+    },
+    {
+      "path": "activityLogs/REQ-SAMP2345-20261210-0003_assign_4",
+      "updateTime": "2026-12-10T10:16:24.083978Z"
+    },
+    {
+      "path": "activityLogs/REQ-SAMP2345-20261210-0003_assign_5",
+      "updateTime": "2026-12-10T10:16:31.746107Z"
+    },
+    {
+      "path": "activityLogs/REQ-SAMP2345-20261210-0003_create_1",
+      "updateTime": "2026-12-10T03:52:34.852114Z"
+    },
+    {
+      "path": "activityLogs/REQ-SAMP2345-20261210-0003_submit_2",
+      "updateTime": "2026-12-10T03:52:34.852114Z"
+    },
+    {
+      "path": "activityLogs/REQ-SAMP2345-20261210-0004_create_1",
+      "updateTime": "2026-12-10T03:52:34.852114Z"
+    },
+    {
+      "path": "activityLogs/REQ-SAMP2345-20261210-0004_deny_3",
+      "updateTime": "2026-12-10T03:52:34.852114Z"
+    },
+    {
+      "path": "activityLogs/REQ-SAMP2345-20261210-0004_submit_2",
+      "updateTime": "2026-12-10T03:52:34.852114Z"
+    },
+    {
+      "path": "activityLogs/REQ-SAMP2345-20261210-0005_cancel_4",
+      "updateTime": "2026-12-10T03:52:34.852114Z"
+    },
+    {
+      "path": "activityLogs/REQ-SAMP2345-20261210-0005_create_1",
+      "updateTime": "2026-12-10T03:52:34.852114Z"
+    },
+    {
+      "path": "activityLogs/REQ-SAMP2345-20261210-0005_deny_3",
+      "updateTime": "2026-12-10T03:52:34.852114Z"
+    },
+    {
+      "path": "activityLogs/REQ-SAMP2345-20261210-0005_submit_2",
+      "updateTime": "2026-12-10T03:52:34.852114Z"
+    },
+    {
+      "path": "activityLogs/REQ-SAMP2345-20261210-0006_approve_3",
+      "updateTime": "2026-12-10T03:52:34.852114Z"
+    },
+    {
+      "path": "activityLogs/REQ-SAMP2345-20261210-0006_assign_4",
+      "updateTime": "2026-12-10T03:52:34.852114Z"
+    },
+    {
+      "path": "activityLogs/REQ-SAMP2345-20261210-0006_create_1",
+      "updateTime": "2026-12-10T03:52:34.852114Z"
+    },
+    {
+      "path": "activityLogs/REQ-SAMP2345-20261210-0006_purchase_5",
+      "updateTime": "2026-12-10T03:52:34.852114Z"
+    },
+    {
+      "path": "activityLogs/REQ-SAMP2345-20261210-0006_submit_2",
+      "updateTime": "2026-12-10T03:52:34.852114Z"
+    },
+    {
+      "path": "activityLogs/REQ-SAMP2345-20261210-0007_approve_3",
+      "updateTime": "2026-12-10T03:52:34.852114Z"
+    },
+    {
+      "path": "activityLogs/REQ-SAMP2345-20261210-0007_assign_4",
+      "updateTime": "2026-12-10T03:52:34.852114Z"
+    },
+    {
+      "path": "activityLogs/REQ-SAMP2345-20261210-0007_create_1",
+      "updateTime": "2026-12-10T03:52:34.852114Z"
+    },
+    {
+      "path": "activityLogs/REQ-SAMP2345-20261210-0007_purchase_5",
+      "updateTime": "2026-12-10T03:52:34.852114Z"
+    },
+    {
+      "path": "activityLogs/REQ-SAMP2345-20261210-0007_reconcile_6",
+      "updateTime": "2026-12-10T03:52:35.310056Z"
+    },
+    {
+      "path": "activityLogs/REQ-SAMP2345-20261210-0007_submit_2",
+      "updateTime": "2026-12-10T03:52:34.852114Z"
+    },
+    {
+      "path": "activityLogs/y7DR9KLMRRWZ7EX9FJRl",
+      "updateTime": "2026-12-10T04:10:06.662412Z"
+    },
+    {
+      "path": "alerts/cewkm9tBetLEGVyZEx5d",
+      "updateTime": "2026-12-10T04:10:06.662412Z"
+    },
+    {
+      "path": "alerts/FRFLwHOZkH4qmxIRMyJO",
+      "updateTime": "2026-12-10T04:33:20.697871Z"
+    },
+    {
+      "path": "alerts/IVWIWSdn5QpbBSAoi4WE",
+      "updateTime": "2026-12-10T04:10:38.266606Z"
+    },
+    {
+      "path": "consolidators/demo_active",
+      "updateTime": "2026-12-10T03:52:34.852114Z"
+    },
+    {
+      "path": "demoSeeds/requisitions_v1",
+      "updateTime": "2026-12-10T03:52:34.852114Z"
+    },
+    {
+      "path": "demoSeeds/requisitions_v1_reconciled",
+      "updateTime": "2026-12-10T03:52:35.310056Z"
+    },
+    {
+      "path": "deviceCodes/63MCRVK9",
+      "updateTime": "2026-12-10T03:59:55.178035Z"
+    },
+    {
+      "path": "deviceCodes/G6NPQ443",
+      "updateTime": "2026-12-10T03:58:28.946629Z"
+    },
+    {
+      "path": "deviceCodes/SAMP2345",
+      "updateTime": "2026-12-10T03:52:34.852114Z"
+    },
+    {
+      "path": "deviceCodes/VTBDBZ8Q",
+      "updateTime": "2026-12-10T10:00:24.579403Z"
+    },
+    {
+      "path": "deviceCodes/ZAUT7WB8",
+      "updateTime": "2026-12-10T03:57:07.702578Z"
+    },
+    {
+      "path": "fermentationBatches/Kig4R2NA9XfcOt4PRIhO",
+      "updateTime": "2026-12-10T04:10:38.266606Z"
+    },
+    {
+      "path": "fermentationBatches/uijjHFzjvnhkuRKgoeyK",
+      "updateTime": "2026-12-10T04:10:06.662412Z"
+    },
+    {
+      "path": "inspections/bDbgHK79QrXcxOZaUjB9",
+      "updateTime": "2026-12-10T04:33:20.697871Z"
+    },
+    {
+      "path": "inventoryItems/demo_beans_fermented",
+      "updateTime": "2026-12-10T04:10:38.266606Z"
+    },
+    {
+      "path": "inventoryItems/demo_pouch_low_stock",
+      "updateTime": "2026-12-10T03:52:34.852114Z"
+    },
+    {
+      "path": "inventoryItems/demo_tablea_regular",
+      "updateTime": "2026-12-10T03:52:35.310056Z"
+    },
+    {
+      "path": "requisitions/REQ-SAMP2345-20261210-0001",
+      "updateTime": "2026-12-10T03:52:34.852114Z"
+    },
+    {
+      "path": "requisitions/REQ-SAMP2345-20261210-0001/items/line-1",
+      "updateTime": "2026-12-10T03:52:34.852114Z"
+    },
+    {
+      "path": "requisitions/REQ-SAMP2345-20261210-0002",
+      "updateTime": "2026-12-10T03:52:34.852114Z"
+    },
+    {
+      "path": "requisitions/REQ-SAMP2345-20261210-0002/items/line-1",
+      "updateTime": "2026-12-10T03:52:34.852114Z"
+    },
+    {
+      "path": "requisitions/REQ-SAMP2345-20261210-0003",
+      "updateTime": "2026-12-10T10:16:31.746107Z"
+    },
+    {
+      "path": "requisitions/REQ-SAMP2345-20261210-0003/assignments/dbjchs4qrOhHsPc3NvYl",
+      "updateTime": "2026-12-10T10:16:24.083978Z"
+    },
+    {
+      "path": "requisitions/REQ-SAMP2345-20261210-0003/assignments/zL87bw53CIJhZKDUTzAq",
+      "updateTime": "2026-12-10T10:16:31.746107Z"
+    },
+    {
+      "path": "requisitions/REQ-SAMP2345-20261210-0003/items/line-1",
+      "updateTime": "2026-12-10T03:52:34.852114Z"
+    },
+    {
+      "path": "requisitions/REQ-SAMP2345-20261210-0003/reviews/round-3",
+      "updateTime": "2026-12-10T03:52:34.852114Z"
+    },
+    {
+      "path": "requisitions/REQ-SAMP2345-20261210-0004",
+      "updateTime": "2026-12-10T03:52:34.852114Z"
+    },
+    {
+      "path": "requisitions/REQ-SAMP2345-20261210-0004/items/line-1",
+      "updateTime": "2026-12-10T03:52:34.852114Z"
+    },
+    {
+      "path": "requisitions/REQ-SAMP2345-20261210-0004/reviews/round-3",
+      "updateTime": "2026-12-10T03:52:34.852114Z"
+    },
+    {
+      "path": "requisitions/REQ-SAMP2345-20261210-0005",
+      "updateTime": "2026-12-10T03:52:34.852114Z"
+    },
+    {
+      "path": "requisitions/REQ-SAMP2345-20261210-0005/items/line-1",
+      "updateTime": "2026-12-10T03:52:34.852114Z"
+    },
+    {
+      "path": "requisitions/REQ-SAMP2345-20261210-0005/reviews/round-3",
+      "updateTime": "2026-12-10T03:52:34.852114Z"
+    },
+    {
+      "path": "requisitions/REQ-SAMP2345-20261210-0006",
+      "updateTime": "2026-12-10T03:52:34.852114Z"
+    },
+    {
+      "path": "requisitions/REQ-SAMP2345-20261210-0006/assignments/demo-assignment-6",
+      "updateTime": "2026-12-10T03:53:09.466109Z"
+    },
+    {
+      "path": "requisitions/REQ-SAMP2345-20261210-0006/assignments/demo-assignment-6/receipts/demo-receipt-6",
+      "updateTime": "2026-12-10T03:52:34.852114Z"
+    },
+    {
+      "path": "requisitions/REQ-SAMP2345-20261210-0006/items/line-1",
+      "updateTime": "2026-12-10T03:52:34.852114Z"
+    },
+    {
+      "path": "requisitions/REQ-SAMP2345-20261210-0006/reviews/round-3",
+      "updateTime": "2026-12-10T03:52:34.852114Z"
+    },
+    {
+      "path": "requisitions/REQ-SAMP2345-20261210-0007",
+      "updateTime": "2026-12-10T03:52:35.310056Z"
+    },
+    {
+      "path": "requisitions/REQ-SAMP2345-20261210-0007/assignments/demo-assignment-7",
+      "updateTime": "2026-12-10T03:52:35.310056Z"
+    },
+    {
+      "path": "requisitions/REQ-SAMP2345-20261210-0007/assignments/demo-assignment-7/receipts/demo-receipt-7a",
+      "updateTime": "2026-12-10T03:52:34.852114Z"
+    },
+    {
+      "path": "requisitions/REQ-SAMP2345-20261210-0007/assignments/demo-assignment-7/receipts/demo-receipt-7b",
+      "updateTime": "2026-12-10T03:52:34.852114Z"
+    },
+    {
+      "path": "requisitions/REQ-SAMP2345-20261210-0007/items/line-1",
+      "updateTime": "2026-12-10T03:52:34.852114Z"
+    },
+    {
+      "path": "requisitions/REQ-SAMP2345-20261210-0007/items/line-2",
+      "updateTime": "2026-12-10T03:52:34.852114Z"
+    },
+    {
+      "path": "requisitions/REQ-SAMP2345-20261210-0007/reviews/round-3",
+      "updateTime": "2026-12-10T03:52:34.852114Z"
+    },
+    {
+      "path": "requisitions/REQ-VTBDBZ8Q-20261210-0001",
+      "updateTime": "2026-12-10T10:01:34.348630Z"
+    },
+    {
+      "path": "requisitions/REQ-VTBDBZ8Q-20261210-0001/items/Cp9OVFOVv7N3cdCTikxs",
+      "updateTime": "2026-12-10T10:01:24.475339Z"
+    },
+    {
+      "path": "requisitions/REQ-VTBDBZ8Q-20261210-0002",
+      "updateTime": "2026-12-10T10:13:52.384790Z"
+    },
+    {
+      "path": "requisitions/REQ-VTBDBZ8Q-20261210-0002/assignments/U442CiKIKFfNK7VRezEf",
+      "updateTime": "2026-12-10T10:14:12.137085Z"
+    },
+    {
+      "path": "requisitions/REQ-VTBDBZ8Q-20261210-0002/items/8XDHRvUcgb6wu8YhInP0",
+      "updateTime": "2026-12-10T10:09:39.520521Z"
+    },
+    {
+      "path": "scans/demo-scan-3-1",
+      "updateTime": "2026-12-10T03:52:34.852114Z"
+    },
+    {
+      "path": "scans/demo-scan-6-1",
+      "updateTime": "2026-12-10T03:52:34.852114Z"
+    },
+    {
+      "path": "scans/demo-scan-7-1",
+      "updateTime": "2026-12-10T03:52:34.852114Z"
+    },
+    {
+      "path": "scans/demo-scan-7-2",
+      "updateTime": "2026-12-10T03:52:34.852114Z"
+    },
+    {
+      "path": "stockMovements/jXvHXMkCh8AIH7qfLYCx",
+      "updateTime": "2026-12-10T04:10:38.266606Z"
+    },
+    {
+      "path": "stockMovements/purchase_demo-assignment-7_demo-receipt-7a",
+      "updateTime": "2026-12-10T03:52:35.310056Z"
+    },
+    {
+      "path": "stockMovements/purchase_demo-assignment-7_demo-receipt-7b",
+      "updateTime": "2026-12-10T03:52:35.310056Z"
+    },
+    {
+      "path": "stockMovements/xY0iRlZXZ4x6Y1ArgHs6",
+      "updateTime": "2026-12-10T04:10:06.662412Z"
+    },
+    {
+      "path": "suppliers/demo_regular",
+      "updateTime": "2026-12-10T04:33:20.697871Z"
+    },
+    {
+      "path": "users/65S2bdzHdZbwDkGTkC7EOOblSNx2",
+      "updateTime": "2026-12-10T03:52:34.852114Z"
+    },
+    {
+      "path": "users/eh6LXAmTjNSb2rBTHj3tHZzAmot2",
+      "updateTime": "2026-12-10T08:45:31.627786Z"
+    }
+  ],
+  "digest": "7535c9d2ea129e29775b3aaffa3a9573c74c3005a5f4947c810a8cdbe9e93fc1"
+}

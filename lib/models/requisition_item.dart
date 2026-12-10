@@ -7,6 +7,8 @@ class RequisitionItem {
     required this.itemName,
     required this.quantityRequested,
     required this.estimatedUnitPrice,
+    this.pricingUnit,
+    this.kind,
   });
 
   final String id;
@@ -14,6 +16,11 @@ class RequisitionItem {
   final String itemName;
   final int quantityRequested;
   final int estimatedUnitPrice;
+
+  /// Missing on historical records, where a weight price was per gram.
+  final String? pricingUnit;
+  final String? kind;
+  bool get isWetBeans => kind == 'wetBeans';
 
   factory RequisitionItem.fromFirestore(
     DocumentSnapshot<Map<String, dynamic>> snapshot, [
@@ -26,6 +33,8 @@ class RequisitionItem {
       itemName: data['itemName'] as String,
       quantityRequested: data['quantityRequested'] as int,
       estimatedUnitPrice: data['estimatedUnitPrice'] as int,
+      pricingUnit: data['pricingUnit'] as String?,
+      kind: data['kind'] as String?,
     );
   }
 
@@ -34,5 +43,7 @@ class RequisitionItem {
     'itemName': itemName,
     'quantityRequested': quantityRequested,
     'estimatedUnitPrice': estimatedUnitPrice,
+    if (pricingUnit != null) 'pricingUnit': pricingUnit,
+    if (kind != null) 'kind': kind,
   };
 }

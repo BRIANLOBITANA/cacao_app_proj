@@ -167,8 +167,28 @@ class _DetailState extends ConsumerState<RequisitionDetailScreen> {
                 Text(
                   '${dateLabel(h.createdAt.toDate())} · Prepared by ${h.preparedByName}',
                 ),
-                Text('Trigger type: ${triggerLabel(h.triggerType)}'),
+                Text('Reason: ${triggerLabel(h.triggerType)}'),
                 if (h.notes.isNotEmpty) Text('Notes: ${h.notes}'),
+                AppSpacing.gap,
+                Card(
+                  child: Padding(
+                    padding: AppSpacing.inset,
+                    child: Text(switch (h.status) {
+                      RequisitionStatus.draft => 'Next: check the items and submit this request for review.',
+                      RequisitionStatus.submitted =>
+                        'Next: a manager reviews this request.',
+                      RequisitionStatus.approved =>
+                        'Next: open Purchasing to assign a buyer and supplier.',
+                      RequisitionStatus.denied =>
+                        'Next: send this back for changes or cancel it.',
+                      RequisitionStatus.purchased => 'Next: record deliveries in Receiving, then settle the cash in Purchasing.',
+                      RequisitionStatus.reconciled =>
+                        'This purchase is complete.',
+                      RequisitionStatus.cancelled =>
+                        'This request was cancelled.',
+                    }),
+                  ),
+                ),
                 AppSpacing.gap,
                 if (h.status == RequisitionStatus.submitted)
                   ElevatedButton(
@@ -190,7 +210,6 @@ class _DetailState extends ConsumerState<RequisitionDetailScreen> {
                     child: const Text('Cancel requisition'),
                   ),
                 ],
-                _ReviewHistory(id: h.id),
                 if (h.status == RequisitionStatus.approved ||
                     h.status == RequisitionStatus.purchased ||
                     h.status == RequisitionStatus.reconciled) ...[
@@ -236,6 +255,10 @@ class _DetailState extends ConsumerState<RequisitionDetailScreen> {
                     ),
                     child: const Text('Open purchasing and receipts'),
                   ),
+                  TextButton(
+                    onPressed: () => Navigator.pushNamed(context, '/receiving'),
+                    child: const Text('Open Receiving for physical deliveries'),
+                  ),
                 ],
                 if (detail.isLoading)
                   const AppAsyncState('Loading all line items…', loading: true),
@@ -245,11 +268,16 @@ class _DetailState extends ConsumerState<RequisitionDetailScreen> {
                     retry: () => ref.invalidate(detailProvider(widget.id)),
                   ),
                 if (saved != null) ...[
+                  Text(
+                    'Requested items',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  AppSpacing.smallGap,
                   for (final line in saved.lines) ...[
                     AppListRow(
                       title: line.itemName,
                       subtitle:
-                          '${line.quantityRequested} × ${pesos(line.estimatedUnitPrice)} = ${amountPesos(lineAmount(line))}',
+                          '${quantityLabel(line.quantityRequested, line.pricingUnit)} × ${priceLabel(line.estimatedUnitPrice, line.pricingUnit)} = ${amountPesos(lineAmount(line))}',
                     ),
                     AppSpacing.smallGap,
                   ],
@@ -287,6 +315,15 @@ class _DetailState extends ConsumerState<RequisitionDetailScreen> {
                     label: const Text('Save/share as PDF'),
                   ),
                 ],
+                ExpansionTile(
+                  title: const Text('History and documents'),
+                  childrenPadding: AppSpacing.inset,
+                  children: [
+                    _LinkedAlerts(id: h.id),
+                    _ReviewHistory(id: h.id),
+                    _ActivityHistory(id: h.id),
+                  ],
+                ),
               ],
             );
           },
@@ -327,9 +364,17 @@ class _AssignmentSummary extends ConsumerWidget {
           children: [
             for (final line in lines)
               Text(
-                '${line.receiptNo}: ${line.itemName} · ${line.quantity} × ${pesos(line.unitPrice)} = ${amountPesos(receiptAmount(line))}',
+                '${line.receiptNo}: ${line.itemName} · ${quantityLabel(line.quantity, line.pricingUnit)} × ${priceLabel(line.unitPrice, line.pricingUnit)} = ${amountPesos(receiptAmount(line))}',
               ),
             Text('Receipts: ${amountPesos(receiptTotal(lines))}'),
+            if (assignment.amountIssued != null)
+              Text(
+                'Issued: ${pesos(assignment.amountIssued!)} by ${assignment.issuedByName ?? 'Unknown'}',
+              ),
+            if (assignment.issuedAt != null)
+              Text('Issued at: ${dateLabel(assignment.issuedAt!.toDate())}'),
+            if (assignment.acknowledgmentReceiptNo != null)
+              Text('Acknowledgment: ${assignment.acknowledgmentReceiptNo}'),
             if (assignment.amountReturned != null) ...[
               Text(
                 'Returned: ${pesos(assignment.amountReturned!)} by ${assignment.reconciledByName ?? 'Unknown'}',
@@ -351,6 +396,66 @@ class _ReviewHistory extends ConsumerStatefulWidget {
   final RequisitionReview? after;
   @override
   ConsumerState<_ReviewHistory> createState() => _ReviewHistoryState();
+}
+
+class _LinkedAlerts extends ConsumerWidget {
+  const _LinkedAlerts({required this.id});
+  final String id;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => ref
+      .watch(requisitionAlertsProvider(id))
+      .when(
+        loading: () =>
+            const AppAsyncState('Loading linked alert…', loading: true),
+        error: (error, _) => AppAsyncState(
+          'Could not load linked alert. $error',
+          retry: () => ref.invalidate(requisitionAlertsProvider(id)),
+        ),
+        data: (alerts) => Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Stockpile alert',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            if (alerts.isEmpty) const Text('No linked stockpile alert.'),
+            for (final alert in alerts)
+              Text(
+                '${alert.message} · Shortfall ${(alert.shortfallG / 1000).toStringAsFixed(1)} kg · ${dateLabel(alert.createdAt.toDate())}',
+              ),
+          ],
+        ),
+      );
+}
+
+class _ActivityHistory extends ConsumerWidget {
+  const _ActivityHistory({required this.id});
+  final String id;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => ref
+      .watch(requisitionActivityProvider(id))
+      .when(
+        loading: () => const AppAsyncState('Loading activity…', loading: true),
+        error: (error, _) => AppAsyncState(
+          'Could not load activity. $error',
+          retry: () => ref.invalidate(requisitionActivityProvider(id)),
+        ),
+        data: (logs) => Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Activity', style: Theme.of(context).textTheme.titleMedium),
+            if (logs.isEmpty) const Text('No activity recorded.'),
+            for (final log in logs)
+              ListTile(
+                dense: true,
+                title: Text(log.description),
+                subtitle: Text(dateLabel(log.createdAt.toDate())),
+              ),
+          ],
+        ),
+      );
 }
 
 class _ReviewHistoryState extends ConsumerState<_ReviewHistory> {

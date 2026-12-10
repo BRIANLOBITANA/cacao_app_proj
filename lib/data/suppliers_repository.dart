@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../models/consolidator.dart';
+import '../models/cashier.dart';
 import '../models/supplier.dart';
 
 class SuppliersRepository {
@@ -118,4 +119,16 @@ class SuppliersRepository {
           .limit(limit)
           .snapshots()
           .map((snapshot) => snapshot.docs.map((doc) => doc.data()).toList());
+
+  CollectionReference<Cashier> get cashiers => _firestore
+      .collection('cashiers')
+      .withConverter<Cashier>(
+        fromFirestore: Cashier.fromFirestore,
+        toFirestore: (value, _) => value.toFirestore(),
+      );
+
+  Stream<List<Cashier>> watchCashiers() => cashiers
+      .orderBy('name')
+      .snapshots()
+      .map((snapshot) => snapshot.docs.map((doc) => doc.data()).toList());
 }

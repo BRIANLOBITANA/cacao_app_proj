@@ -67,6 +67,38 @@ void main() {
     phone: '+63 917 000 0000',
   );
 
+  testWidgets('only administrators see Add user', (tester) async {
+    Future<void> show(AppUser user) async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [staffProvider.overrideWith((_) => Stream.value(user))],
+          child: const MaterialApp(home: ProfileScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await show(sampleUser);
+    expect(find.text('Add user'), findsNothing);
+    await show(
+      AppUser(
+        uid: 'admin',
+        name: 'Admin',
+        username: 'admin',
+        email: 'admin@coop.test',
+        role: UserRole.admin,
+        createdAt: sampleUser.createdAt,
+      ),
+    );
+    await tester.scrollUntilVisible(
+      find.text('Add user'),
+      250,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('Add user'), findsOneWidget);
+  });
+
   testWidgets('ProfileScreen displays user data, validates, and saves edits', (
     tester,
   ) async {

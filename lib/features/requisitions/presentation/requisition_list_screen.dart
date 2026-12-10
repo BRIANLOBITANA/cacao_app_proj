@@ -39,6 +39,10 @@ class _ListState extends ConsumerState<RequisitionListScreen> {
           padding: AppSpacing.page,
           child: Column(
             children: [
+              const Text(
+                'Create a request, send it for review, then follow its progress here.',
+              ),
+              AppSpacing.smallGap,
               DropdownButtonFormField<RequisitionStatus?>(
                 initialValue: status,
                 isExpanded: true,

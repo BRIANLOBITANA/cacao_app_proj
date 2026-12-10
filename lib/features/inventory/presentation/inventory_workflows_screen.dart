@@ -6,6 +6,83 @@ import '../../../data/inventory_repository.dart';
 import '../../../models/drying_run.dart';
 import '../../../models/firestore_enums.dart';
 import '../../../models/inventory_item.dart';
+import '../../../models/stock_count.dart';
+
+Set<String> countedItemsForMonth(List<StockCount> counts, DateTime month) => {
+  for (final count in counts)
+    if (count.countedAt.toDate().toLocal().year == month.year &&
+        count.countedAt.toDate().toLocal().month == month.month)
+      count.itemId,
+};
+
+class MonthlyCountScreen extends StatelessWidget {
+  const MonthlyCountScreen({
+    super.key,
+    required this.repository,
+    required this.onCountItem,
+  });
+
+  final InventoryRepository repository;
+  final ValueChanged<InventoryItem> onCountItem;
+
+  @override
+  Widget build(BuildContext context) {
+    final month = DateTime.now();
+    return Scaffold(
+      appBar: AppBar(title: const Text('Monthly physical count')),
+      body: StreamBuilder<List<InventoryItem>>(
+        stream: repository.watchCatalog(),
+        builder: (context, catalog) {
+          if (catalog.hasError) {
+            return Center(
+              child: Text('Could not load stock: ${catalog.error}'),
+            );
+          }
+          if (!catalog.hasData) {
+            return const Center(child: CircularProgressIndicator());
+          }
+          final items = catalog.data!;
+          return StreamBuilder<List<StockCount>>(
+            stream: repository.watchMonthlyCounts(month),
+            builder: (context, history) {
+              if (history.hasError) {
+                return Center(
+                  child: Text('Could not load counts: ${history.error}'),
+                );
+              }
+              if (!history.hasData) {
+                return const Center(child: CircularProgressIndicator());
+              }
+              final counted = countedItemsForMonth(history.data!, month);
+              final complete =
+                  items.isNotEmpty &&
+                  items.every((item) => counted.contains(item.id));
+              return ListView(
+                padding: AppSpacing.inset,
+                children: [
+                  Text(
+                    '${month.year}-${month.month.toString().padLeft(2, '0')} · '
+                    '${items.where((item) => counted.contains(item.id)).length} of ${items.length} items counted',
+                  ),
+                  if (complete) const Text('Month count complete'),
+                  for (final item in items)
+                    ListTile(
+                      title: Text(item.name),
+                      subtitle: Text(
+                        counted.contains(item.id) ? 'Counted' : 'Count pending',
+                      ),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => onCountItem(item),
+                    ),
+                ],
+              );
+            },
+          );
+        },
+      ),
+    );
+  }
+}
 
 int? _grams(String raw) {
   final value = raw.trim();
@@ -22,13 +99,23 @@ class CountHistoryScreen extends StatelessWidget {
     super.key,
     required this.repository,
     required this.onNewCount,
+    required this.onMonthlyCount,
   });
   final InventoryRepository repository;
   final VoidCallback onNewCount;
+  final VoidCallback onMonthlyCount;
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Stock counts')),
+    appBar: AppBar(
+      title: const Text('Stock counts'),
+      actions: [
+        TextButton(
+          onPressed: onMonthlyCount,
+          child: const Text('Monthly count'),
+        ),
+      ],
+    ),
     floatingActionButton: FloatingActionButton.extended(
       onPressed: onNewCount,
       icon: const Icon(Icons.add),

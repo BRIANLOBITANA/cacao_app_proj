@@ -18,6 +18,8 @@ import '../../../core/widgets/status_badge.dart';
 import '../../../data/users_repository.dart';
 import '../../../models/app_user.dart';
 import '../../../models/firestore_enums.dart';
+import '../staff_onboarding.dart';
+import 'manage_assignment_names_screen.dart';
 
 typedef AvatarPickerCallback = Future<Uint8List?> Function(ImageSource source);
 typedef PasswordChangeCallback = Future<void> Function(
@@ -526,6 +528,34 @@ class _ProfileViewState extends ConsumerState<ProfileView> {
               Card(
                 child: Column(
                   children: [
+                    if (user.role == UserRole.admin) ...[
+                      ListTile(
+                        leading: const Icon(Icons.people_outline),
+                        title: const Text('Manage assignment names'),
+                        subtitle: const Text('Consolidators and cashiers'),
+                        trailing: const Icon(Icons.chevron_right_rounded),
+                        onTap: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => const ManageAssignmentNamesScreen(),
+                          ),
+                        ),
+                      ),
+                      const Divider(height: 1),
+                      ListTile(
+                        leading: const Icon(Icons.person_add_alt_1_outlined),
+                        title: const Text('Add user'),
+                        subtitle: const Text('Invite a procurement officer'),
+                        trailing: const Icon(Icons.chevron_right_rounded),
+                        onTap: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => const AddUserScreen(),
+                          ),
+                        ),
+                      ),
+                      const Divider(height: 1),
+                    ],
                     ListTile(
                       leading: const Icon(Icons.lock_reset_rounded),
                       title: const Text('Change password'),
@@ -572,6 +602,170 @@ class ProfileScreen extends StatelessWidget {
     appBar: AppBar(title: const Text('Profile')),
     body: const SafeArea(child: ProfileView()),
   );
+}
+
+class AddUserScreen extends ConsumerStatefulWidget {
+  const AddUserScreen({super.key});
+
+  @override
+  ConsumerState<AddUserScreen> createState() => _AddUserScreenState();
+}
+
+class _AddUserScreenState extends ConsumerState<AddUserScreen> {
+  final formKey = GlobalKey<FormState>();
+  final name = TextEditingController();
+  final username = TextEditingController();
+  final email = TextEditingController();
+  bool busy = false;
+  bool created = false;
+  bool emailSent = false;
+  String? error;
+
+  @override
+  void dispose() {
+    name.dispose();
+    username.dispose();
+    email.dispose();
+    super.dispose();
+  }
+
+  Future<void> create() async {
+    if (busy || !formKey.currentState!.validate()) return;
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    try {
+      final sent =
+          await StaffOnboarding(
+            ref.read(authProvider),
+            ref.read(usersRepositoryProvider),
+          ).createOfficer(
+            name: name.text,
+            username: username.text,
+            email: email.text,
+          );
+      if (mounted) {
+        setState(() {
+          created = true;
+          emailSent = sent;
+        });
+      }
+    } on FirebaseAuthException catch (failure) {
+      if (mounted) {
+        setState(
+          () => error = failure.code == 'email-already-in-use'
+              ? 'Email is already in use.'
+              : 'Could not create account: ${failure.message ?? failure.code}',
+        );
+      }
+    } catch (failure) {
+      if (mounted) setState(() => error = '$failure');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> resend() async {
+    if (busy) return;
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    try {
+      await StaffOnboarding(
+        ref.read(authProvider),
+        ref.read(usersRepositoryProvider),
+      ).resendSetupEmail(email.text.trim().toLowerCase());
+      if (mounted) setState(() => emailSent = true);
+    } catch (failure) {
+      if (mounted) {
+        setState(() => error = 'Could not send setup email: $failure');
+      }
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final staff = ref.watch(staffProvider).value;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Add user')),
+      body: staff?.role != UserRole.admin
+          ? const Center(child: Text('Administrator access required'))
+          : SingleChildScrollView(
+              padding: const EdgeInsets.all(20),
+              child: Form(
+                key: formKey,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (created) ...[
+                      Text(
+                        emailSent
+                            ? 'Account created. Setup email sent.'
+                            : 'Account created. Setup email could not be sent.',
+                      ),
+                      if (!emailSent)
+                        TextButton(
+                          onPressed: busy ? null : resend,
+                          child: const Text('Resend setup email'),
+                        ),
+                    ] else ...[
+                      TextFormField(
+                        controller: name,
+                        decoration: const InputDecoration(labelText: 'Name'),
+                        validator: (value) {
+                          final text = value?.trim() ?? '';
+                          return text.isEmpty || text.length > 120
+                              ? 'Enter a name up to 120 characters.'
+                              : null;
+                        },
+                      ),
+                      TextFormField(
+                        controller: username,
+                        decoration: const InputDecoration(
+                          labelText: 'Username',
+                        ),
+                        validator: (value) =>
+                            RegExp(r'^[a-z0-9_]{3,30}$')
+                                .hasMatch((value ?? '').trim().toLowerCase())
+                            ? null
+                            : 'Use 3–30 letters, numbers, or underscores.',
+                      ),
+                      TextFormField(
+                        controller: email,
+                        keyboardType: TextInputType.emailAddress,
+                        decoration: const InputDecoration(labelText: 'Email'),
+                        validator: (value) =>
+                            RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$')
+                                .hasMatch((value ?? '').trim())
+                            ? null
+                            : 'Enter a valid email.',
+                      ),
+                      const SizedBox(height: 16),
+                      FilledButton(
+                        onPressed: busy ? null : create,
+                        child: Text(
+                          busy ? 'Creating…' : 'Create procurement officer',
+                        ),
+                      ),
+                    ],
+                    if (error != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 12),
+                        child: Text(
+                          error!,
+                          style: const TextStyle(color: AppColors.alert),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+    );
+  }
 }
 
 class _ChangePasswordDialog extends StatefulWidget {

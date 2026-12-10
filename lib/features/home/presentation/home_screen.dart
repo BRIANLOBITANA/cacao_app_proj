@@ -14,6 +14,7 @@ import '../../../core/staff_session.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/time_format.dart';
 import '../../../core/widgets/app_async_state.dart';
+import '../../../core/widgets/app_feedback.dart';
 import '../../../core/widgets/cabinet_card.dart';
 import '../../../models/activity_log.dart';
 import '../../../models/app_user.dart';
@@ -24,7 +25,9 @@ import '../../forecast/presentation/forecast_screen.dart';
 import '../../inventory/presentation/inventory_screen.dart';
 import '../../profile/presentation/profile_screen.dart';
 import '../../requisitions/presentation/requisition_list_screen.dart';
+import '../../requisitions/presentation/purchasing_queue_screen.dart';
 import '../../requisitions/requisition_providers.dart';
+import '../../receiving/presentation/receiving_screen.dart';
 import '../../suppliers/presentation/suppliers_screen.dart';
 
 /// HomeScreen serves as the central hub for the cacao cooperative.
@@ -41,6 +44,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   late int _selectedNavIndex;
   final bool _isForecastPositive = true;
   String? _syncedBatchUid;
+  String? _provisionedCatalogUid;
 
   @override
   void initState() {
@@ -63,6 +67,21 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         .catchError((Object _) {});
   }
 
+  void _maybeProvisionCatalog(AppUser? staff, bool firebaseReady) {
+    if (!firebaseReady ||
+        staff?.role != UserRole.admin ||
+        _provisionedCatalogUid == staff!.uid) {
+      return;
+    }
+    _provisionedCatalogUid = staff.uid;
+    ref
+        .read(inventoryProvider)
+        .ensureDriedBeansItem(userId: staff.uid)
+        .catchError((Object error) {
+          if (mounted) appMessage('Could not add dried beans stock. $error');
+        });
+  }
+
   @override
   Widget build(BuildContext context) {
     final firebaseReady = AppScope.maybeOf(context) != null;
@@ -74,6 +93,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       ref.watch(deviceReadyProvider);
     }
     _maybeSyncDueBatches(staff, firebaseReady);
+    _maybeProvisionCatalog(staff, firebaseReady);
 
     final name = staff?.name ?? 'Maria';
     final unreadCount = ref.watch(unreadAlertsCountProvider);
@@ -238,6 +258,24 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 MaterialPageRoute(
                   builder: (_) => const RequisitionListScreen(),
                 ),
+              ),
+            ),
+          if (staff != null)
+            CabinetCard(
+              icon: Icons.shopping_cart_outlined,
+              title: 'Purchasing',
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => const PurchasingQueueScreen(),
+                ),
+              ),
+            ),
+          if (staff != null)
+            CabinetCard(
+              icon: Icons.move_to_inbox_outlined,
+              title: 'Receiving',
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const ReceivingScreen()),
               ),
             ),
           CabinetCard(

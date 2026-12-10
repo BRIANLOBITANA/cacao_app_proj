@@ -8,6 +8,28 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 void main() {
+  testWidgets('Stock filters and long item fit a narrow phone', (tester) async {
+    tester.view.physicalSize = const Size(320, 700);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    const item = InventoryItem(
+      id: 'VERY-LONG-CODE-2026',
+      name: 'Very long inventory product name for the warehouse',
+      category: InventoryCategory.bean,
+      variant: InventoryVariant.dried,
+      unit: InventoryUnit.g,
+      quantityOnHand: 123456789,
+      reorderLevel: 1,
+    );
+    await tester.pumpWidget(
+      MaterialApp(home: StockScreen(catalog: Stream.value([item]))),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Low or out'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   test('kg entry produces exact grams with one decimal place', () {
     expect(oneDecimalKgToGrams('2.5'), 2500);
     expect(oneDecimalKgToGrams('2'), 2000);
@@ -15,7 +37,9 @@ void main() {
     expect(oneDecimalKgToGrams('-1'), isNull);
   });
 
-  testWidgets('inventory home fits a phone and shows actions', (tester) async {
+  testWidgets('inventory home fits a phone and offers stock actions', (
+    tester,
+  ) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -25,21 +49,30 @@ void main() {
         overrides: [staffProvider.overrideWith((_) => Stream.value(null))],
         child: MaterialApp(
           home: InventoryScreen(
-            catalog: Stream.value(const []),
+            catalog: Stream.value(const [
+              InventoryItem(
+                id: 'beans',
+                name: 'Cacao beans',
+                category: InventoryCategory.bean,
+                variant: InventoryVariant.dried,
+                unit: InventoryUnit.g,
+                quantityOnHand: 500,
+                reorderLevel: 1000,
+              ),
+            ]),
             batches: Stream.value(const []),
           ),
         ),
       ),
     );
     await tester.pump();
-    expect(find.text('Stock'), findsOneWidget);
-    await tester.scrollUntilVisible(
-      find.text('Settings'),
-      300,
-      scrollable: find.byType(Scrollable).first,
-    );
-    expect(find.text('Settings'), findsOneWidget);
-    expect(find.text('Manage stock'), findsOneWidget);
+    expect(find.text('Cacao beans'), findsOneWidget);
+    expect(find.text('1 Low or out'), findsOneWidget);
+    await tester.tap(find.text('Cacao beans'));
+    await tester.pumpAndSettle();
+    expect(find.text('Stock in'), findsOneWidget);
+    expect(find.text('Stock out'), findsOneWidget);
+    expect(find.text('History'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -72,8 +105,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Start fermentation'), findsOneWidget);
     expect(find.byType(StartBatchScreen), findsOneWidget);
-    expect(find.byType(InventoryQuantityField, skipOffstage: false), findsOneWidget);
-    final field = tester.getRect(find.byType(InventoryQuantityField, skipOffstage: false));
+    expect(
+      find.byType(InventoryQuantityField, skipOffstage: false),
+      findsOneWidget,
+    );
+    final field = tester.getRect(
+      find.byType(InventoryQuantityField, skipOffstage: false),
+    );
     expect(field.bottom, lessThan(400));
     expect(tester.takeException(), isNull);
   });

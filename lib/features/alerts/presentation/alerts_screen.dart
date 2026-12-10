@@ -10,9 +10,12 @@ import '../../../core/widgets/app_async_state.dart';
 import '../../../core/widgets/app_feedback.dart';
 import '../../../models/app_alert.dart';
 import '../../../models/firestore_enums.dart';
+import '../../requisitions/presentation/requisition_form_screen.dart';
 
-typedef AlertNavigationHandler =
-    Future<void> Function(BuildContext context, AppAlert alert);
+typedef AlertNavigationHandler = Future<void> Function(
+  BuildContext context,
+  AppAlert alert,
+);
 
 class AlertsView extends ConsumerWidget {
   const AlertsView({super.key, this.onNavigateToAlert});
@@ -34,6 +37,14 @@ class AlertsView extends ConsumerWidget {
     if (!context.mounted) return;
     if (onNavigateToAlert != null) {
       await onNavigateToAlert!(context, alert);
+    } else if (alert.type == AlertType.lowStock &&
+        alert.targetId != null &&
+        ref.read(staffProvider).value?.role == UserRole.procurementOfficer) {
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => RequisitionFormScreen(initialItemId: alert.targetId),
+        ),
+      );
     } else {
       await openTargetEntity(
         context,

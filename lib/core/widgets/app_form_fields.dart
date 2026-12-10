@@ -11,6 +11,7 @@ class AppFormField extends StatelessWidget {
     this.validator,
     this.prefix,
     this.maxLines = 1,
+    this.onChanged,
   });
   final String label;
   final TextEditingController controller;
@@ -20,6 +21,7 @@ class AppFormField extends StatelessWidget {
   final String? Function(String?)? validator;
   final String? prefix;
   final int maxLines;
+  final ValueChanged<String>? onChanged;
   @override
   Widget build(BuildContext context) => TextFormField(
     controller: controller,
@@ -27,6 +29,7 @@ class AppFormField extends StatelessWidget {
     keyboardType: keyboardType,
     maxLines: maxLines,
     validator: validator,
+    onChanged: onChanged,
     decoration: InputDecoration(
       labelText: requiredField ? '$label *' : label,
       prefixText: prefix,

@@ -12,6 +12,7 @@ class StockMovement {
     required this.quantity,
     required this.reason,
     this.receiptPath,
+    this.receivingId,
     this.purchaseTotal,
     this.batchCode,
     this.fermentationBatchId,
@@ -31,6 +32,7 @@ class StockMovement {
   final int quantity;
   final String reason;
   final String? receiptPath;
+  final String? receivingId;
   final int? purchaseTotal;
   final String? batchCode;
   final String? fermentationBatchId;
@@ -55,6 +57,7 @@ class StockMovement {
       quantity: data['quantity'] as int,
       reason: data['reason'] as String,
       receiptPath: data['receiptPath'] as String?,
+      receivingId: data['receivingId'] as String?,
       purchaseTotal: data['purchaseTotal'] as int?,
       batchCode: data['batchCode'] as String?,
       fermentationBatchId: data['fermentationBatchId'] as String?,
@@ -75,6 +78,7 @@ class StockMovement {
     'quantity': quantity,
     'reason': reason,
     'receiptPath': receiptPath,
+    if (receivingId != null) 'receivingId': receivingId,
     if (purchaseTotal != null) 'purchaseTotal': purchaseTotal,
     if (batchCode != null) 'batchCode': batchCode,
     if (fermentationBatchId != null) 'fermentationBatchId': fermentationBatchId,

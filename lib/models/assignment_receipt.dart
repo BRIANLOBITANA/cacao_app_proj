@@ -8,6 +8,14 @@ class AssignmentReceipt {
     required this.itemName,
     required this.quantity,
     required this.unitPrice,
+    this.pricingUnit,
+    this.kind,
+    this.receivedQuantity = 0,
+    this.deliveryClosed = false,
+    this.deliveryCloseNote,
+    this.deliveryClosedBy,
+    this.deliveryClosedAt,
+    this.lastReceivingId,
   });
 
   final String id;
@@ -16,6 +24,35 @@ class AssignmentReceipt {
   final String itemName;
   final int quantity;
   final int unitPrice;
+  final String? pricingUnit;
+  final String? kind;
+  bool get isWetBeans => kind == 'wetBeans';
+  final int receivedQuantity;
+  final bool deliveryClosed;
+  final String? deliveryCloseNote;
+  final String? deliveryClosedBy;
+  final Timestamp? deliveryClosedAt;
+  final String? lastReceivingId;
+
+  int get remainingQuantity => (quantity - receivedQuantity).clamp(0, quantity);
+  bool get isFullyReceived => deliveryClosed || remainingQuantity == 0;
+
+  AssignmentReceipt withReceivedQuantity(int value) => AssignmentReceipt(
+    id: id,
+    receiptNo: receiptNo,
+    itemId: itemId,
+    itemName: itemName,
+    quantity: quantity,
+    unitPrice: unitPrice,
+    pricingUnit: pricingUnit,
+    kind: kind,
+    receivedQuantity: value,
+    deliveryClosed: deliveryClosed,
+    deliveryCloseNote: deliveryCloseNote,
+    deliveryClosedBy: deliveryClosedBy,
+    deliveryClosedAt: deliveryClosedAt,
+    lastReceivingId: lastReceivingId,
+  );
 
   factory AssignmentReceipt.fromFirestore(
     DocumentSnapshot<Map<String, dynamic>> snapshot, [
@@ -29,6 +66,14 @@ class AssignmentReceipt {
       itemName: data['itemName'] as String,
       quantity: data['quantity'] as int,
       unitPrice: data['unitPrice'] as int,
+      pricingUnit: data['pricingUnit'] as String?,
+      kind: data['kind'] as String?,
+      receivedQuantity: data['receivedQuantity'] as int? ?? 0,
+      deliveryClosed: data['deliveryClosed'] as bool? ?? false,
+      deliveryCloseNote: data['deliveryCloseNote'] as String?,
+      deliveryClosedBy: data['deliveryClosedBy'] as String?,
+      deliveryClosedAt: data['deliveryClosedAt'] as Timestamp?,
+      lastReceivingId: data['lastReceivingId'] as String?,
     );
   }
 
@@ -38,5 +83,13 @@ class AssignmentReceipt {
     'itemName': itemName,
     'quantity': quantity,
     'unitPrice': unitPrice,
+    if (pricingUnit != null) 'pricingUnit': pricingUnit,
+    if (kind != null) 'kind': kind,
+    if (receivedQuantity != 0) 'receivedQuantity': receivedQuantity,
+    if (deliveryClosed) 'deliveryClosed': true,
+    if (deliveryCloseNote != null) 'deliveryCloseNote': deliveryCloseNote,
+    if (deliveryClosedBy != null) 'deliveryClosedBy': deliveryClosedBy,
+    if (deliveryClosedAt != null) 'deliveryClosedAt': deliveryClosedAt,
+    if (lastReceivingId != null) 'lastReceivingId': lastReceivingId,
   };
 }

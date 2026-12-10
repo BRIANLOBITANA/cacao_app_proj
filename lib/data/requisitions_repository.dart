@@ -10,6 +10,8 @@ import '../models/requisition_assignment.dart';
 import '../models/requisition_item.dart';
 import '../models/requisition_review.dart';
 import '../models/scan.dart';
+import '../models/purchase_receiving.dart';
+import '../models/fermentation_batch.dart';
 
 import '../models/firestore_enums.dart';
 import '../models/app_user.dart';
@@ -20,6 +22,12 @@ import 'alerts_repository.dart';
 import 'inventory_repository.dart';
 
 typedef RequisitionEntry = ({Requisition requisition, bool pending});
+typedef ReceivingQueueEntry = ({
+  Requisition header,
+  RequisitionAssignment assignment,
+  AssignmentReceipt receipt,
+  bool pending,
+});
 
 class SavedRequisition {
   const SavedRequisition(this.header, this.lines);
@@ -444,8 +452,7 @@ class RequisitionsRepository {
       title: decision == ReviewDecision.approved
           ? 'Requisition approved'
           : 'Requisition denied',
-      message:
-          '${header.requisitionNo} was ${decision.wireValue} by $name.',
+      message: '${header.requisitionNo} was ${decision.wireValue} by $name.',
       requisitionId: header.id,
     );
     return batch.commit();
@@ -681,6 +688,77 @@ class RequisitionsRepository {
     }
   }
 
+  /// Finds outstanding purchase lines across requisitions in bounded pages.
+  Future<List<ReceivingQueueEntry>> loadReceivingQueue() async {
+    final result = <ReceivingQueueEntry>[];
+    final headers = <String, Requisition?>{};
+    final buyers = <String, RequisitionAssignment?>{};
+    QueryDocumentSnapshot<AssignmentReceipt>? cursor;
+    final group = _firestore
+        .collectionGroup('receipts')
+        .withConverter(
+          fromFirestore: AssignmentReceipt.fromFirestore,
+          toFirestore: (AssignmentReceipt value, _) => value.toFirestore(),
+        );
+    while (true) {
+      var query = group.orderBy(FieldPath.documentId).limit(50);
+      if (cursor != null) query = query.startAfterDocument(cursor);
+      final page = await query.get();
+      for (final doc in page.docs) {
+        final receipt = doc.data();
+        if (receipt.isFullyReceived) {
+          continue;
+        }
+        final assignmentRef = doc.reference.parent.parent;
+        final headerRef = assignmentRef?.parent.parent;
+        if (assignmentRef == null ||
+            headerRef == null ||
+            headerRef.parent.id != 'requisitions') {
+          continue;
+        }
+        final headerId = headerRef.id;
+        final assignmentKey = '$headerId/${assignmentRef.id}';
+        if (!headers.containsKey(headerId)) {
+          headers[headerId] = await getRequisition(headerId);
+        }
+        final header = headers[headerId];
+        if (header == null ||
+            (header.status != RequisitionStatus.purchased &&
+                header.status != RequisitionStatus.reconciled)) {
+          continue;
+        }
+        if (!buyers.containsKey(assignmentKey)) {
+          buyers[assignmentKey] = (await assignments(
+            headerId,
+          ).doc(assignmentRef.id).get()).data();
+        }
+        final assignment = buyers[assignmentKey];
+        if (assignment == null ||
+            (assignment.status != AssignmentStatus.issued &&
+                assignment.status != AssignmentStatus.reconciled)) {
+          continue;
+        }
+        final legacy = await InventoryRepository(_firestore)
+            .getStockMovement('purchase_${assignment.id}_${receipt.id}');
+        if (legacy != null) {
+          continue;
+        }
+        result.add((
+          header: header,
+          assignment: assignment,
+          receipt: receipt,
+          pending: doc.metadata.hasPendingWrites,
+        ));
+      }
+      if (page.docs.length < 50) break;
+      cursor = page.docs.last;
+    }
+    result.sort(
+      (a, b) => a.header.requisitionNo.compareTo(b.header.requisitionNo),
+    );
+    return result;
+  }
+
   Future<void> addReceipts(
     String requisitionId,
     RequisitionAssignment assignment, {
@@ -723,6 +801,8 @@ class RequisitionsRepository {
           itemName: line.itemName,
           quantity: line.quantity,
           unitPrice: line.unitPrice,
+          pricingUnit: line.pricingUnit,
+          kind: line.kind,
         ),
       );
     }
@@ -796,13 +876,6 @@ class RequisitionsRepository {
       'reconciledAt': Timestamp.now(),
       'reconciledReceiptIds': currentAssignment.receiptIds,
     });
-    InventoryRepository(_firestore).addPurchasedStockToBatch(
-      batch,
-      header.id,
-      assignment.id,
-      lines,
-      actor.uid,
-    );
     final revision = header.revision + 1;
     final last = all.every(
       (a) => a.id == assignment.id || a.status == AssignmentStatus.reconciled,
@@ -824,6 +897,207 @@ class RequisitionsRepository {
       );
     }
     return batch.commit();
+  }
+
+  CollectionReference<PurchaseReceiving> receivings(
+    String requisitionId,
+    String assignmentId,
+    String receiptId,
+  ) => receipts(requisitionId, assignmentId)
+      .doc(receiptId)
+      .collection('receivings')
+      .withConverter<PurchaseReceiving>(
+        fromFirestore: PurchaseReceiving.fromFirestore,
+        toFirestore: (value, _) => value.toFirestore(),
+      );
+
+  Stream<List<PurchaseReceiving>> watchReceivings(
+    String requisitionId,
+    String assignmentId,
+    String receiptId,
+  ) => receivings(requisitionId, assignmentId, receiptId)
+      .orderBy('receivedAt', descending: true)
+      .snapshots()
+      .map((page) => page.docs.map((doc) => doc.data()).toList());
+
+  String newReceivingId() => requisitions.doc().id;
+
+  Future<String?> recordReceiving({
+    required Requisition header,
+    required RequisitionAssignment assignment,
+    required AssignmentReceipt receipt,
+    required String receivingId,
+    required int quantity,
+    required String note,
+    required AppUser actor,
+    String? fermentationBatchId,
+    String? boxNumber,
+    int? durationHours,
+    String? batchCode,
+  }) async {
+    if (header.status != RequisitionStatus.purchased &&
+        header.status != RequisitionStatus.reconciled) {
+      throw StateError('Mark purchasing done before receiving.');
+    }
+    if (assignment.status != AssignmentStatus.issued &&
+        assignment.status != AssignmentStatus.reconciled) {
+      throw StateError('Issue cash before receiving.');
+    }
+    if (quantity <= 0 || note.trim().length > 500 || receivingId.isEmpty) {
+      throw ArgumentError('Check the delivery quantity and note.');
+    }
+    final current = await receipts(
+      header.id,
+      assignment.id,
+    ).doc(receipt.id).get();
+    final saved = current.data();
+    if (saved == null ||
+        saved.itemId != receipt.itemId ||
+        saved.isFullyReceived ||
+        (!saved.isWetBeans &&
+            saved.receivedQuantity + quantity > saved.quantity)) {
+      throw StateError('Delivery exceeds the remaining receipt quantity.');
+    }
+    if (saved.isWetBeans &&
+        (boxNumber == null ||
+            boxNumber.trim().isEmpty ||
+            boxNumber.trim().length > 120 ||
+            ![120, 144, 168].contains(durationHours) ||
+            batchCode == null ||
+            batchCode.isEmpty)) {
+      throw ArgumentError('Choose a fermentation box and 5, 6, or 7 days.');
+    }
+    final legacy = await InventoryRepository(_firestore)
+        .getStockMovement('purchase_${assignment.id}_${receipt.id}');
+    if (legacy != null) {
+      throw StateError('This legacy purchase was already added to stock.');
+    }
+    final inventory = InventoryRepository(_firestore);
+    final now = Timestamp.now();
+    final newBatch = saved.isWetBeans
+        ? inventory.fermentationBatches.doc()
+        : null;
+    final event = PurchaseReceiving(
+      id: receivingId,
+      quantity: quantity,
+      recordedBy: actor.uid,
+      receivedAt: now,
+      note: note.trim(),
+      fermentationBatchId: newBatch?.id ?? fermentationBatchId,
+    );
+    final batch = _firestore.batch();
+    if (newBatch != null) {
+      batch.set(
+        newBatch,
+        FermentationBatch(
+          id: newBatch.id,
+          userId: actor.uid,
+          supplier: assignment.supplierName,
+          purchaseRef: saved.receiptNo,
+          receiptPath:
+              'requisitions/${header.id}/assignments/${assignment.id}/receipts/${receipt.id}',
+          boxNumber: boxNumber!.trim(),
+          wetWeightG: quantity,
+          startedAt: now,
+          durationHours: durationHours!,
+          endsAt: Timestamp.fromDate(
+            now.toDate().add(Duration(hours: durationHours)),
+          ),
+          status: FermentationStatus.fermenting,
+          batchCode: batchCode,
+        ),
+      );
+    }
+    if (fermentationBatchId != null) {
+      final item = await InventoryRepository(_firestore)
+          .getInventoryItem(receipt.itemId);
+      if (item?.category != InventoryCategory.bean) {
+        throw StateError('Only bean purchases can enter fermentation.');
+      }
+      final fermentation = await InventoryRepository(_firestore)
+          .getFermentationBatch(fermentationBatchId);
+      if (fermentation == null ||
+          fermentation.status != FermentationStatus.fermenting ||
+          fermentation.receiptPath != null) {
+        throw StateError('Select an unlinked active fermentation batch.');
+      }
+      batch.update(
+        InventoryRepository(_firestore).fermentationBatches
+            .doc(fermentationBatchId),
+        {
+          'receiptPath':
+              'requisitions/${header.id}/assignments/${assignment.id}/receipts/${receipt.id}',
+        },
+      );
+    }
+    batch.set(
+      receivings(header.id, assignment.id, receipt.id).doc(receivingId),
+      event,
+    );
+    batch.update(receipts(header.id, assignment.id).doc(receipt.id), {
+      'receivedQuantity': FieldValue.increment(quantity),
+      'lastReceivingId': receivingId,
+    });
+    if (fermentationBatchId == null && newBatch == null) {
+      InventoryRepository(_firestore).addPurchasedStockToBatch(
+        batch,
+        header.id,
+        assignment.id,
+        receipt,
+        receivingId,
+        quantity,
+        actor.uid,
+      );
+    }
+    ActivityLogService(_firestore).addToBatch(
+      batch,
+      userId: actor.uid,
+      action: 'receive_purchase',
+      entityType: 'inventoryItem',
+      entityId: receipt.itemId,
+      description:
+          'Received $quantity of ${receipt.itemName} for ${header.requisitionNo}.',
+    );
+    await batch.commit();
+    return newBatch?.id;
+  }
+
+  Future<void> closeWetDelivery({
+    required Requisition header,
+    required RequisitionAssignment assignment,
+    required AssignmentReceipt receipt,
+    required String note,
+    required AppUser actor,
+  }) async {
+    if (!receipt.isWetBeans ||
+        (header.status != RequisitionStatus.purchased &&
+            header.status != RequisitionStatus.reconciled) ||
+        (assignment.status != AssignmentStatus.issued &&
+            assignment.status != AssignmentStatus.reconciled) ||
+        receipt.isFullyReceived ||
+        receipt.receivedQuantity <= 0 ||
+        note.trim().isEmpty ||
+        note.trim().length > 500) {
+      throw ArgumentError(
+        'Record an arrival and explain the shortage before closing.',
+      );
+    }
+    final current = await receipts(
+      header.id,
+      assignment.id,
+    ).doc(receipt.id).get();
+    final saved = current.data();
+    if (saved == null ||
+        saved.receivedQuantity != receipt.receivedQuantity ||
+        saved.isFullyReceived) {
+      throw StateError('Delivery changed. Reload before closing.');
+    }
+    await receipts(header.id, assignment.id).doc(receipt.id).update({
+      'deliveryClosed': true,
+      'deliveryCloseNote': note.trim(),
+      'deliveryClosedBy': actor.uid,
+      'deliveryClosedAt': Timestamp.now(),
+    });
   }
 
   CollectionReference<Scan> get scans => _firestore

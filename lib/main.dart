@@ -22,6 +22,8 @@ import 'features/inventory/presentation/inventory_screen.dart';
 import 'features/profile/presentation/profile_screen.dart';
 import 'features/suppliers/presentation/suppliers_screen.dart';
 import 'features/forecast/presentation/forecast_screen.dart';
+import 'features/receiving/presentation/receiving_screen.dart';
+import 'features/requisitions/presentation/purchasing_queue_screen.dart';
 
 /// Entry point of the Cacao Cooperative Flutter application.
 ///
@@ -87,6 +89,8 @@ class CacaoApp extends StatelessWidget {
         '/': (context) => const StaffGate(),
         '/home': (context) => const StaffGate(),
         '/inventory': (context) => const InventoryScreen(),
+        '/receiving': (context) => const ReceivingScreen(),
+        '/purchasing': (context) => const PurchasingQueueScreen(),
         '/suppliers': (context) => const SuppliersScreen(),
         '/forecast': (context) => const ForecastScreen(),
         '/alerts': (context) => const AlertsScreen(),

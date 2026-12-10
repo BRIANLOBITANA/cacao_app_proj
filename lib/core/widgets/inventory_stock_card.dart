@@ -23,7 +23,7 @@ class InventoryStockCard extends StatelessWidget {
         ? 'Low'
         : 'OK';
     final amount = item.unit == InventoryUnit.g
-        ? '${(item.quantityOnHand / 1000).toStringAsFixed(1)} kg'
+        ? '${(item.quantityOnHand / 1000).toStringAsFixed(item.quantityOnHand % 1000 == 0 ? 0 : 3)} kg'
         : '${item.quantityOnHand} pcs';
     return Card(
       child: InkWell(

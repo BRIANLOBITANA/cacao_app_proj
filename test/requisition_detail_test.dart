@@ -1,0 +1,69 @@
+import 'package:cacao_app_prototype/core/staff_session.dart';
+import 'package:cacao_app_prototype/data/requisitions_repository.dart';
+import 'package:cacao_app_prototype/features/requisitions/presentation/requisition_detail_screen.dart';
+import 'package:cacao_app_prototype/features/requisitions/requisition_providers.dart';
+import 'package:cacao_app_prototype/models/app_user.dart';
+import 'package:cacao_app_prototype/models/firestore_enums.dart';
+import 'package:cacao_app_prototype/models/requisition.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+void main() {
+  testWidgets('draft shows its details, next step and empty linked records', (
+    tester,
+  ) async {
+    final header = Requisition(
+      id: 'request',
+      requisitionNo: 'REQ-EXAMPLE',
+      triggerType: RequisitionTriggerType.weeklySchedule,
+      preparedBy: 'buyer',
+      preparedByName: 'Buyer',
+      status: RequisitionStatus.draft,
+      notes: 'Weekly order',
+      createdAt: Timestamp.fromDate(DateTime.utc(2026, 12, 10)),
+    );
+    final staff = AppUser(
+      uid: 'admin',
+      name: 'Admin',
+      username: 'admin',
+      email: 'admin@example.test',
+      role: UserRole.admin,
+      createdAt: Timestamp.now(),
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          staffProvider.overrideWith((_) => Stream.value(staff)),
+          entryProvider('request').overrideWith(
+            (_) => Stream.value((requisition: header, pending: false)),
+          ),
+          detailProvider('request')
+              .overrideWith((_) async => SavedRequisition(header, [])),
+          reviewsPageProvider((id: 'request', after: null))
+              .overrideWith((_) => Stream.value([])),
+          requisitionActivityProvider('request')
+              .overrideWith((_) => Stream.value([])),
+          requisitionAlertsProvider('request')
+              .overrideWith((_) => Stream.value([])),
+        ],
+        child: const MaterialApp(home: RequisitionDetailScreen('request')),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('REQ-EXAMPLE'), findsOneWidget);
+    expect(find.text('Notes: Weekly order'), findsOneWidget);
+    expect(find.textContaining('Next: check the items'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('History and documents'), 250);
+    await tester.tap(find.text('History and documents'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('No linked stockpile alert.'),
+      250,
+    );
+    expect(find.text('No linked stockpile alert.'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('No activity recorded.'), 250);
+    expect(find.text('No activity recorded.'), findsOneWidget);
+  });
+}

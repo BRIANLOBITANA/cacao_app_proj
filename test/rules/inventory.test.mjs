@@ -29,6 +29,31 @@ async function commit(token, writes) {
     body: JSON.stringify({ writes }) });
 }
 
+test('catalog recognizes regular and fermented sticker targets', async () => {
+  const email = `catalog-${randomUUID()}@example.test`;
+  const signup = await fetch(auth, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password: 'test-password', returnSecureToken: true }) });
+  assert.equal(signup.status, 200);
+  const { idToken, localId } = await signup.json();
+  const profile = await commit('owner', [write(`users/${localId}`, {
+    name: 'Catalog Admin', username: localId, email, role: 'admin', createdAt: stamp,
+  })]);
+  assert.equal(profile.status, 200, await profile.text());
+  const sticker = { name: '75 g sticker', category: 'packaging', variant: 'sticker',
+    unit: 'pcs', sizeG: 75, quantityOnHand: 0, reorderLevel: 1 };
+  for (const [patch, expected] of [
+    [{}, 200],
+    [{ productVariant: 'regular_tablea' }, 200],
+    [{ productVariant: 'fermented_tablea' }, 200],
+    [{ productVariant: 'dried' }, 403],
+    [{ variant: 'pouch', productVariant: 'regular_tablea' }, 403],
+    [{ category: 'bean', productVariant: 'regular_tablea' }, 403],
+  ]) {
+    const response = await commit(idToken, [write(`inventoryItems/${randomUUID()}`, { ...sticker, ...patch })]);
+    assert.equal(response.status, expected, await response.text());
+  }
+});
+
 test('batch codes and demo marker are accepted; malformed labels and workflow writes are rejected', async () => {
   const name = `inventory-${randomUUID()}@example.test`;
   const signed = await fetch(auth, { method: 'POST',

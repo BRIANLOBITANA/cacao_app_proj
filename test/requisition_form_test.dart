@@ -43,6 +43,64 @@ void main() {
     expect(pesos(123), '₱1.23');
   });
 
+  testWidgets('wet bean request shows kilograms and calculates its cost', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          staffProvider.overrideWith((_) => Stream.value(officer)),
+          catalogProvider.overrideWith(
+            (_) async => (items: <InventoryItem>[], cached: false),
+          ),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.lightTheme,
+          home: const RequisitionFormScreen(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Inventory item *'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Wet cacao beans').last);
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Wet beans needed (kg) *'),
+      '12.5',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Estimated price per kg *'),
+      '120',
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Estimated cost: ₱1500.00'), findsOneWidget);
+    expect(find.text('Estimated total: ₱1500.00'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('low-stock alert opens a draft with the affected item selected', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          staffProvider.overrideWith((_) => Stream.value(officer)),
+          catalogProvider.overrideWith(
+            (_) async => (items: [stock('equal', 10)], cached: false),
+          ),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.lightTheme,
+          home: const RequisitionFormScreen(initialItemId: 'equal'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Low stock alert'), findsOneWidget);
+    expect(find.text('Stock equal'), findsOneWidget);
+  });
+
   testWidgets(
     'prefill includes equality once and keeps quantity and price editable with keyboard open',
     (tester) async {
@@ -68,7 +126,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Trigger type *'));
+      await tester.tap(find.text('Reason for request *'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Low stock alert').last);
       await tester.pumpAndSettle();

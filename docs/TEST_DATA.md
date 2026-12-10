@@ -1,0 +1,500 @@
+# Test data
+
+All names, accounts, codes, and contacts below are fictional. Weights use kilograms unless a case says grams. Money uses Philippine pesos. Each feature ID has five valid, five invalid, and five edge cases. Cases marked pending describe the expected business decision and are not executable acceptance tests until clarified.
+
+## F01 Requisition triggers and filing
+
+Preconditions for this set. Signed in, catalog item BEAN-75 exists. Actor is procurement officer.
+
+| Case | Set | Input or action | Expected result |
+| --- | --- | --- | --- |
+| F01-V01 | Valid | low-stock trigger, pouch item | Draft saved with selected trigger and line |
+| F01-V02 | Valid | weekly trigger, 12 kg beans | Draft saved with selected trigger and line |
+| F01-V03 | Valid | lean-season trigger, 30 kg beans | Draft saved with selected trigger and line |
+| F01-V04 | Valid | urgent trigger, 5 kg stickers | Draft saved with selected trigger and line |
+| F01-V05 | Valid | urgent trigger, two item lines | Draft saved with selected trigger and line |
+| F01-I01 | Invalid | no trigger | Select a trigger; no operational write |
+| F01-I02 | Invalid | zero item lines | Add at least one line; no operational write |
+| F01-I03 | Invalid | negative requested quantity | Quantity must be positive; no operational write |
+| F01-I04 | Invalid | blank item code | Select an item; no operational write |
+| F01-I05 | Invalid | duplicate line item | Duplicate item line; no operational write |
+| F01-E01 | Edge | stock exactly at reorder | Prefill the item once because stock equals reorder point |
+| F01-E02 | Edge | notes empty | Save draft with empty notes |
+| F01-E03 | Edge | notes 250 characters | Save draft when the configured notes limit accepts 250 characters |
+| F01-E04 | Edge | item name with apostrophe | Save the apostrophe unchanged |
+| F01-E05 | Edge | retry same draft ID | Existing draft remains a single record after retry |
+
+## F02 Form output and manager decision
+
+Preconditions for this set. Submitted REQ-TST0001 exists; paper decision available. Actor is procurement officer.
+
+| Case | Set | Input or action | Expected result |
+| --- | --- | --- | --- |
+| F02-V01 | Valid | print draft PDF | Decision and scan are recorded or form is exported |
+| F02-V02 | Valid | save draft PDF | Decision and scan are recorded or form is exported |
+| F02-V03 | Valid | approve with one JPEG | Decision and scan are recorded or form is exported |
+| F02-V04 | Valid | deny with remarks | Decision and scan are recorded or form is exported |
+| F02-V05 | Valid | revise denied request | Decision and scan are recorded or form is exported |
+| F02-I01 | Invalid | approve without scan | Attach at least one signed page; no operational write |
+| F02-I02 | Invalid | blank manager name | Enter manager name; no operational write |
+| F02-I03 | Invalid | scan above 400 KB | Scan exceeds size limit; no operational write |
+| F02-I04 | Invalid | approve a draft | Only submitted requests can be reviewed; no operational write |
+| F02-I05 | Invalid | cancel approved request | Only denied requests can be cancelled; no operational write |
+| F02-E01 | Edge | 83 lines in PDF | Create a readable multipage PDF with all 83 lines |
+| F02-E02 | Edge | one 400 KB scan | Accept a page at the configured 400 KB limit |
+| F02-E03 | Edge | two ordered scan pages | Store pages in page order |
+| F02-E04 | Edge | denied request revised once | Allow one revised draft after denial |
+| F02-E05 | Edge | same decision sent twice | Reject the repeated decision; existing review remains |
+
+## F03 Assignment, cash advance, acknowledgment, and reconciliation
+
+Preconditions for this set. Approved request, assigned consolidator and supplier. Actor is procurement officer.
+
+| Case | Set | Input or action | Expected result |
+| --- | --- | --- | --- |
+| F03-V01 | Valid | regular farmer with acknowledgment A-01 | Cash, receipt and returned change reconcile to zero |
+| F03-V02 | Valid | non-regular seller without acknowledgment | Cash, receipt and returned change reconcile to zero |
+| F03-V03 | Valid | Receipts total ₱850 and returned change is ₱150, so the ₱1,000 advance closes with ₱0 difference |
+| F03-V04 | Valid | two receipt lines and exact change | Cash, receipt and returned change reconcile to zero |
+| F03-V05 | Valid | second assignment reconciled | Cash, receipt and returned change reconcile to zero |
+| F03-I01 | Invalid | cash before assignment | Assign consolidator first; no operational write |
+| F03-I02 | Invalid | regular supplier without acknowledgment | Enter acknowledgment number; no operational write |
+| F03-I03 | Invalid | receipt before cash | Issue cash first; no operational write |
+| F03-I04 | Invalid | negative returned amount | Returned amount must be nonnegative; no operational write |
+| F03-I05 | Invalid | nonzero cash difference | Cash reconciliation difference must be zero; no operational write |
+| F03-E01 | Edge | zero change exactly | Reconcile with ₱0 returned when purchase equals advance |
+| F03-E02 | Edge | one-cent unit price | Record ₱0.01 unit price |
+| F03-E03 | Edge | same receipt number across two lines | Keep two receipt lines under the same receipt number |
+| F03-E04 | Edge | retry same reconciliation | Do not add a second stock posting |
+| F03-E05 | Edge | 249 receipt lines | Reject line 249 because the batch limit is 248 |
+
+## F04 Wet purchase
+
+Preconditions for this set. Regular farmer Maya Test Farm and wet assignment exist. Actor is consolidator.
+
+| Case | Set | Input or action | Expected result |
+| --- | --- | --- | --- |
+| F04-V01 | Valid | 30 kg good pods, 2 kg defective, 8 kg beans | Pending clarification. Extracted weight drives payment and defect rate |
+| F04-V02 | Valid | 24 kg good, 0 kg defective, 6 kg beans | Pending clarification. Extracted weight drives payment and defect rate |
+| F04-V03 | Valid | hidden 1 kg moved from good to defective | Pending clarification. Extracted weight drives payment and defect rate |
+| F04-V04 | Valid | two valid farmer deliveries | Pending clarification. Extracted weight drives payment and defect rate |
+| F04-V05 | Valid | valid 0 percent defects | Pending clarification. Extracted weight drives payment and defect rate |
+| F04-I01 | Invalid | negative defective weight | Pending clarification. Defective weight cannot be negative; no operational write |
+| F04-I02 | Invalid | defects exceed total pods | Pending clarification. Defective weight exceeds total; no operational write |
+| F04-I03 | Invalid | zero extracted beans | Pending clarification. Extracted bean weight must be positive; no operational write |
+| F04-I04 | Invalid | blank supplier | Pending clarification. Select regular supplier; no operational write |
+| F04-I05 | Invalid | payment before weights | Pending clarification. Record weights first; no operational write |
+| F04-E01 | Edge | zero hidden defects | Pending clarification. Retain zero hidden-defect weight |
+| F04-E02 | Edge | all pods defective | Pending clarification. Reject zero extracted beans when all pods are defective |
+| F04-E03 | Edge | 0.001 kg beans | Pending clarification. Accept 0.001 kg if supported by the weighing precision |
+| F04-E04 | Edge | duplicate purchase reference | Pending clarification. Reject duplicate purchase reference |
+| F04-E05 | Edge | weight with three decimal places | Pending clarification. Reject three decimal places if entry precision is kilograms to 0.1 |
+
+## F05 Dried purchase
+
+Preconditions for this set. Approved seller Shop A and dried assignment exist. Actor is consolidator.
+
+| Case | Set | Input or action | Expected result |
+| --- | --- | --- | --- |
+| F05-V01 | Valid | 20 kg quoted and accepted | Pending clarification. Accepted weight alone is paid; seller defect history updated |
+| F05-V02 | Valid | 20 kg offered, 1 kg rejected | Pending clarification. Accepted weight alone is paid; seller defect history updated |
+| F05-V03 | Valid | replacement passes reinspection | Pending clarification. Accepted weight alone is paid; seller defect history updated |
+| F05-V04 | Valid | seller B chosen after quote declined | Pending clarification. Accepted weight alone is paid; seller defect history updated |
+| F05-V05 | Valid | receipt for 19 kg accepted | Pending clarification. Accepted weight alone is paid; seller defect history updated |
+| F05-I01 | Invalid | unapproved seller | Pending clarification. Seller is not approved; no operational write |
+| F05-I02 | Invalid | payment before QA | Pending clarification. QA required before payment; no operational write |
+| F05-I03 | Invalid | negative quoted price | Pending clarification. Quote must be nonnegative; no operational write |
+| F05-I04 | Invalid | rejected beans paid for | Pending clarification. Payment exceeds accepted quantity; no operational write |
+| F05-I05 | Invalid | replacement without reinspection | Pending clarification. Reinspect replacement first; no operational write |
+| F05-E01 | Edge | zero defects | Pending clarification. Accept entire inspected lot |
+| F05-E02 | Edge | all beans rejected | Pending clarification. Pay ₱0 when all beans fail QA |
+| F05-E03 | Edge | 0.001 kg rejected | Pending clarification. Log a 0.001 kg rejected share if precision supports it |
+| F05-E04 | Edge | quote changed before agreement | Pending clarification. Use the final agreed quote only |
+| F05-E05 | Edge | repeat pickup inspection | Pending clarification. Keep two inspection records with their own timestamps |
+
+## F06 Wet receiving
+
+Preconditions for this set. Wet purchase P-W01 and box B-02 exist. Actor is logbook keeper.
+
+| Case | Set | Input or action | Expected result |
+| --- | --- | --- | --- |
+| F06-V01 | Valid | Save wet batch with variance −0.250 kg and a shortage report |
+| F06-V02 | Valid | Save wet batch with variance 0 kg and no discrepancy report |
+| F06-V03 | Valid | Save wet batch with variance +0.250 kg and an excess report |
+| F06-V04 | Valid | batch in box B-03 | Batch saved with signed delivery variance |
+| F06-V05 | Valid | second wet supplier batch | Batch saved with signed delivery variance |
+| F06-I01 | Invalid | zero arrival weight | Received weight must be positive; no operational write |
+| F06-I02 | Invalid | blank box | Enter fermentation box; no operational write |
+| F06-I03 | Invalid | blank supplier | Enter supplier; no operational write |
+| F06-I04 | Invalid | unknown purchase line | Purchase line not found; no operational write |
+| F06-I05 | Invalid | duplicate receiving | Delivery already recorded; no operational write |
+| F06-E01 | Edge | 0.001 kg shortage | Show 0.001 kg shortage |
+| F06-E02 | Edge | 0.001 kg excess | Show “Weights match” and no discrepancy |
+| F06-E03 | Edge | same purchase and receipt weight | Record full 120-character box reference |
+| F06-E04 | Edge | late-night arrival | Reject 121-character reference with validation error |
+| F06-E05 | Edge | offline retry | Retry must leave one batch and one variance record |
+
+## F07 Dried receiving
+
+Preconditions for this set. Dried purchase P-D01 and rack R-03 exist. Actor is logbook keeper.
+
+| Case | Set | Input or action | Expected result |
+| --- | --- | --- | --- |
+| F07-V01 | Valid | Pending clarification. Save dried arrival with −0.500 kg shortage at rack R-03 |
+| F07-V02 | Valid | Pending clarification. Save dried arrival with 0 kg variance at rack R-03 |
+| F07-V03 | Valid | Pending clarification. Save dried arrival with +0.300 kg excess at rack R-03 |
+| F07-V04 | Valid | store on rack R-04 | Pending clarification. Arrival and rack saved with signed variance |
+| F07-V05 | Valid | second dried batch | Pending clarification. Arrival and rack saved with signed variance |
+| F07-I01 | Invalid | zero received weight | Pending clarification. Received weight must be positive; no operational write |
+| F07-I02 | Invalid | blank rack | Pending clarification. Enter storage rack; no operational write |
+| F07-I03 | Invalid | unknown seller | Pending clarification. Seller not found; no operational write |
+| F07-I04 | Invalid | duplicate receipt receiving | Pending clarification. Delivery already recorded; no operational write |
+| F07-I05 | Invalid | wet receipt sent to dry rack | Pending clarification. Select a dried-bean receipt; no operational write |
+| F07-E01 | Edge | 0.001 kg variance | Pending clarification. Show 0.001 kg variance |
+| F07-E02 | Edge | exact weight | Pending clarification. Record no discrepancy for exact match |
+| F07-E03 | Edge | rack label 120 characters | Pending clarification. Accept 120-character rack label |
+| F07-E04 | Edge | rack label 121 characters | Pending clarification. Reject 121-character rack label |
+| F07-E05 | Edge | offline retry | Pending clarification. Retry must leave one receiving record |
+
+## F08 Fermentation completion
+
+Preconditions for this set. Wet batch B-W01 is fermenting. Actor is logbook keeper.
+
+| Case | Set | Input or action | Expected result |
+| --- | --- | --- | --- |
+| F08-V01 | Valid | due batch B-01 completes | Due notice shown and completed weight moved to fermented stock |
+| F08-V02 | Valid | 13 kg posted to fermented item | Due notice shown and completed weight moved to fermented stock |
+| F08-V03 | Valid | batch moved to second fermented rack | Due notice shown and completed weight moved to fermented stock |
+| F08-V04 | Valid | notice delivered on Android | Due notice shown and completed weight moved to fermented stock |
+| F08-V05 | Valid | two independent batches completed | Due notice shown and completed weight moved to fermented stock |
+| F08-I01 | Invalid | complete unknown batch | Batch not found; no operational write |
+| F08-I02 | Invalid | zero final weight | Final weight must be positive; no operational write |
+| F08-I03 | Invalid | wrong destination item | Select fermented-bean destination; no operational write |
+| F08-I04 | Invalid | complete twice | Batch already complete; no operational write |
+| F08-I05 | Invalid | negative final weight | Final weight must be positive; no operational write |
+| F08-E01 | Edge | completion at due time | Show notice when due |
+| F08-E02 | Edge | completion just after due time | Show notice after due time |
+| F08-E03 | Edge | notification permission denied | Display in-app due state when Android permission is declined |
+| F08-E04 | Edge | same batch retried | Reject duplicate completion and stock posting |
+| F08-E05 | Edge | legacy batch without code | Read old batch without a code using fallback display |
+
+## F09 Inventory catalog
+
+Preconditions for this set. Signed in and catalog is available. Actor is admin.
+
+| Case | Set | Input or action | Expected result |
+| --- | --- | --- | --- |
+| F09-V01 | Valid | dried beans on rack | Item definition appears with its exact type and size |
+| F09-V02 | Valid | wet beans in fermentation box | Item definition appears with its exact type and size |
+| F09-V03 | Valid | fermented beans separate | Item definition appears with its exact type and size |
+| F09-V04 | Valid | 75 g regular tablea and materials | Item definition appears with its exact type and size |
+| F09-V05 | Valid | 120 g fermented tablea and materials | Item definition appears with its exact type and size |
+| F09-I01 | Invalid | empty code | Enter item code; no operational write |
+| F09-I02 | Invalid | duplicate code | Item code already in use; no operational write |
+| F09-I03 | Invalid | negative reorder point | Reorder point cannot be negative; no operational write |
+| F09-I04 | Invalid | sticker without product variant | Select sticker product; no operational write |
+| F09-I05 | Invalid | invalid size 100 g | Select a 75 g or 120 g size; no operational write |
+| F09-E01 | Edge | size 75 g | Create 75 g product |
+| F09-E02 | Edge | size 120 g | Create 120 g product |
+| F09-E03 | Edge | zero initial balance | Create item at zero opening stock |
+| F09-E04 | Edge | code with hyphen | Preserve hyphenated code |
+| F09-E05 | Edge | legacy unsized item read | Read existing unsized item |
+
+## F10 Production and packaging
+
+Preconditions for this set. 75 g product and matching supplies have stock. Actor is procurement officer.
+
+| Case | Set | Input or action | Expected result |
+| --- | --- | --- | --- |
+| F10-V01 | Valid | Add 10 finished 75 g pieces and deduct 10 matching pouches, 10 matching stickers, and recorded bean weight |
+| F10-V02 | Valid | 120 g regular 5 pieces | Output rises and beans, pouches and stickers fall in one write |
+| F10-V03 | Valid | 75 g fermented 12 pieces | Output rises and beans, pouches and stickers fall in one write |
+| F10-V04 | Valid | 120 g fermented 4 pieces | Output rises and beans, pouches and stickers fall in one write |
+| F10-V05 | Valid | single piece with matching supplies | Output rises and beans, pouches and stickers fall in one write |
+| F10-I01 | Invalid | wrong pouch size | Choose matching pouch size; no operational write |
+| F10-I02 | Invalid | wrong sticker product | Choose matching sticker product; no operational write |
+| F10-I03 | Invalid | 9 pouches for 10 pieces | Use one pouch per piece; no operational write |
+| F10-I04 | Invalid | 11 stickers for 10 pieces | Use one sticker per piece; no operational write |
+| F10-I05 | Invalid | beans exceed balance | Insufficient bean stock; no operational write |
+| F10-E01 | Edge | one piece minimum | Accept one piece with one pouch and one sticker |
+| F10-E02 | Edge | materials exactly available | Deduct final available packaging to zero |
+| F10-E03 | Edge | balance exactly reorder | Create a low-stock alert at the reorder point |
+| F10-E04 | Edge | legacy unsized production | Legacy unsized run retains its prior behavior |
+| F10-E05 | Edge | retry duplicate run | A duplicate run identifier must not post stock twice |
+
+## F11 Low-stock alert and requisition
+
+Preconditions for this set. Bean item has reorder point 20 kg. Actor is procurement officer.
+
+| Case | Set | Input or action | Expected result |
+| --- | --- | --- | --- |
+| F11-V01 | Valid | beans fall below reorder | Low-stock alert appears and request can be filed |
+| F11-V02 | Valid | pouches fall below reorder | Low-stock alert appears and request can be filed |
+| F11-V03 | Valid | stickers fall below reorder | Low-stock alert appears and request can be filed |
+| F11-V04 | Valid | production crosses threshold | Low-stock alert appears and request can be filed |
+| F11-V05 | Valid | new low-stock requisition | Low-stock alert appears and request can be filed |
+| F11-I01 | Invalid | negative reorder point | Reorder point cannot be negative; no operational write |
+| F11-I02 | Invalid | dispatch more than available | Insufficient stock; no operational write |
+| F11-I03 | Invalid | unknown alert target | Alert target not found; no operational write |
+| F11-I04 | Invalid | non-officer files request | Procurement officer required; no operational write |
+| F11-I05 | Invalid | duplicate requisition number | Requisition number already exists; no operational write |
+| F11-E01 | Edge | balance equals reorder | Alert when balance equals reorder point |
+| F11-E02 | Edge | balance one unit below | Alert when balance is one unit below |
+| F11-E03 | Edge | balance zero | Alert when balance is zero |
+| F11-E04 | Edge | threshold zero | With threshold zero, alert at zero |
+| F11-E05 | Edge | two rapid stock updates | Each stock movement has an attributable alert or no duplicate when retried |
+
+## F12 FIFO
+
+Preconditions for this set. Dated lots L1 8 kg and L2 10 kg exist. Actor is procurement officer.
+
+| Case | Set | Input or action | Expected result |
+| --- | --- | --- | --- |
+| F12-V01 | Valid | Pending clarification. Consume all 8 kg of L1, then 4 kg of L2; L1 remains 0 kg and L2 remains 6 kg |
+| F12-V02 | Valid | withdraw 8 kg L1 exactly | Pending clarification. Oldest lot is depleted before newer lot |
+| F12-V03 | Valid | withdraw 2 kg L1 only | Pending clarification. Oldest lot is depleted before newer lot |
+| F12-V04 | Valid | three-lot withdrawal | Pending clarification. Oldest lot is depleted before newer lot |
+| F12-V05 | Valid | receipt adds new youngest lot | Pending clarification. Oldest lot is depleted before newer lot |
+| F12-I01 | Invalid | withdraw 19 kg from 18 kg | Pending clarification. Insufficient lot stock; no operational write |
+| F12-I02 | Invalid | unknown lot | Pending clarification. Lot not found; no operational write |
+| F12-I03 | Invalid | negative lot balance | Pending clarification. Lot balance cannot be negative; no operational write |
+| F12-I04 | Invalid | withdraw zero | Pending clarification. Quantity must be positive; no operational write |
+| F12-I05 | Invalid | duplicate allocation | Pending clarification. Allocation already recorded; no operational write |
+| F12-E01 | Edge | same-day lots tie | Pending clarification. Allocate the oldest deterministic tie first |
+| F12-E02 | Edge | opening legacy stock | Pending clarification. Keep existing opening balance available until assigned a lot date |
+| F12-E03 | Edge | oldest lot empty | Pending clarification. Skip an empty oldest lot |
+| F12-E04 | Edge | 0.001 kg remainder | Pending clarification. Allocate the final 0.001 kg to the next lot |
+| F12-E05 | Edge | concurrent 12 kg withdrawals | Pending clarification. Reject the second concurrent withdrawal if stock is insufficient |
+
+## F13 Monthly count
+
+Preconditions for this set. Month 2026-12 open with 13 catalog items. Actor is procurement officer.
+
+| Case | Set | Input or action | Expected result |
+| --- | --- | --- | --- |
+| F13-V01 | Valid | 13 matching item counts | Difference, investigation and adjustment recorded |
+| F13-V02 | Valid | Record −2 pcs adjustment and the investigation note; new balance is 98 pcs |
+| F13-V03 | Valid | Record +1 pc adjustment and the investigation note; new balance is 101 pcs |
+| F13-V04 | Valid | one item recounted | Difference, investigation and adjustment recorded |
+| F13-V05 | Valid | month closes after all 13 | Difference, investigation and adjustment recorded |
+| F13-I01 | Invalid | negative count | Count cannot be negative; no operational write |
+| F13-I02 | Invalid | difference with empty note | Explain count difference; no operational write |
+| F13-I03 | Invalid | note over 500 characters | Note exceeds 500 characters; no operational write |
+| F13-I04 | Invalid | close with uncounted item | Count all items before closing; no operational write |
+| F13-I05 | Invalid | stale balance at adjustment | Stock changed; reload count; no operational write |
+| F13-E01 | Edge | count zero | Record zero counted balance and adjustment |
+| F13-E02 | Edge | exact match | Record exact match without investigation note |
+| F13-E03 | Edge | difference one piece | Require note for a one-piece difference |
+| F13-E04 | Edge | note exactly 500 characters | Accept a 500-character investigation note |
+| F13-E05 | Edge | second count same item | Show the latest count for the item without two checklist ticks |
+
+## U01 Staff login, roles, and profile
+
+Preconditions for this set. Firebase Auth account and users profile exist. Actor is staff.
+
+| Case | Set | Input or action | Expected result |
+| --- | --- | --- | --- |
+| U01-V01 | Valid | officer Ada Example signs in; baseline values | Staff reaches home and profile update persists |
+| U01-V02 | Valid | officer Ada Example signs in; alternate fictional supplier B | Staff reaches home and profile update persists |
+| U01-V03 | Valid | officer Ada Example signs in; alternate item code T-02 | Staff reaches home and profile update persists |
+| U01-V04 | Valid | officer Ada Example signs in; second eligible staff actor | Staff reaches home and profile update persists |
+| U01-V05 | Valid | officer Ada Example signs in; second calendar day | Staff reaches home and profile update persists |
+| U01-I01 | Invalid | officer Ada Example signs in; blank required identifier | Enter account; no operational write |
+| U01-I02 | Invalid | officer Ada Example signs in; negative quantity | Invalid credentials; no operational write |
+| U01-I03 | Invalid | officer Ada Example signs in; unknown referenced record | Profile not found; no operational write |
+| U01-I04 | Invalid | officer Ada Example signs in; wrong role or missing profile | Staff access required; no operational write |
+| U01-I05 | Invalid | officer Ada Example signs in; duplicate submission or completion | Account already exists; no operational write |
+| U01-E01 | Edge | officer Ada Example signs in; zero or exact boundary | Missing profile blocks entry |
+| U01-E02 | Edge | officer Ada Example signs in; maximum permitted length | Use configured display-name boundary; save only if within limit |
+| U01-E03 | Edge | officer Ada Example signs in; special characters in free text | Retain punctuation in allowed display name |
+| U01-E04 | Edge | officer Ada Example signs in; retry after interrupted connection | A sign-in retry restores one session |
+| U01-E05 | Edge | officer Ada Example signs in; simultaneous change by another user | Concurrent profile edit follows server validation |
+
+## U02 Alerts inbox and preferences
+
+Preconditions for this set. One unread low-stock alert exists. Actor is staff.
+
+| Case | Set | Input or action | Expected result |
+| --- | --- | --- | --- |
+| U02-V01 | Valid | mark alert A-01 read; baseline values | Inbox state or preference changes persist |
+| U02-V02 | Valid | mark alert A-01 read; alternate fictional supplier B | Inbox state or preference changes persist |
+| U02-V03 | Valid | mark alert A-01 read; alternate item code T-02 | Inbox state or preference changes persist |
+| U02-V04 | Valid | mark alert A-01 read; second eligible staff actor | Inbox state or preference changes persist |
+| U02-V05 | Valid | mark alert A-01 read; second calendar day | Inbox state or preference changes persist |
+| U02-I01 | Invalid | mark alert A-01 read; blank required identifier | Alert ID required; no operational write |
+| U02-I02 | Invalid | mark alert A-01 read; negative quantity | Alert not found; no operational write |
+| U02-I03 | Invalid | mark alert A-01 read; unknown referenced record | Other user’s alert; no operational write |
+| U02-I04 | Invalid | mark alert A-01 read; wrong role or missing profile | Staff access required; no operational write |
+| U02-I05 | Invalid | mark alert A-01 read; duplicate submission or completion | Alert already read; no operational write |
+| U02-E01 | Edge | mark alert A-01 read; zero or exact boundary | Already-read alert remains read |
+| U02-E02 | Edge | mark alert A-01 read; maximum permitted length | Configured preference at boundary persists |
+| U02-E03 | Edge | mark alert A-01 read; special characters in free text | Keep punctuation in alert title |
+| U02-E04 | Edge | mark alert A-01 read; retry after interrupted connection | Read retry leaves read state true |
+| U02-E05 | Edge | mark alert A-01 read; simultaneous change by another user | Another user cannot mark this alert read |
+
+## U03 Activity history
+
+Preconditions for this set. Operational event has been recorded. Actor is staff.
+
+| Case | Set | Input or action | Expected result |
+| --- | --- | --- | --- |
+| U03-V01 | Valid | open stock count event at 10:00; baseline values | Activity list shows the actor, action and time |
+| U03-V02 | Valid | open stock count event at 10:00; alternate fictional supplier B | Activity list shows the actor, action and time |
+| U03-V03 | Valid | open stock count event at 10:00; alternate item code T-02 | Activity list shows the actor, action and time |
+| U03-V04 | Valid | open stock count event at 10:00; second eligible staff actor | Activity list shows the actor, action and time |
+| U03-V05 | Valid | open stock count event at 10:00; second calendar day | Activity list shows the actor, action and time |
+| U03-I01 | Invalid | open stock count event at 10:00; blank required identifier | Activity ID required; no operational write |
+| U03-I02 | Invalid | open stock count event at 10:00; negative quantity | Event not found; no operational write |
+| U03-I03 | Invalid | open stock count event at 10:00; unknown referenced record | Append-only record; no operational write |
+| U03-I04 | Invalid | open stock count event at 10:00; wrong role or missing profile | Staff access required; no operational write |
+| U03-I05 | Invalid | open stock count event at 10:00; duplicate submission or completion | Duplicate event ID; no operational write |
+| U03-E01 | Edge | open stock count event at 10:00; zero or exact boundary | Zero matching results shows empty state |
+| U03-E02 | Edge | open stock count event at 10:00; maximum permitted length | Display full permitted description without clipping |
+| U03-E03 | Edge | open stock count event at 10:00; special characters in free text | Preserve punctuation in description |
+| U03-E04 | Edge | open stock count event at 10:00; retry after interrupted connection | Reload displays one recorded event |
+| U03-E05 | Edge | open stock count event at 10:00; simultaneous change by another user | New events retain chronological order |
+
+## U04 Supplier contacts and quality grading
+
+Preconditions for this set. Supplier S-01 exists. Actor is procurement officer.
+
+| Case | Set | Input or action | Expected result |
+| --- | --- | --- | --- |
+| U04-V01 | Valid | inspect 10 kg, defective 0.4 kg; baseline values | Inspection and pooled supplier grade update |
+| U04-V02 | Valid | inspect 10 kg, defective 0.4 kg; alternate fictional supplier B | Inspection and pooled supplier grade update |
+| U04-V03 | Valid | inspect 10 kg, defective 0.4 kg; alternate item code T-02 | Inspection and pooled supplier grade update |
+| U04-V04 | Valid | inspect 10 kg, defective 0.4 kg; second eligible staff actor | Inspection and pooled supplier grade update |
+| U04-V05 | Valid | inspect 10 kg, defective 0.4 kg; second calendar day | Inspection and pooled supplier grade update |
+| U04-I01 | Invalid | inspect 10 kg, defective 0.4 kg; blank required identifier | Select supplier; no operational write |
+| U04-I02 | Invalid | inspect 10 kg, defective 0.4 kg; negative quantity | Total weight must be positive; no operational write |
+| U04-I03 | Invalid | inspect 10 kg, defective 0.4 kg; unknown referenced record | Defective weight cannot be negative; no operational write |
+| U04-I04 | Invalid | inspect 10 kg, defective 0.4 kg; wrong role or missing profile | Defects exceed total; no operational write |
+| U04-I05 | Invalid | inspect 10 kg, defective 0.4 kg; duplicate submission or completion | Inspection already recorded; no operational write |
+| U04-E01 | Edge | inspect 10 kg, defective 0.4 kg; zero or exact boundary | Zero defects yields grade A under default thresholds |
+| U04-E02 | Edge | inspect 10 kg, defective 0.4 kg; maximum permitted length | At configured name maximum, accept only within limit |
+| U04-E03 | Edge | inspect 10 kg, defective 0.4 kg; special characters in free text | Preserve apostrophe in supplier name |
+| U04-E04 | Edge | inspect 10 kg, defective 0.4 kg; retry after interrupted connection | Repeated save has its own inspection ID |
+| U04-E05 | Edge | inspect 10 kg, defective 0.4 kg; simultaneous change by another user | Newer inspection changes pooled grade once |
+
+## U05 Harvest history and forecast
+
+Preconditions for this set. Monthly harvest history exists. Actor is admin.
+
+| Case | Set | Input or action | Expected result |
+| --- | --- | --- | --- |
+| U05-V01 | Valid | 2026-12 supply 900 kg, demand 800 kg; baseline values | Forecast or harvest record saved for month |
+| U05-V02 | Valid | 2026-12 supply 900 kg, demand 800 kg; alternate fictional supplier B | Forecast or harvest record saved for month |
+| U05-V03 | Valid | 2026-12 supply 900 kg, demand 800 kg; alternate item code T-02 | Forecast or harvest record saved for month |
+| U05-V04 | Valid | 2026-12 supply 900 kg, demand 800 kg; second eligible staff actor | Forecast or harvest record saved for month |
+| U05-V05 | Valid | 2026-12 supply 900 kg, demand 800 kg; second calendar day | Forecast or harvest record saved for month |
+| U05-I01 | Invalid | 2026-12 supply 900 kg, demand 800 kg; blank required identifier | Month required; no operational write |
+| U05-I02 | Invalid | 2026-12 supply 900 kg, demand 800 kg; negative quantity | Weight cannot be negative; no operational write |
+| U05-I03 | Invalid | 2026-12 supply 900 kg, demand 800 kg; unknown referenced record | Month format invalid; no operational write |
+| U05-I04 | Invalid | 2026-12 supply 900 kg, demand 800 kg; wrong role or missing profile | Admin role required for override; no operational write |
+| U05-I05 | Invalid | 2026-12 supply 900 kg, demand 800 kg; duplicate submission or completion | Forecast month already saved; no operational write |
+| U05-E01 | Edge | 2026-12 supply 900 kg, demand 800 kg; zero or exact boundary | Recorded zero is distinct from missing history |
+| U05-E02 | Edge | 2026-12 supply 900 kg, demand 800 kg; maximum permitted length | Configured month limit preserves valid month |
+| U05-E03 | Edge | 2026-12 supply 900 kg, demand 800 kg; special characters in free text | Preserve punctuation in override note |
+| U05-E04 | Edge | 2026-12 supply 900 kg, demand 800 kg; retry after interrupted connection | Retry does not create another forecast month |
+| U05-E05 | Edge | 2026-12 supply 900 kg, demand 800 kg; simultaneous change by another user | Manual override remains associated with last accepted write |
+
+## U06 Inventory scan and reports
+
+Preconditions for this set. Item BEAN-75 exists. Actor is staff.
+
+| Case | Set | Input or action | Expected result |
+| --- | --- | --- | --- |
+| U06-V01 | Valid | scan BEAN-75; baseline values | Item detail or report opens |
+| U06-V02 | Valid | scan BEAN-75; alternate fictional supplier B | Item detail or report opens |
+| U06-V03 | Valid | scan BEAN-75; alternate item code T-02 | Item detail or report opens |
+| U06-V04 | Valid | scan BEAN-75; second eligible staff actor | Item detail or report opens |
+| U06-V05 | Valid | scan BEAN-75; second calendar day | Item detail or report opens |
+| U06-I01 | Invalid | scan BEAN-75; blank required identifier | Code required; no operational write |
+| U06-I02 | Invalid | scan BEAN-75; negative quantity | Item code not found; no operational write |
+| U06-I03 | Invalid | scan BEAN-75; unknown referenced record | Item code not found; no operational write |
+| U06-I04 | Invalid | scan BEAN-75; wrong role or missing profile | Staff access required; no operational write |
+| U06-I05 | Invalid | scan BEAN-75; duplicate submission or completion | Item code collision; no operational write |
+| U06-E01 | Edge | scan BEAN-75; zero or exact boundary | Empty search shows input validation |
+| U06-E02 | Edge | scan BEAN-75; maximum permitted length | Full supported code opens exact item |
+| U06-E03 | Edge | scan BEAN-75; special characters in free text | Hyphenated code resolves exactly |
+| U06-E04 | Edge | scan BEAN-75; retry after interrupted connection | Retry missing code shows same not-found state |
+| U06-E05 | Edge | scan BEAN-75; simultaneous change by another user | Concurrent item deletion shows missing record |
+
+## U07 Manual stock movement and reversal
+
+Preconditions for this set. Item BEAN-75 has 20 kg. Actor is procurement officer.
+
+| Case | Set | Input or action | Expected result |
+| --- | --- | --- | --- |
+| U07-V01 | Valid | receive 5 kg, reason delivery; baseline values | Movement and balance update atomically |
+| U07-V02 | Valid | receive 5 kg, reason delivery; alternate fictional supplier B | Movement and balance update atomically |
+| U07-V03 | Valid | receive 5 kg, reason delivery; alternate item code T-02 | Movement and balance update atomically |
+| U07-V04 | Valid | receive 5 kg, reason delivery; second eligible staff actor | Movement and balance update atomically |
+| U07-V05 | Valid | receive 5 kg, reason delivery; second calendar day | Movement and balance update atomically |
+| U07-I01 | Invalid | receive 5 kg, reason delivery; blank required identifier | Select item; no operational write |
+| U07-I02 | Invalid | receive 5 kg, reason delivery; negative quantity | Quantity must be positive; no operational write |
+| U07-I03 | Invalid | receive 5 kg, reason delivery; unknown referenced record | Item not found; no operational write |
+| U07-I04 | Invalid | receive 5 kg, reason delivery; wrong role or missing profile | Staff access required; no operational write |
+| U07-I05 | Invalid | receive 5 kg, reason delivery; duplicate submission or completion | Movement already reversed; no operational write |
+| U07-E01 | Edge | receive 5 kg, reason delivery; zero or exact boundary | Zero withdrawal is rejected |
+| U07-E02 | Edge | receive 5 kg, reason delivery; maximum permitted length | Maximum permitted reason is accepted only within configured limit |
+| U07-E03 | Edge | receive 5 kg, reason delivery; special characters in free text | Preserve apostrophe in reason |
+| U07-E04 | Edge | receive 5 kg, reason delivery; retry after interrupted connection | Retry must not create a second identical movement |
+| U07-E05 | Edge | receive 5 kg, reason delivery; simultaneous change by another user | Concurrent stock reduction rejects insufficient withdrawal |
+
+## U08 Drying run
+
+Preconditions for this set. Fermented item has 15 kg. Actor is procurement officer.
+
+| Case | Set | Input or action | Expected result |
+| --- | --- | --- | --- |
+| U08-V01 | Valid | start 10 kg, complete 8 kg dried; baseline values | Drying run posts input, output and loss |
+| U08-V02 | Valid | start 10 kg, complete 8 kg dried; alternate fictional supplier B | Drying run posts input, output and loss |
+| U08-V03 | Valid | start 10 kg, complete 8 kg dried; alternate item code T-02 | Drying run posts input, output and loss |
+| U08-V04 | Valid | start 10 kg, complete 8 kg dried; second eligible staff actor | Drying run posts input, output and loss |
+| U08-V05 | Valid | start 10 kg, complete 8 kg dried; second calendar day | Drying run posts input, output and loss |
+| U08-I01 | Invalid | start 10 kg, complete 8 kg dried; blank required identifier | Select fermented item; no operational write |
+| U08-I02 | Invalid | start 10 kg, complete 8 kg dried; negative quantity | Input must be positive; no operational write |
+| U08-I03 | Invalid | start 10 kg, complete 8 kg dried; unknown referenced record | Output cannot exceed input; no operational write |
+| U08-I04 | Invalid | start 10 kg, complete 8 kg dried; wrong role or missing profile | Select dried item; no operational write |
+| U08-I05 | Invalid | start 10 kg, complete 8 kg dried; duplicate submission or completion | Drying run already complete; no operational write |
+| U08-E01 | Edge | start 10 kg, complete 8 kg dried; zero or exact boundary | Zero output is rejected |
+| U08-E02 | Edge | start 10 kg, complete 8 kg dried; maximum permitted length | Input equal to available stock is accepted |
+| U08-E03 | Edge | start 10 kg, complete 8 kg dried; special characters in free text | Preserve punctuation in run label if available |
+| U08-E04 | Edge | start 10 kg, complete 8 kg dried; retry after interrupted connection | Completion retry is rejected |
+| U08-E05 | Edge | start 10 kg, complete 8 kg dried; simultaneous change by another user | Concurrent completion leaves one output movement |
+
+## U09 Example records
+
+Preconditions. Auth and Firestore emulators running. The migration fixture has seeded records and staff-created records that reference them.
+
+| Case | Action | Expected result |
+| --- | --- | --- |
+| U09-V01 | Generate a manifest twice without writes | IDs, counts, values and digest agree |
+| U09-V02 | Apply the reviewed digest | Example purchase, receipt, receiving and movement link; stock balances are 25 pouches and 39,000 g operational beans |
+| U09-V03 | Open preserved staff records | Assignments, requisition items and fermentation history use replacement IDs |
+| U09-I01 | Apply a stale digest | No documents change |
+| U09-I02 | Apply without a digest | Tool remains read-only |
+| U09-I03 | Run against an unexpected live project | Tool refuses the project |
+
+## U10 Process-entry and telemetry prototypes
+
+Preconditions for this set. Standalone prototype screen opened directly. Actor is developer.
+
+| Case | Set | Input or action | Expected result |
+| --- | --- | --- | --- |
+| U10-V01 | Valid | open monitoring sample; baseline values | Local form feedback or sample telemetry appears |
+| U10-V02 | Valid | open monitoring sample; alternate fictional supplier B | Local form feedback or sample telemetry appears |
+| U10-V03 | Valid | open monitoring sample; alternate item code T-02 | Local form feedback or sample telemetry appears |
+| U10-V04 | Valid | open monitoring sample; second eligible staff actor | Local form feedback or sample telemetry appears |
+| U10-V05 | Valid | open monitoring sample; second calendar day | Local form feedback or sample telemetry appears |
+| U10-I01 | Invalid | open monitoring sample; blank required identifier | Form input required; no operational write |
+| U10-I02 | Invalid | open monitoring sample; negative quantity | Invalid local field; no operational write |
+| U10-I03 | Invalid | open monitoring sample; unknown referenced record | Unknown sample batch; no operational write |
+| U10-I04 | Invalid | open monitoring sample; wrong role or missing profile | Prototype has no persisted sensor sync; no operational write |
+| U10-I05 | Invalid | open monitoring sample; duplicate submission or completion | Duplicate sample action has no operational effect; no operational write |
+| U10-E01 | Edge | open monitoring sample; zero or exact boundary | Empty sample list shows empty state |
+| U10-E02 | Edge | open monitoring sample; maximum permitted length | Maximum local field length follows form validation |
+| U10-E03 | Edge | open monitoring sample; special characters in free text | Display special characters in local text |
+| U10-E04 | Edge | open monitoring sample; retry after interrupted connection | Repeated sample action changes no operational record |
+| U10-E05 | Edge | open monitoring sample; simultaneous change by another user | Simultaneous sample refresh leaves persistent data untouched |

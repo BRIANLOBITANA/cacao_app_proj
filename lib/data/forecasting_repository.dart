@@ -56,7 +56,11 @@ class ForecastingRepository {
     }
     final supplierId = record.supplierId;
     if (supplierId != null && supplierId.trim().isEmpty) {
-      throw ArgumentError.value(supplierId, 'supplierId', 'Expected a supplier ID.');
+      throw ArgumentError.value(
+        supplierId,
+        'supplierId',
+        'Expected a supplier ID.',
+      );
     }
 
     final reference = harvestRecords.doc(record.id);
@@ -81,7 +85,9 @@ class ForecastingRepository {
           existing.supplierId != supplierId ||
           existing.recordedBy != record.recordedBy ||
           existing.recordedAt != record.recordedAt) {
-        throw StateError('A different harvest record already uses ${record.id}.');
+        throw StateError(
+          'A different harvest record already uses ${record.id}.',
+        );
       }
     });
   }
@@ -252,6 +258,12 @@ class ForecastingRepository {
     final snapshot = await stockpileAlerts.doc(forecastId).get();
     return snapshot.data();
   }
+
+  Stream<List<StockpileAlert>> watchRequisitionAlerts(String requisitionId) =>
+      stockpileAlerts
+          .where('requisitionId', isEqualTo: requisitionId)
+          .snapshots()
+          .map((snapshot) => snapshot.docs.map((doc) => doc.data()).toList());
 
   Stream<List<StockpileAlert>> watchStockpileAlerts({int limit = 50}) =>
       stockpileAlerts

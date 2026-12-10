@@ -12,6 +12,7 @@ class StockMovement {
     required this.quantity,
     required this.reason,
     this.receiptPath,
+    this.purchaseTotal,
     required this.createdAt,
   });
 
@@ -23,6 +24,7 @@ class StockMovement {
   final int quantity;
   final String reason;
   final String? receiptPath;
+  final int? purchaseTotal;
   final Timestamp createdAt;
 
   factory StockMovement.fromFirestore(
@@ -39,6 +41,7 @@ class StockMovement {
       quantity: data['quantity'] as int,
       reason: data['reason'] as String,
       receiptPath: data['receiptPath'] as String?,
+      purchaseTotal: data['purchaseTotal'] as int?,
       createdAt: data['createdAt'] as Timestamp,
     );
   }
@@ -51,6 +54,7 @@ class StockMovement {
     'quantity': quantity,
     'reason': reason,
     'receiptPath': receiptPath,
+    if (purchaseTotal != null) 'purchaseTotal': purchaseTotal,
     'createdAt': createdAt,
   };
 }

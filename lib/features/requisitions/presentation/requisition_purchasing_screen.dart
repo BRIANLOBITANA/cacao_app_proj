@@ -1,0 +1,262 @@
+import 'dart:async';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../../core/app_spacing.dart';
+import '../../../core/staff_session.dart';
+import '../../../core/widgets/app_async_state.dart';
+import '../../../core/widgets/app_feedback.dart';
+import '../../../core/widgets/app_list_row.dart';
+import '../../../core/widgets/status_badge.dart';
+import '../../../models/consolidator.dart';
+import '../../../models/firestore_enums.dart';
+import '../../../models/supplier.dart';
+import '../requisition_providers.dart';
+import 'requisition_assignment_screen.dart';
+
+class RequisitionPurchasingScreen extends ConsumerStatefulWidget {
+  const RequisitionPurchasingScreen(this.id, {super.key});
+  final String id;
+  @override
+  ConsumerState<RequisitionPurchasingScreen> createState() =>
+      _PurchasingState();
+}
+
+class _PurchasingState extends ConsumerState<RequisitionPurchasingScreen> {
+  final form = GlobalKey<FormState>();
+  String? consolidatorId, supplierId;
+  bool busy = false;
+
+  Future<void> assign(Consolidator consolidator, Supplier supplier) async {
+    if (busy || !form.currentState!.validate()) return;
+    final actor = ref.read(staffProvider).value;
+    final header = ref.read(entryProvider(widget.id)).value?.requisition;
+    if (actor == null || header == null) return;
+    if (!await confirmAction(
+          context,
+          'Assign consolidator?',
+          '${consolidator.name} will buy from ${supplier.name}.',
+          'Assign',
+        ) ||
+        !mounted) {
+      return;
+    }
+    setState(() => busy = true);
+    final operation = ref
+        .read(requisitionsProvider)
+        .assign(header, actor, consolidator, supplier);
+    unawaited(
+      operation.catchError(
+        (Object error) => appMessage(
+          'Assignment could not sync. Reopen this requisition. $error',
+        ),
+      ),
+    );
+    appMessage('Assignment queued.');
+    setState(() => busy = false);
+  }
+
+  Future<void> markDone() async {
+    final actor = ref.read(staffProvider).value;
+    final header = ref.read(entryProvider(widget.id)).value?.requisition;
+    if (actor == null || header == null) return;
+    if (!await confirmAction(
+          context,
+          'Mark purchasing done?',
+          'Receipts can still be recorded on issued assignments. Reconciliation follows.',
+          'Mark done',
+        ) ||
+        !mounted) {
+      return;
+    }
+    final operation = ref
+        .read(requisitionsProvider)
+        .markPurchased(header, actor);
+    unawaited(
+      operation.catchError(
+        (Object error) =>
+            appMessage('Purchasing status could not sync. $error'),
+      ),
+    );
+    appMessage('Purchasing update queued.');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final entry = ref.watch(entryProvider(widget.id));
+    final partners = ref.watch(partnersProvider);
+    final assignments = ref.watch(assignmentsProvider(widget.id));
+    final actor = ref.watch(staffProvider).value;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Purchasing')),
+      body: SafeArea(
+        child: ListView(
+          padding: AppSpacing.page,
+          children: [
+            entry.when(
+              loading: () =>
+                  const AppAsyncState('Loading requisition…', loading: true),
+              error: (e, _) => AppAsyncState(
+                'Could not load requisition. $e',
+                retry: () => ref.invalidate(entryProvider(widget.id)),
+              ),
+              data: (value) {
+                if (value == null) {
+                  return const AppAsyncState('Requisition unavailable.');
+                }
+                final header = value.requisition;
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      header.requisitionNo,
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
+                    AppSpacing.smallGap,
+                    Wrap(
+                      spacing: AppSpacing.small,
+                      children: [
+                        StatusBadge.requisition(header.status),
+                        if (value.pending) const PendingSyncIcon(),
+                      ],
+                    ),
+                    AppSpacing.gap,
+                    if (header.status == RequisitionStatus.approved) ...[
+                      Text(
+                        'Assign consolidator',
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      AppSpacing.smallGap,
+                      partners.when(
+                        loading: () => const AppAsyncState(
+                          'Loading partners…',
+                          loading: true,
+                        ),
+                        error: (e, _) => AppAsyncState(
+                          'Could not load partners. $e',
+                          retry: () => ref.invalidate(partnersProvider),
+                        ),
+                        data: (data) => Form(
+                          key: form,
+                          child: Column(
+                            children: [
+                              if (data.cached)
+                                const Text(
+                                  'Showing cached partners. Confirm details before assigning.',
+                                ),
+                              DropdownButtonFormField<String>(
+                                isExpanded: true,
+                                initialValue: consolidatorId,
+                                decoration: const InputDecoration(
+                                  labelText: 'Consolidator *',
+                                ),
+                                items: [
+                                  for (final c in data.consolidators.where(
+                                    (c) => c.isActive,
+                                  ))
+                                    DropdownMenuItem(
+                                      value: c.id,
+                                      child: Text(c.name),
+                                    ),
+                                ],
+                                onChanged: (id) =>
+                                    setState(() => consolidatorId = id),
+                                validator: (id) => id == null
+                                    ? 'Select a consolidator.'
+                                    : null,
+                              ),
+                              AppSpacing.gap,
+                              DropdownButtonFormField<String>(
+                                isExpanded: true,
+                                initialValue: supplierId,
+                                decoration: const InputDecoration(
+                                  labelText: 'Supplier *',
+                                ),
+                                items: [
+                                  for (final s in data.suppliers)
+                                    DropdownMenuItem(
+                                      value: s.id,
+                                      child: Text(s.name),
+                                    ),
+                                ],
+                                onChanged: (id) =>
+                                    setState(() => supplierId = id),
+                                validator: (id) =>
+                                    id == null ? 'Select a supplier.' : null,
+                              ),
+                              AppSpacing.gap,
+                              SizedBox(
+                                width: double.infinity,
+                                child: ElevatedButton(
+                                  onPressed:
+                                      busy ||
+                                          consolidatorId == null ||
+                                          supplierId == null
+                                      ? null
+                                      : () => assign(
+                                          data.consolidators.firstWhere(
+                                            (c) => c.id == consolidatorId,
+                                          ),
+                                          data.suppliers.firstWhere(
+                                            (s) => s.id == supplierId,
+                                          ),
+                                        ),
+                                  child: const Text('Assign consolidator'),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      AppSpacing.gap,
+                      if (actor?.role == UserRole.procurementOfficer)
+                        OutlinedButton(
+                          onPressed: markDone,
+                          child: const Text('Mark purchasing done'),
+                        ),
+                      AppSpacing.gap,
+                    ],
+                  ],
+                );
+              },
+            ),
+            Text('Assignments', style: Theme.of(context).textTheme.titleMedium),
+            AppSpacing.smallGap,
+            assignments.when(
+              loading: () =>
+                  const AppAsyncState('Loading assignments…', loading: true),
+              error: (e, _) => AppAsyncState(
+                'Could not load all assignments. $e',
+                retry: () => ref.invalidate(assignmentsProvider(widget.id)),
+              ),
+              data: (list) => list.isEmpty
+                  ? const AppAsyncState('No consolidators assigned yet.')
+                  : Column(
+                      children: [
+                        for (final a in list) ...[
+                          AppListRow(
+                            title: a.consolidatorName,
+                            subtitle:
+                                'Supplier: ${a.supplierName} · ${a.status.wireValue}',
+                            onTap: () => Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => RequisitionAssignmentScreen(
+                                  widget.id,
+                                  a.id,
+                                ),
+                              ),
+                            ),
+                          ),
+                          AppSpacing.smallGap,
+                        ],
+                      ],
+                    ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

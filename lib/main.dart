@@ -1,16 +1,25 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
-import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform, kIsWeb;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:material_ui/material_ui.dart';
 
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import 'core/staff_session.dart';
+import 'core/widgets/app_feedback.dart';
+import 'core/widgets/app_async_state.dart';
 import 'firebase_options.dart';
 import 'core/app_services.dart';
 import 'core/theme/app_theme.dart';
-import 'features/inventory/presentation/fermentation_notice.dart';
 import 'features/splash/presentation/splash_screen.dart';
+import 'features/activity/presentation/activity_screen.dart';
+import 'features/alerts/presentation/alerts_screen.dart';
 import 'features/home/presentation/home_screen.dart';
+import 'features/inventory/presentation/fermentation_notice.dart';
 import 'features/inventory/presentation/inventory_screen.dart';
+import 'features/profile/presentation/profile_screen.dart';
 import 'features/suppliers/presentation/suppliers_screen.dart';
 import 'features/forecast/presentation/forecast_screen.dart';
 
@@ -24,7 +33,9 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   AppServices? services;
   if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
-    await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+    await Firebase.initializeApp(
+      options: DefaultFirebaseOptions.currentPlatform,
+    );
     FirebaseFirestore.instance.settings = const Settings(
       persistenceEnabled: true,
       cacheSizeBytes: Settings.CACHE_SIZE_UNLIMITED,
@@ -34,7 +45,7 @@ Future<void> main() async {
       auth: FirebaseAuth.instance,
     );
   }
-  runApp(CacaoApp(services: services));
+  runApp(ProviderScope(child: CacaoApp(services: services)));
 }
 
 /// The root widget of the Cacao Cooperative Prototype application.
@@ -45,37 +56,97 @@ Future<void> main() async {
 class CacaoApp extends StatelessWidget {
   const CacaoApp({super.key, this.services});
 
+  /// Supplier Quality repositories. Null when Firebase is not initialized.
   final AppServices? services;
 
   @override
   Widget build(BuildContext context) {
-    return AppScope(
-      services: services,
-      child: MaterialApp(
-        title: 'TSAMSI',
-        builder: (context, child) => Column(
-          children: [
-            if (Firebase.apps.isNotEmpty) const FermentationNotice(),
-            Expanded(child: child ?? const SizedBox.shrink()),
-          ],
-        ),
-        debugShowCheckedModeBanner: false,
+    return AppScope(services: services, child: _buildApp());
+  }
 
-        // Apply our centralized Material 3 theme
-        theme: AppTheme.lightTheme,
-
-        // Initial route starts at the animated Splash / Login screen
-        initialRoute: '/',
-
-        // Named routes allow predictable navigation across screens
-        routes: {
-          '/': (context) => const SplashScreen(),
-          '/home': (context) => const HomeScreen(),
-          '/inventory': (context) => const InventoryScreen(),
-          '/suppliers': (context) => const SuppliersScreen(),
-          '/forecast': (context) => const ForecastScreen(),
-        },
+  Widget _buildApp() {
+    return MaterialApp(
+      title: 'TSAMSI',
+      builder: (context, child) => Column(
+        children: [
+          if (Firebase.apps.isNotEmpty) const FermentationNotice(),
+          Expanded(child: child ?? const SizedBox.shrink()),
+        ],
       ),
+      scaffoldMessengerKey: appMessenger,
+      debugShowCheckedModeBanner: false,
+
+      // Apply our centralized Material 3 theme
+      theme: AppTheme.lightTheme,
+
+      // Initial route starts at the animated Splash / Login screen
+      initialRoute: '/',
+
+      // Named routes allow predictable navigation across screens
+      routes: {
+        '/': (context) => const StaffGate(),
+        '/home': (context) => const StaffGate(),
+        '/inventory': (context) => const InventoryScreen(),
+        '/suppliers': (context) => const SuppliersScreen(),
+        '/forecast': (context) => const ForecastScreen(),
+        '/alerts': (context) => const AlertsScreen(),
+        '/profile': (context) => const ProfileScreen(),
+        '/activity': (context) => const ActivityScreen(),
+      },
     );
+  }
+}
+
+class StaffGate extends ConsumerWidget {
+  const StaffGate({super.key});
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) {
+      return const SplashScreen();
+    }
+    return ref
+        .watch(authUserProvider)
+        .when(
+          loading: () => const Scaffold(
+            body: AppAsyncState('Restoring session…', loading: true),
+          ),
+          error: (e, _) => Scaffold(
+            body: AppAsyncState(
+              'Cannot restore the session. $e',
+              retry: () => ref.invalidate(authUserProvider),
+            ),
+          ),
+          data: (user) {
+            if (user == null) return const SplashScreen();
+            final staff = ref.watch(staffProvider);
+            if (staff.isLoading) {
+              return const Scaffold(
+                body: AppAsyncState('Loading staff profile…', loading: true),
+              );
+            }
+            if (staff.hasValue && staff.value != null && !staff.hasError) {
+              return const HomeScreen();
+            }
+            return Scaffold(
+              body: SafeArea(
+                child: Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      AppAsyncState(
+                        'Your staff profile is unavailable. Check the account or reconnect.',
+                        retry: () => ref.invalidate(staffProvider),
+                      ),
+                      TextButton(
+                        onPressed: () => ref.read(authProvider).signOut(),
+                        child: const Text('Sign out'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
+        );
   }
 }

@@ -179,3 +179,16 @@ enum StockpileAlertStatus implements FirestoreEnum {
   @override
   final String wireValue;
 }
+
+enum AlertType implements FirestoreEnum {
+  requisition('requisition'),
+  lowStock('low_stock'),
+  fermentation('fermentation'),
+  quality('quality'),
+  system('system');
+
+  const AlertType(this.wireValue);
+
+  @override
+  final String wireValue;
+}

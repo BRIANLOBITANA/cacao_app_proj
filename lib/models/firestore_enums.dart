@@ -88,6 +88,15 @@ enum FermentationStatus implements FirestoreEnum {
   final String wireValue;
 }
 
+enum DryingStatus implements FirestoreEnum {
+  drying('drying'),
+  done('done');
+
+  const DryingStatus(this.wireValue);
+  @override
+  final String wireValue;
+}
+
 enum RequisitionTriggerType implements FirestoreEnum {
   lowStockAlert('low_stock_alert'),
   urgentRequest('urgent_request'),

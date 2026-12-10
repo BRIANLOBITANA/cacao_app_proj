@@ -123,7 +123,8 @@ class AlertsRepository {
   }) async {
     final currentTime = now ?? DateTime.now();
     for (final batch in batches) {
-      if (batch.userId != userId || batch.status != FermentationStatus.fermenting) {
+      if (batch.userId != userId ||
+          batch.status != FermentationStatus.fermenting) {
         continue;
       }
       if (batch.endsAt.toDate().isAfter(currentTime)) continue;
@@ -138,7 +139,7 @@ class AlertsRepository {
           type: AlertType.fermentation,
           title: 'Fermentation batch ready',
           message:
-              'Batch (${(batch.wetWeightG / 1000).toStringAsFixed(1)} kg wet) reached its ${batch.durationHours}h target.',
+              '${batch.displayCode}, Ready, ${(batch.wetWeightG / 1000).toStringAsFixed(1)} kg, started ${batch.startedAt.toDate().toLocal().toString().substring(0, 10)}.',
           targetType: 'fermentationBatch',
           targetId: batch.id,
         );

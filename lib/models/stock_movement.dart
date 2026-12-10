@@ -13,6 +13,13 @@ class StockMovement {
     required this.reason,
     this.receiptPath,
     this.purchaseTotal,
+    this.batchCode,
+    this.fermentationBatchId,
+    this.reversalOf,
+    this.stockCountId,
+    this.productionRunId,
+    this.dryingRunId,
+    this.isDemo = false,
     required this.createdAt,
   });
 
@@ -25,6 +32,13 @@ class StockMovement {
   final String reason;
   final String? receiptPath;
   final int? purchaseTotal;
+  final String? batchCode;
+  final String? fermentationBatchId;
+  final String? reversalOf;
+  final String? stockCountId;
+  final String? productionRunId;
+  final String? dryingRunId;
+  final bool isDemo;
   final Timestamp createdAt;
 
   factory StockMovement.fromFirestore(
@@ -42,6 +56,13 @@ class StockMovement {
       reason: data['reason'] as String,
       receiptPath: data['receiptPath'] as String?,
       purchaseTotal: data['purchaseTotal'] as int?,
+      batchCode: data['batchCode'] as String?,
+      fermentationBatchId: data['fermentationBatchId'] as String?,
+      reversalOf: data['reversalOf'] as String?,
+      stockCountId: data['stockCountId'] as String?,
+      productionRunId: data['productionRunId'] as String?,
+      dryingRunId: data['dryingRunId'] as String?,
+      isDemo: data['isDemo'] as bool? ?? false,
       createdAt: data['createdAt'] as Timestamp,
     );
   }
@@ -55,6 +76,13 @@ class StockMovement {
     'reason': reason,
     'receiptPath': receiptPath,
     if (purchaseTotal != null) 'purchaseTotal': purchaseTotal,
+    if (batchCode != null) 'batchCode': batchCode,
+    if (fermentationBatchId != null) 'fermentationBatchId': fermentationBatchId,
+    if (reversalOf != null) 'reversalOf': reversalOf,
+    if (stockCountId != null) 'stockCountId': stockCountId,
+    if (productionRunId != null) 'productionRunId': productionRunId,
+    if (dryingRunId != null) 'dryingRunId': dryingRunId,
+    if (isDemo) 'isDemo': true,
     'createdAt': createdAt,
   };
 }

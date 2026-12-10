@@ -33,10 +33,25 @@ class RequisitionNumbers {
     final root = databaseDirectory ?? await getDatabasesPath();
     return openDatabase(
       '$root/requisition_numbering/sequence.db',
-      version: 1,
-      onCreate: (db, _) => db.execute(
-        'CREATE TABLE device (id INTEGER PRIMARY KEY CHECK (id=1), code TEXT NOT NULL, seq INTEGER NOT NULL)',
-      ),
+      version: 2,
+      onCreate: (db, _) async {
+        await db.execute(
+          'CREATE TABLE device (id INTEGER PRIMARY KEY CHECK (id=1), code TEXT NOT NULL, seq INTEGER NOT NULL)',
+        );
+        await _createBatchTables(db);
+      },
+      onUpgrade: (db, old, _) async {
+        if (old < 2) await _createBatchTables(db);
+      },
+    );
+  }
+
+  static Future<void> _createBatchTables(DatabaseExecutor db) async {
+    await db.execute(
+      'CREATE TABLE IF NOT EXISTS batch_device (id INTEGER PRIMARY KEY CHECK (id=1), code TEXT NOT NULL)',
+    );
+    await db.execute(
+      'CREATE TABLE IF NOT EXISTS batch_sequence (day TEXT PRIMARY KEY, seq INTEGER NOT NULL)',
     );
   }
 

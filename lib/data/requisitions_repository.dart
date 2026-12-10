@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 
 import '../models/assignment_receipt.dart';
 import '../models/requisition.dart';
@@ -12,12 +13,11 @@ import '../models/scan.dart';
 
 import '../models/firestore_enums.dart';
 import '../models/app_user.dart';
-import '../models/activity_log.dart';
 import '../models/consolidator.dart';
 import '../models/supplier.dart';
+import 'activity_log_service.dart';
+import 'alerts_repository.dart';
 import 'inventory_repository.dart';
-import 'suppliers_repository.dart';
-import 'users_repository.dart';
 
 typedef RequisitionEntry = ({Requisition requisition, bool pending});
 
@@ -206,19 +206,32 @@ class RequisitionsRepository {
       'purchase': 'marked purchasing done',
       'reconcile': 'reconciled an assignment',
     };
-    final ref = UsersRepository(_firestore).activityLogs
-        .doc('${id}_${action}_$revision');
-    batch.set(
-      ref,
-      ActivityLog(
-        id: ref.id,
-        userId: actor.uid,
-        action: action,
-        entityType: 'requisition',
-        entityId: id,
-        description: '$number ${descriptions[action]!}.',
-        createdAt: Timestamp.now(),
-      ),
+    ActivityLogService(_firestore).addToBatch(
+      batch,
+      id: '${id}_${action}_$revision',
+      userId: actor.uid,
+      action: action,
+      entityType: 'requisition',
+      entityId: id,
+      description: '$number ${descriptions[action]!}.',
+    );
+  }
+
+  void _notify(
+    WriteBatch batch, {
+    required String userId,
+    required String title,
+    required String message,
+    required String requisitionId,
+  }) {
+    AlertsRepository(_firestore).addToBatch(
+      batch,
+      userId: userId,
+      type: AlertType.requisition,
+      title: title,
+      message: message,
+      targetType: 'requisition',
+      targetId: requisitionId,
     );
   }
 
@@ -319,6 +332,13 @@ class RequisitionsRepository {
       'submit',
       header.revision + 1,
     );
+    _notify(
+      batch,
+      userId: actor.uid,
+      title: 'Requisition submitted',
+      message: '${header.requisitionNo} was submitted for review.',
+      requisitionId: header.id,
+    );
     return batch.commit();
   }
 
@@ -418,6 +438,16 @@ class RequisitionsRepository {
       decision == ReviewDecision.approved ? 'approve' : 'deny',
       revision,
     );
+    _notify(
+      batch,
+      userId: header.preparedBy,
+      title: decision == ReviewDecision.approved
+          ? 'Requisition approved'
+          : 'Requisition denied',
+      message:
+          '${header.requisitionNo} was ${decision.wireValue} by $name.',
+      requisitionId: header.id,
+    );
     return batch.commit();
   }
 
@@ -442,6 +472,17 @@ class RequisitionsRepository {
       actor,
       returnForRevision ? 'return_for_revision' : 'cancel',
       revision,
+    );
+    _notify(
+      batch,
+      userId: header.preparedBy,
+      title: returnForRevision
+          ? 'Requisition returned for revision'
+          : 'Requisition cancelled',
+      message: returnForRevision
+          ? '${header.requisitionNo} was returned to draft for revision.'
+          : '${header.requisitionNo} was cancelled.',
+      requisitionId: header.id,
     );
     return batch.commit();
   }
@@ -518,7 +559,6 @@ class RequisitionsRepository {
     final prior = await loadAssignments(header);
     final ref = assignments(header.id).doc();
     final batch = _firestore.batch();
-    SuppliersRepository(_firestore).ensureWalkInInBatch(batch, supplier);
     batch.set(
       ref,
       RequisitionAssignment(
@@ -729,11 +769,21 @@ class RequisitionsRepository {
         assignment.amountIssued == null) {
       throw ArgumentError('Check the amount returned and reconciler name.');
     }
+    final current = await assignments(header.id).doc(assignment.id).get();
+    final currentAssignment = current.data();
+    if (currentAssignment == null ||
+        currentAssignment.status != AssignmentStatus.issued ||
+        currentAssignment.receiptIds == null ||
+        !listEquals(currentAssignment.receiptIds, assignment.receiptIds)) {
+      throw StateError(
+        'Receipts changed. Reload the assignment and reconcile again.',
+      );
+    }
     final all = await loadAssignments(header);
     if (all.isEmpty || !all.any((a) => a.id == assignment.id)) {
       throw StateError('The assignment list is incomplete.');
     }
-    final lines = await loadReceipts(header.id, assignment);
+    final lines = await loadReceipts(header.id, currentAssignment);
     if (lines.isEmpty) {
       throw StateError('Record at least one receipt line first.');
     }
@@ -744,6 +794,7 @@ class RequisitionsRepository {
       'reconciledByName': reconciledByName.trim(),
       'reconciledRecordedBy': actor.uid,
       'reconciledAt': Timestamp.now(),
+      'reconciledReceiptIds': currentAssignment.receiptIds,
     });
     InventoryRepository(_firestore).addPurchasedStockToBatch(
       batch,
@@ -763,6 +814,15 @@ class RequisitionsRepository {
       if (last) 'status': 'reconciled',
     });
     _log(batch, header.id, header.requisitionNo, actor, 'reconcile', revision);
+    if (last) {
+      _notify(
+        batch,
+        userId: header.preparedBy,
+        title: 'Requisition reconciled',
+        message: '${header.requisitionNo} has been fully reconciled.',
+        requisitionId: header.id,
+      );
+    }
     return batch.commit();
   }
 

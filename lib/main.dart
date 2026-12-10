@@ -14,8 +14,11 @@ import 'firebase_options.dart';
 import 'core/app_services.dart';
 import 'core/theme/app_theme.dart';
 import 'features/splash/presentation/splash_screen.dart';
+import 'features/activity/presentation/activity_screen.dart';
+import 'features/alerts/presentation/alerts_screen.dart';
 import 'features/home/presentation/home_screen.dart';
 import 'features/inventory/presentation/inventory_screen.dart';
+import 'features/profile/presentation/profile_screen.dart';
 import 'features/suppliers/presentation/suppliers_screen.dart';
 import 'features/forecast/presentation/forecast_screen.dart';
 
@@ -79,6 +82,9 @@ class CacaoApp extends StatelessWidget {
         '/inventory': (context) => const InventoryScreen(),
         '/suppliers': (context) => const SuppliersScreen(),
         '/forecast': (context) => const ForecastScreen(),
+        '/alerts': (context) => const AlertsScreen(),
+        '/profile': (context) => const ProfileScreen(),
+        '/activity': (context) => const ActivityScreen(),
       },
     );
   }

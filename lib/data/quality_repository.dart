@@ -3,10 +3,13 @@ import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../core/grading.dart';
+import '../core/weights.dart';
 import '../models/activity_log.dart';
 import '../models/firestore_enums.dart';
 import '../models/inspection.dart';
 import '../models/supplier.dart';
+import 'activity_log_service.dart';
+import 'alerts_repository.dart';
 import 'inspection_write_plan.dart';
 
 /// An inspection together with its local sync state.
@@ -54,12 +57,8 @@ class QualityRepository {
         toFirestore: (value, _) => value.toFirestore(),
       );
 
-  CollectionReference<ActivityLog> get _activityLogs => _firestore
-      .collection('activityLogs')
-      .withConverter<ActivityLog>(
-        fromFirestore: ActivityLog.fromFirestore,
-        toFirestore: (value, _) => value.toFirestore(),
-      );
+  CollectionReference<ActivityLog> get _activityLogs =>
+      ActivityLogService(_firestore).collection;
 
   Future<Inspection?> getInspection(String inspectionId) async {
     final snapshot = await inspections.doc(inspectionId).get();
@@ -188,6 +187,21 @@ class QualityRepository {
         'currentGrade': plan.supplierGrade.wireValue,
       })
       ..set(logRef, plan.activityLog);
+
+    if (plan.inspection.grade == SupplierGrade.c ||
+        plan.inspection.grade == SupplierGrade.d) {
+      AlertsRepository(_firestore).addToBatch(
+        batch,
+        userId: inspectedBy,
+        type: AlertType.quality,
+        title: 'Low quality delivery: ${supplier.name}',
+        message:
+            'Delivery scored Grade ${plan.inspection.grade.wireValue} (${formatDefectPercent(defectiveWeightG, totalWeightG)} defective).',
+        targetType: 'supplier',
+        targetId: supplier.id,
+        createdAt: plan.activityLog.createdAt,
+      );
+    }
 
     final commit = batch.commit();
     var pendingSync = false;

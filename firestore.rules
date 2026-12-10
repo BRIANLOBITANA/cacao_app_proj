@@ -60,9 +60,34 @@ service cloud.firestore {
         && (!('completedAt' in data) || data.completedAt == null || data.completedAt is timestamp)
         && (!('stockMovementId' in data) || data.stockMovementId == null || (data.stockMovementId is string && data.stockMovementId.size() <= 128));
     }
+    function validNotificationPreferences(prefs) {
+      return prefs is map
+        && prefs.keys().hasOnly(['requisitions', 'lowStock', 'fermentation', 'quality'])
+        && (!('requisitions' in prefs) || prefs.requisitions is bool)
+        && (!('lowStock' in prefs) || prefs.lowStock is bool)
+        && (!('fermentation' in prefs) || prefs.fermentation is bool)
+        && (!('quality' in prefs) || prefs.quality is bool);
+    }
+
+    function validSelfProfileUpdate(next, prev) {
+      return next.keys().hasAll(['name', 'username', 'email', 'role', 'createdAt'])
+        && next.keys().hasOnly(['name', 'username', 'email', 'role', 'createdAt', 'phone', 'coOpName', 'avatarBase64', 'notificationPreferences'])
+        && next.username == prev.username
+        && next.email == prev.email
+        && next.role == prev.role
+        && next.createdAt == prev.createdAt
+        && next.name is string && next.name.size() > 0 && next.name.size() <= 120
+        && (!('coOpName' in next) || (next.coOpName is string && next.coOpName.size() > 0 && next.coOpName.size() <= 120))
+        && (!('phone' in next) || next.phone == null || (next.phone is string && next.phone.size() <= 30))
+        && (!('avatarBase64' in next) || next.avatarBase64 == null || (next.avatarBase64 is string && next.avatarBase64.size() <= 250000))
+        && (!('notificationPreferences' in next) || validNotificationPreferences(next.notificationPreferences));
+    }
+
     match /users/{uid} {
-      allow read: if isStaff();
-      allow write: if isAdmin();
+      allow get: if isStaff() && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin() || (isStaff() && isOwner(uid) && validSelfProfileUpdate(request.resource.data, resource.data));
     }
 
     match /settings/{setting} {
@@ -151,8 +176,8 @@ service cloud.firestore {
         && request.resource.data.preparedByName == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.name
         && request.resource.data.status == 'draft' && request.resource.data.revision == 1
         && logged(id, 'create', 1);
-      allow update: if officer() && validHeader(request.resource.data)
-        && resource.data.status == 'draft'
+      allow update: if resource.data.status == 'draft' && officer()
+        && validHeader(request.resource.data)
         && request.resource.data.revision == resource.data.get('revision', 0) + 1
         && ((request.resource.data.status == 'draft' && request.resource.data.diff(resource.data)
               .affectedKeys().hasOnly(['notes','triggerType','itemIds','revision']))
@@ -188,7 +213,8 @@ service cloud.firestore {
               && resource.data.get('openAssignmentCount', 0) > 0
               && logged(id, 'purchase', request.resource.data.revision)));
 
-      allow update: if isStaff() && validHeader(request.resource.data)
+      allow update: if resource.data.status in ['approved', 'purchased']
+        && isStaff()
         && request.resource.data.revision == resource.data.get('revision', 0) + 1
         && (assignedTogether() || reconciledTogether());
 
@@ -202,12 +228,14 @@ service cloud.firestore {
           return data.keys().hasOnly(['consolidatorId','consolidatorName','supplierId','supplierName',
             'assignedAt','status','receiptIds','amountIssued','issuedByName','issuedRecordedBy',
             'acknowledgmentReceiptNo','issuedAt','amountReturned','reconciledByName',
-            'reconciledRecordedBy','reconciledAt'])
+            'reconciledRecordedBy','reconciledAt','reconciledReceiptIds'])
             && data.consolidatorId is string && data.consolidatorName is string
             && data.supplierId is string && data.supplierName is string
             && data.assignedAt is timestamp && data.status in ['assigned','issued','reconciled']
             && data.get('receiptIds', []) is list
-            && data.get('receiptIds', []).toSet().size() == data.get('receiptIds', []).size();
+            && data.get('receiptIds', []).toSet().size() == data.get('receiptIds', []).size()
+            && (data.get('reconciledReceiptIds', null) == null
+              || data.reconciledReceiptIds is list);
         }
         function parentBefore() {
           return get(/databases/$(database)/documents/requisitions/$(id)).data;
@@ -242,11 +270,12 @@ service cloud.firestore {
             && request.resource.data.receiptIds.hasAll(resource.data.get('receiptIds', [])))
           || (resource.data.status == 'issued' && request.resource.data.status == 'reconciled'
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-              'status','amountReturned','reconciledByName','reconciledRecordedBy','reconciledAt'])
+              'status','amountReturned','reconciledByName','reconciledRecordedBy','reconciledAt','reconciledReceiptIds'])
             && parentBefore().status == 'purchased'
             && parentAfter().lastAssignmentId == assignmentId
             && parentAfter().revision == parentBefore().revision + 1
             && request.resource.data.get('receiptIds', []).size() > 0
+            && request.resource.data.reconciledReceiptIds == resource.data.receiptIds
             && firstMovementPresent()
             && request.resource.data.amountReturned is int && request.resource.data.amountReturned >= 0
             && request.resource.data.reconciledByName is string && request.resource.data.reconciledByName.matches('.*[^\\s].*')
@@ -386,8 +415,8 @@ service cloud.firestore {
       }
       allow read: if isStaff();
       allow create: if isStaff() && (
-        (validMovement(request.resource.data)
-          && request.resource.data.get('receiptPath', null) == null
+        (request.resource.data.get('receiptPath', null) == null
+          && validMovement(request.resource.data)
           && !('purchaseTotal' in request.resource.data)
           && exists(itemPath(request.resource.data.itemId))
           && get(itemPath(request.resource.data.itemId)).data.name == request.resource.data.itemName
@@ -398,8 +427,21 @@ service cloud.firestore {
         || validPurchaseMovement(request.resource.data));
     }
 
+    function validActivityLog(data) {
+      return data.keys().hasAll(['userId', 'action', 'entityType', 'description', 'createdAt'])
+        && data.keys().hasOnly(['action', 'userId', 'entityType', 'entityId', 'createdAt', 'description', 'oldValues', 'newValues'])
+        && data.userId is string && isOwner(data.userId)
+        && data.action is string && data.action.size() > 0 && data.action.size() <= 60
+        && data.entityType is string && data.entityType.size() > 0 && data.entityType.size() <= 60
+        && (!('entityId' in data) || data.entityId == null || (data.entityId is string && data.entityId.size() <= 128))
+        && data.description is string && data.description.size() > 0 && data.description.size() <= 500
+        && data.createdAt is timestamp
+        && (!('oldValues' in data) || data.oldValues == null || (data.oldValues is map && data.oldValues.size() <= 30))
+        && (!('newValues' in data) || data.newValues == null || (data.newValues is map && data.newValues.size() <= 30));
+    }
+
     match /activityLogs/{entry} {
-      allow read: if isStaff();
+      allow read: if isStaff() && isOwner(resource.data.userId);
       function validReqLog(data) {
         let header = getAfter(/databases/$(database)/documents/requisitions/$(data.entityId)).data;
         return data.userId == request.auth.uid && data.createdAt is timestamp
@@ -427,14 +469,40 @@ service cloud.firestore {
             || (action == 'reconcile' && before.status == 'purchased'
               && after.status in ['purchased','reconciled']));
       }
-      allow create: if isStaff() && (request.resource.data.get('entityType','') != 'requisition'
-        || validReqLog(request.resource.data));
+      allow create: if isStaff() && validActivityLog(request.resource.data)
+        && (request.resource.data.get('entityType','') != 'requisition'
+          || validReqLog(request.resource.data));
+      allow update, delete: if false;
+    }
+
+    function validAlert(data) {
+      return data.keys().hasAll(['userId', 'type', 'title', 'message', 'isRead', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'type', 'title', 'message', 'targetType', 'targetId', 'isRead', 'createdAt'])
+        && data.userId is string && data.userId.size() > 0 && data.userId.size() <= 128
+        && data.type in ['requisition', 'low_stock', 'fermentation', 'quality', 'system']
+        && data.title is string && data.title.size() > 0 && data.title.size() <= 160
+        && data.message is string && data.message.size() > 0 && data.message.size() <= 500
+        && (!('targetType' in data) || data.targetType == null || (data.targetType is string && data.targetType.size() <= 60))
+        && (!('targetId' in data) || data.targetId == null || (data.targetId is string && data.targetId.size() <= 128))
+        && data.isRead is bool
+        && data.createdAt is timestamp;
+    }
+
+    match /alerts/{alertId} {
+      allow read: if isStaff() && isOwner(resource.data.userId);
+      allow create: if isStaff() && validAlert(request.resource.data)
+        && request.resource.data.isRead == false
+        && exists(/databases/$(database)/documents/users/$(request.resource.data.userId));
+      allow update: if isStaff() && isOwner(resource.data.userId)
+        && validAlert(request.resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isRead']);
+      allow delete: if isStaff() && isOwner(resource.data.userId);
     }
 
     // Firestore grants access if any matching rule allows it.
     // Exclude the protected collections and everything beneath them.
     match /{collection}/{document=**} {
-      allow read, write: if !(collection in ['users', 'settings', 'usernames', 'activityLogs', 'deviceCodes', 'requisitions', 'scans', 'stockMovements', 'inventoryItems', 'fermentationBatches'])
+      allow read, write: if !(collection in ['users', 'settings', 'usernames', 'activityLogs', 'alerts', 'deviceCodes', 'requisitions', 'scans', 'stockMovements', 'inventoryItems', 'fermentationBatches'])
                          && isStaff();
     }
   }

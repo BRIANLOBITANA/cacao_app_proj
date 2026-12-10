@@ -57,14 +57,6 @@ class SuppliersRepository {
     );
   }
 
-  void ensureWalkInInBatch(WriteBatch batch, Supplier supplier) {
-    if (supplier.id != 'walkin') return;
-    batch.set(_firestore.collection('suppliers').doc('walkin'), {
-      'name': supplier.name,
-      'isRegular': false,
-    }, SetOptions(merge: true));
-  }
-
   CollectionReference<Supplier> get suppliers => _firestore
       .collection('suppliers')
       .withConverter<Supplier>(
@@ -95,7 +87,13 @@ class SuppliersRepository {
       final snapshot = await ref.get().timeout(const Duration(seconds: 4));
       if (snapshot.exists) return;
       await ref
-          .set(const Supplier(id: walkInId, name: 'Walk-in', isRegular: false).toFirestore())
+          .set(
+            const Supplier(
+              id: walkInId,
+              name: 'Walk-in',
+              isRegular: false,
+            ).toFirestore(),
+          )
           .timeout(const Duration(seconds: 4));
     } catch (_) {
       // Best effort: the form still works with the suppliers that exist.

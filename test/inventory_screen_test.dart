@@ -1,4 +1,6 @@
 import 'package:cacao_app_prototype/features/inventory/presentation/inventory_screen.dart';
+import 'package:cacao_app_prototype/core/staff_session.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:cacao_app_prototype/models/firestore_enums.dart';
 import 'package:cacao_app_prototype/models/inventory_item.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -12,7 +14,11 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    await tester.pumpWidget(const MaterialApp(home: InventoryScreen()));
+    await tester.pumpWidget(ProviderScope(
+      overrides: [staffProvider.overrideWith((_) => Stream.value(null))],
+      child: const MaterialApp(home: InventoryScreen()),
+    ));
+    await tester.pump();
     expect(find.text('Stock'), findsOneWidget);
     expect(find.text('Settings'), findsOneWidget);
     expect(find.byType(Divider), findsNWidgets(3));

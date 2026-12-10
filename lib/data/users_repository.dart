@@ -5,11 +5,14 @@ import '../models/app_setting.dart';
 import '../models/app_user.dart';
 import '../models/firestore_enums.dart';
 import '../models/username_entry.dart';
+import 'activity_log_service.dart';
 
 class UsersRepository {
   const UsersRepository(this._firestore);
 
   final FirebaseFirestore _firestore;
+
+  static const int maxAvatarBase64Length = 250000;
 
   CollectionReference<AppUser> get users => _firestore
       .collection('users')
@@ -31,6 +34,70 @@ class UsersRepository {
       .limit(limit)
       .snapshots()
       .map((snapshot) => snapshot.docs.map((doc) => doc.data()).toList());
+
+  Future<void> updateProfile({
+    required String uid,
+    required String name,
+    String? coOpName,
+    String? phone,
+    String? avatarBase64,
+    bool clearAvatar = false,
+    NotificationPreferences? notificationPreferences,
+  }) async {
+    final trimmedName = name.trim();
+    if (trimmedName.isEmpty || trimmedName.length > 120) {
+      throw ArgumentError('Name must be between 1 and 120 characters.');
+    }
+    final trimmedPhone = phone?.trim();
+    final trimmedCoOpName = coOpName?.trim();
+    if (trimmedCoOpName != null && trimmedCoOpName.length > 120) {
+      throw ArgumentError('Co-op name must be 120 characters or fewer.');
+    }
+    if (trimmedPhone != null && trimmedPhone.length > 30) {
+      throw ArgumentError('Phone number must be 30 characters or fewer.');
+    }
+    if (avatarBase64 != null && avatarBase64.length > maxAvatarBase64Length) {
+      throw ArgumentError('Avatar image is too large.');
+    }
+
+    final updates = <String, dynamic>{
+      'name': trimmedName,
+      if (trimmedCoOpName != null)
+        'coOpName': trimmedCoOpName.isEmpty
+            ? FieldValue.delete()
+            : trimmedCoOpName,
+      'phone': (trimmedPhone == null || trimmedPhone.isEmpty)
+          ? FieldValue.delete()
+          : trimmedPhone,
+      'notificationPreferences': ?notificationPreferences?.toMap(),
+    };
+    if (clearAvatar) {
+      updates['avatarBase64'] = FieldValue.delete();
+    } else if (avatarBase64 != null) {
+      updates['avatarBase64'] = avatarBase64;
+    }
+
+    final batch = _firestore.batch();
+    batch.update(_firestore.collection('users').doc(uid), updates);
+    ActivityLogService(_firestore).addToBatch(
+      batch,
+      userId: uid,
+      action: 'update',
+      entityType: 'user',
+      entityId: uid,
+      description: 'Updated profile details.',
+    );
+    await batch.commit();
+  }
+
+  Future<void> updateNotificationPreferences({
+    required String uid,
+    required NotificationPreferences preferences,
+  }) async {
+    await _firestore.collection('users').doc(uid).update({
+      'notificationPreferences': preferences.toMap(),
+    });
+  }
 
   CollectionReference<UsernameEntry> get usernames => _firestore
       .collection('usernames')
@@ -64,21 +131,17 @@ class UsersRepository {
       .snapshots()
       .map((snapshot) => snapshot.docs.map((doc) => doc.data()).toList());
 
-  CollectionReference<ActivityLog> get activityLogs => _firestore
-      .collection('activityLogs')
-      .withConverter<ActivityLog>(
-        fromFirestore: ActivityLog.fromFirestore,
-        toFirestore: (value, _) => value.toFirestore(),
-      );
+  CollectionReference<ActivityLog> get activityLogs =>
+      ActivityLogService(_firestore).collection;
 
   Future<ActivityLog?> getActivityLog(String activityLogId) async {
     final snapshot = await activityLogs.doc(activityLogId).get();
     return snapshot.data();
   }
 
-  Stream<List<ActivityLog>> watchActivityLogs({int limit = 50}) => activityLogs
-      .orderBy('createdAt', descending: true)
-      .limit(limit)
-      .snapshots()
-      .map((snapshot) => snapshot.docs.map((doc) => doc.data()).toList());
+  Stream<List<ActivityLog>> watchActivityLogs({
+    required String userId,
+    int limit = 50,
+  }) =>
+      ActivityLogService(_firestore).watchRecent(userId: userId, limit: limit);
 }

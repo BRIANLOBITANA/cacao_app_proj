@@ -635,6 +635,10 @@ class InventoryRepository {
 
   Future<void> startBatch({
     required String userId,
+    required String supplier,
+    required String purchaseRef,
+    required String boxNumber,
+    required int purchaseWeightG,
     required int wetWeightG,
     required int durationHours,
     required String batchCode,
@@ -642,7 +646,10 @@ class InventoryRepository {
     Future<void> Function(String id, DateTime endsAt)? scheduleNotification,
     Future<void> Function(String id)? cancelNotification,
   }) async {
-    if (wetWeightG <= 0 || durationHours <= 0) {
+    final invalidDetails = [supplier, purchaseRef, boxNumber]
+        .any((value) => value.trim().isEmpty || value.trim().length > 120);
+    if (invalidDetails || purchaseWeightG <= 0 || wetWeightG <= 0 ||
+        durationHours <= 0) {
       throw ArgumentError('Enter positive values.');
     }
     final now = startedAt;
@@ -654,6 +661,11 @@ class InventoryRepository {
       FermentationBatch(
         id: reference.id,
         userId: userId,
+        supplier: supplier.trim(),
+        purchaseRef: purchaseRef.trim(),
+        boxNumber: boxNumber.trim(),
+        purchaseWeightG: purchaseWeightG,
+        varianceG: wetWeightG - purchaseWeightG,
         wetWeightG: wetWeightG,
         startedAt: createdAt,
         durationHours: durationHours,

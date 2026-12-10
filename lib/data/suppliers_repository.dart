@@ -90,7 +90,7 @@ class SuppliersRepository {
           .set(
             const Supplier(
               id: walkInId,
-              name: 'Walk-in',
+              name: 'Non-regular supplier',
               isRegular: false,
             ).toFirestore(),
           )

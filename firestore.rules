@@ -1,3 +1,11 @@
+// InventoryItem stores name, category, variant, optional sizeG, unit,
+// quantityOnHand, reorderLevel and optional lastMovementId.
+// StockMovement stores itemId, itemName, userId, type, quantity, reason,
+// optional receiptPath and createdAt. FermentationBatch stores the existing
+// timing, weight, status and optional completion fields in the Dart model.
+// forecasts/{YYYY-MM} stores supply in nonnegative integer grams, a
+// calculated/manual source, and a server-generated timestamp. Demand, season,
+// actual supply, and manual adjustment details may be absent or null.
 rules_version = '2';
 
 service cloud.firestore {
@@ -59,9 +67,18 @@ service cloud.firestore {
         && (!('receiptPath' in data) || data.receiptPath == null || (data.receiptPath is string && data.receiptPath.size() <= 250))
         && (!('purchaseTotal' in data) || (data.purchaseTotal is int && data.purchaseTotal >= data.quantity));
     }
+    function receivingLabel(value) {
+      return value is string && value.size() > 0 && value.size() <= 120;
+    }
+    function validReceiving(data) {
+      return receivingLabel(data.supplier) && receivingLabel(data.purchaseRef)
+        && receivingLabel(data.boxNumber) && data.purchaseWeightG is int
+        && data.purchaseWeightG > 0 && data.varianceG is int
+        && data.varianceG == data.wetWeightG - data.purchaseWeightG;
+    }
     function validBatch(data) {
       return data.keys().hasAll(['userId', 'wetWeightG', 'startedAt', 'durationHours', 'endsAt', 'status'])
-        && data.keys().hasOnly(['userId', 'wetWeightG', 'startedAt', 'durationHours', 'endsAt', 'status', 'finalWeightG', 'completedAt', 'stockMovementId', 'batchCode', 'isDemo'])
+        && data.keys().hasOnly(['userId', 'wetWeightG', 'startedAt', 'durationHours', 'endsAt', 'status', 'finalWeightG', 'completedAt', 'stockMovementId', 'supplier', 'purchaseRef', 'boxNumber', 'purchaseWeightG', 'varianceG', 'batchCode', 'isDemo'])
         && data.get('isDemo', false) is bool
         && (!('batchCode' in data) || (data.batchCode is string && data.batchCode.matches('^FB-[0-9]{6}-[A-Z][1-9][0-9]*$')))
         && data.userId is string && data.userId.size() > 0 && data.userId.size() <= 128
@@ -71,7 +88,55 @@ service cloud.firestore {
         && data.status in ['fermenting', 'done']
         && (!('finalWeightG' in data) || data.finalWeightG == null || (data.finalWeightG is int && data.finalWeightG > 0))
         && (!('completedAt' in data) || data.completedAt == null || data.completedAt is timestamp)
-        && (!('stockMovementId' in data) || data.stockMovementId == null || (data.stockMovementId is string && data.stockMovementId.size() <= 128));
+        && (!('stockMovementId' in data) || data.stockMovementId == null || (data.stockMovementId is string && data.stockMovementId.size() <= 128))
+        && (!('supplier' in data) || validReceiving(data));
+    }
+    function validForecastGrams(value) {
+      return value is int && value >= 0;
+    }
+    function validForecastMonth(month) {
+      return month.matches('^[0-9]{4}-(0[1-9]|1[0-2])$')
+        && !month.matches('^0000-.*$');
+    }
+    function validForecast(data) {
+      let baseline = data.get('calculatedSupplyG', null);
+      let demand = data.get('expectedDemandG', null);
+      let actual = data.get('actualSupplyG', null);
+      return validForecastGrams(data.predictedSupplyG)
+        && data.source in ['calculated', 'manual']
+        && data.generatedAt is timestamp
+        && (baseline == null || validForecastGrams(baseline))
+        && (demand == null || validForecastGrams(demand))
+        && (actual == null || validForecastGrams(actual))
+        && data.get('seasonType', null) in [null, 'lean', 'normal', 'peak'];
+    }
+    function validCalculatedForecastCreate(data) {
+      return data.keys().hasOnly(['calculatedSupplyG', 'predictedSupplyG', 'source',
+          'generatedAt', 'expectedDemandG', 'seasonType'])
+        && data.source == 'calculated'
+        && data.get('calculatedSupplyG', null) == data.predictedSupplyG
+        && data.generatedAt == request.time
+        && data.get('expectedDemandG', null) == null
+        && data.get('seasonType', null) == null;
+    }
+    function validForecastRecalculation(before, after) {
+      let changed = after.diff(before).affectedKeys();
+      return before.source == after.source
+        && validForecastGrams(after.get('calculatedSupplyG', null))
+        && ((after.source == 'calculated'
+            && changed.hasOnly(['calculatedSupplyG', 'predictedSupplyG'])
+            && after.predictedSupplyG == after.calculatedSupplyG)
+          || (after.source == 'manual' && changed.hasOnly(['calculatedSupplyG'])));
+    }
+    function validManualForecastOverride(before, after) {
+      let note = after.get('adjustmentNote', null);
+      let adjustedBy = after.get('adjustedBy', null);
+      return before.source in ['calculated', 'manual']
+        && after.source == 'manual'
+        && after.diff(before).affectedKeys().hasOnly([
+          'predictedSupplyG', 'source', 'adjustedBy', 'adjustmentNote'])
+        && adjustedBy is string && adjustedBy.size() <= 128 && isOwner(adjustedBy)
+        && (note == null || (note is string && note.size() <= 250));
     }
     function validCount(data, id) {
       let difference = data.countedQuantity - data.systemQuantity;
@@ -485,6 +550,7 @@ service cloud.firestore {
       allow read: if isStaff();
       allow delete: if isAdmin() && resource.data.get('isDemo', false) == true;
       allow create: if isStaff() && validBatch(request.resource.data)
+        && (!('supplier' in request.resource.data) || validReceiving(request.resource.data))
         && ('batchCode' in request.resource.data)
         && isOwner(request.resource.data.userId) && request.resource.data.status == 'fermenting'
         && request.resource.data.finalWeightG == null && request.resource.data.stockMovementId == null;
@@ -653,10 +719,20 @@ service cloud.firestore {
       allow delete: if isStaff() && isOwner(resource.data.userId);
     }
 
+    match /forecasts/{month} {
+      allow read: if isStaff();
+      allow create: if isStaff() && validForecastMonth(month)
+        && validForecast(request.resource.data)
+        && validCalculatedForecastCreate(request.resource.data);
+      allow update: if isStaff() && validForecastMonth(month)
+        && validForecast(request.resource.data)
+        && (validForecastRecalculation(resource.data, request.resource.data)
+          || (isAdmin() && validManualForecastOverride(resource.data, request.resource.data)));
+    }
     // Firestore grants access if any matching rule allows it.
     // Exclude the protected collections and everything beneath them.
     match /{collection}/{document=**} {
-      allow read, write: if !(collection in ['users', 'settings', 'usernames', 'activityLogs', 'alerts', 'deviceCodes', 'requisitions', 'scans', 'stockMovements', 'inventoryItems', 'fermentationBatches', 'stockCounts', 'productionRuns', 'dryingRuns'])
+      allow read, write: if !(collection in ['users', 'settings', 'usernames', 'activityLogs', 'alerts', 'deviceCodes', 'requisitions', 'scans', 'stockMovements', 'inventoryItems', 'fermentationBatches', 'stockCounts', 'productionRuns', 'dryingRuns', 'forecasts'])
                          && isStaff();
     }
   }

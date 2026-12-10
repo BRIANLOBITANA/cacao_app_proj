@@ -8,11 +8,13 @@ class InventoryQuantityField extends StatelessWidget {
     required this.label,
     required this.unit,
     this.onChanged,
+    this.decimalPlaces = 1,
   });
   final TextEditingController controller;
   final String label;
   final String unit;
   final ValueChanged<String>? onChanged;
+  final int decimalPlaces;
 
   @override
   Widget build(BuildContext context) => TextField(
@@ -21,9 +23,14 @@ class InventoryQuantityField extends StatelessWidget {
     keyboardType: TextInputType.numberWithOptions(decimal: unit == 'kg'),
     inputFormatters: [
       FilteringTextInputFormatter.allow(
-        unit == 'kg' ? RegExp(r'^\d*(?:[.]\d?)?$') : RegExp(r'^\d*$'),
+        unit == 'kg'
+            ? RegExp('^\\d*(?:[.]\\d{0,$decimalPlaces})?\$')
+            : RegExp(r'^\d*$'),
       ),
     ],
-    decoration: InputDecoration(labelText: label, suffixText: unit),
+    decoration: InputDecoration(
+      labelText: label,
+      suffixText: label.endsWith('(kg)') ? null : unit,
+    ),
   );
 }

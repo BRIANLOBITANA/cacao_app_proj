@@ -1,22 +1,42 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/app_services.dart';
+import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_spacing.dart';
+import '../../../core/widgets/status_badge.dart';
 import '../../../core/weights.dart';
-import '../../../core/widgets/grade_chip.dart';
 import '../../../data/quality_repository.dart';
+import '../../../data/suppliers_repository.dart';
+import '../../../models/firestore_enums.dart';
 import '../../../models/supplier.dart';
 import 'new_inspection_screen.dart';
+import 'supplier_contacts.dart';
 
-/// Supplier Quality screen: suppliers with their current grade and the most
-/// recent inspections. Data comes from the repositories, never from Firestore
-/// directly.
-class SuppliersScreen extends StatelessWidget {
-  const SuppliersScreen({super.key});
+class SuppliersScreen extends StatefulWidget {
+  const SuppliersScreen({super.key, this.suppliers});
 
-  void _openNewInspection(BuildContext context, {String? supplierId}) {
-    Navigator.of(context).push(
-      MaterialPageRoute(
+  /// Optional stream keeps the screen easy to exercise in widget tests.
+  final Stream<List<Supplier>>? suppliers;
+
+  @override
+  State<SuppliersScreen> createState() => _SuppliersScreenState();
+}
+
+class _SuppliersScreenState extends State<SuppliersScreen> {
+  late final repository = SuppliersRepository(FirebaseFirestore.instance);
+  late final savedSuppliers = repository.watchSuppliers();
+
+  void _openInspection(AppServices? services, {String? supplierId}) {
+    if (services == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Supplier grading is unavailable.')),
+      );
+      return;
+    }
+    Navigator.push(
+      context,
+      MaterialPageRoute<void>(
         builder: (_) => NewInspectionScreen(initialSupplierId: supplierId),
       ),
     );
@@ -25,99 +45,82 @@ class SuppliersScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final services = AppScope.maybeOf(context);
-
     return Scaffold(
-      appBar: AppBar(title: const Text('Supplier Quality')),
+      backgroundColor: AppColors.background,
+      appBar: AppBar(
+        title: const Text('Supplier Quality'),
+        actions: [
+          IconButton(
+            tooltip: 'Supplier contacts',
+            icon: const Icon(Icons.contacts_outlined),
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute<void>(
+                builder: (_) => SupplierContacts(repository),
+              ),
+            ),
+          ),
+        ],
+      ),
       floatingActionButton: services == null
           ? null
           : FloatingActionButton.extended(
-              onPressed: () => _openNewInspection(context),
-              icon: const Icon(Icons.fact_check_rounded),
-              label: const Text('New inspection'),
+              onPressed: () => _openInspection(services),
+              icon: const Icon(Icons.fact_check_outlined),
+              label: const Text('Record inspection'),
             ),
-      body: services == null
-          ? const _Notice('Firebase is not available on this platform.')
-          : ListView(
-              padding: const EdgeInsets.fromLTRB(
-                AppSpacing.screenHorizontal,
-                AppSpacing.lg,
-                AppSpacing.screenHorizontal,
-                96,
+      body: StreamBuilder<List<Supplier>>(
+        stream: widget.suppliers ?? savedSuppliers,
+        builder: (context, snapshot) {
+          if (snapshot.hasError) {
+            return const Center(child: Text('Could not load suppliers.'));
+          }
+          if (!snapshot.hasData) {
+            return const Center(child: CircularProgressIndicator());
+          }
+
+          final suppliers = snapshot.requireData
+              .where((supplier) => supplier.id != SuppliersRepository.walkInId)
+              .toList();
+          if (suppliers.isEmpty) {
+            return const Center(
+              child: Text('Add your first supplier in Supplier contacts.'),
+            );
+          }
+
+          return ListView(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 100),
+            children: [
+              Text(
+                'Tap a supplier to enter an inspection and calculate its grade.',
+                style: Theme.of(context).textTheme.bodyMedium,
               ),
-              children: [
-                _SupplierList(
-                  stream: services.suppliers.watchSuppliers(),
-                  onTap: (supplier) =>
-                      _openNewInspection(context, supplierId: supplier.id),
+              const SizedBox(height: 12),
+              for (final supplier in suppliers) ...[
+                _SupplierCard(
+                  supplier: supplier,
+                  onTap: () => _openInspection(
+                    services,
+                    supplierId: supplier.id,
+                  ),
                 ),
-                const SizedBox(height: AppSpacing.xl),
+                const SizedBox(height: 10),
+              ],
+              if (services != null) ...[
+                const SizedBox(height: 12),
                 Text(
                   'Recent inspections',
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
-                const SizedBox(height: AppSpacing.md),
+                const SizedBox(height: 8),
                 _RecentInspections(
                   stream: services.quality.watchRecentInspectionEntries(),
                 ),
               ],
-            ),
-    );
-  }
-}
-
-class _Notice extends StatelessWidget {
-  const _Notice(this.message);
-
-  final String message;
-
-  @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(AppSpacing.xl),
-        child: Text(
-          message,
-          style: Theme.of(context).textTheme.bodyMedium,
-          textAlign: TextAlign.center,
-        ),
-      ),
-    );
-  }
-}
-
-class _SupplierList extends StatelessWidget {
-  const _SupplierList({required this.stream, required this.onTap});
-
-  final Stream<List<Supplier>> stream;
-  final ValueChanged<Supplier> onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return StreamBuilder<List<Supplier>>(
-      stream: stream,
-      builder: (context, snapshot) {
-        if (snapshot.hasError) {
-          return const _Notice('Could not load suppliers.');
-        }
-        final suppliers = snapshot.data;
-        if (suppliers == null) {
-          return const Padding(
-            padding: EdgeInsets.all(AppSpacing.xl),
-            child: Center(child: CircularProgressIndicator()),
-          );
-        }
-        if (suppliers.isEmpty) {
-          return const _Notice('No suppliers yet.');
-        }
-        return Column(
-          children: [
-            for (final supplier in suppliers) ...[
-              _SupplierCard(supplier: supplier, onTap: () => onTap(supplier)),
-              const SizedBox(height: AppSpacing.md),
             ],
-          ],
-        );
-      },
+          );
+        },
+      ),
     );
   }
 }
@@ -130,7 +133,14 @@ class _SupplierCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final grade = supplier.currentGrade;
+    final gradeType = switch (grade) {
+      SupplierGrade.a => StatusType.optimal,
+      SupplierGrade.b => StatusType.attention,
+      SupplierGrade.c || SupplierGrade.d => StatusType.alert,
+      null => StatusType.neutral,
+    };
+
     return Card(
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -139,26 +149,41 @@ class _SupplierCard extends StatelessWidget {
           padding: const EdgeInsets.all(AppSpacing.lg),
           child: Row(
             children: [
+              const CircleAvatar(
+                child: Icon(Icons.agriculture_outlined),
+              ),
+              const SizedBox(width: AppSpacing.md),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
                       supplier.name,
-                      style: theme.textTheme.titleMedium,
+                      style: Theme.of(context).textTheme.titleMedium,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
                     const SizedBox(height: AppSpacing.xs),
                     Text(
-                      supplier.isRegular ? 'Regular supplier' : 'Not regular',
-                      style: theme.textTheme.bodySmall,
+                      [
+                        supplier.isRegular
+                            ? 'Regular supplier'
+                            : 'Non-regular supplier',
+                        ?supplier.address,
+                        ?supplier.phone,
+                      ].join(' Â· '),
+                      style: Theme.of(context).textTheme.bodySmall,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ],
                 ),
               ),
-              const SizedBox(width: AppSpacing.md),
-              GradeChip(grade: supplier.currentGrade),
+              const SizedBox(width: AppSpacing.sm),
+              StatusBadge(
+                label: grade == null ? 'Not yet graded' : 'Grade ${grade.wireValue}',
+                type: gradeType,
+              ),
             ],
           ),
         ),
@@ -173,88 +198,46 @@ class _RecentInspections extends StatelessWidget {
   final Stream<List<InspectionEntry>> stream;
 
   @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return StreamBuilder<List<InspectionEntry>>(
-      stream: stream,
-      builder: (context, snapshot) {
-        if (snapshot.hasError) {
-          return const _Notice('Could not load inspections.');
-        }
-        final entries = snapshot.data;
-        if (entries == null) {
-          return const Padding(
-            padding: EdgeInsets.all(AppSpacing.xl),
-            child: Center(child: CircularProgressIndicator()),
-          );
-        }
-        if (entries.isEmpty) {
-          return const _Notice('No inspections recorded yet.');
-        }
-        return Column(
-          children: [
-            for (final entry in entries) ...[
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(AppSpacing.lg),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              entry.inspection.supplierName,
-                              style: theme.textTheme.titleMedium,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            const SizedBox(height: AppSpacing.xs),
-                            Text(
-                              '${_date(entry)} · '
-                              '${formatKg(entry.inspection.defectiveWeightG)} of '
-                              '${formatKg(entry.inspection.totalWeightG)} kg · '
-                              '${formatDefectPercent(entry.inspection.defectiveWeightG, entry.inspection.totalWeightG)}',
-                              style: theme.textTheme.bodySmall,
-                            ),
-                            if (entry.pendingSync) ...[
-                              const SizedBox(height: AppSpacing.xs),
-                              Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(
-                                    Icons.sync_rounded,
-                                    size: AppSpacing.lg,
-                                    color: theme.colorScheme.primary,
-                                  ),
-                                  const SizedBox(width: AppSpacing.xs),
-                                  Text(
-                                    'Pending sync',
-                                    style: theme.textTheme.bodySmall,
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: AppSpacing.md),
-                      GradeChip(grade: entry.inspection.grade),
-                    ],
-                  ),
+  Widget build(BuildContext context) => StreamBuilder<List<InspectionEntry>>(
+    stream: stream,
+    builder: (context, snapshot) {
+      if (snapshot.hasError) {
+        return const Text('Could not load recent inspections.');
+      }
+      final entries = snapshot.data;
+      if (entries == null) {
+        return const Center(child: CircularProgressIndicator());
+      }
+      if (entries.isEmpty) return const Text('No inspections recorded yet.');
+      return Column(
+        children: [
+          for (final entry in entries)
+            Card(
+              child: ListTile(
+                title: Text(entry.inspection.supplierName),
+                subtitle: Text(
+                  '${_formatDate(entry.inspection.inspectedAt.toDate())} Â· '
+                  '${formatKg(entry.inspection.defectiveWeightG)} of '
+                  '${formatKg(entry.inspection.totalWeightG)} kg defective '
+                  '(${formatDefectPercent(entry.inspection.defectiveWeightG, entry.inspection.totalWeightG)})'
+                  '${entry.pendingSync ? ' Â· Pending sync' : ''}',
+                ),
+                trailing: StatusBadge(
+                  label: 'Grade ${entry.inspection.grade.wireValue}',
+                  type: entry.inspection.grade == SupplierGrade.a
+                      ? StatusType.optimal
+                      : entry.inspection.grade == SupplierGrade.b
+                      ? StatusType.attention
+                      : StatusType.alert,
                 ),
               ),
-              const SizedBox(height: AppSpacing.sm),
-            ],
-          ],
-        );
-      },
-    );
-  }
-
-  static String _date(InspectionEntry entry) {
-    final date = entry.inspection.inspectedAt.toDate();
-    return '${date.year}-${date.month.toString().padLeft(2, '0')}-'
-        '${date.day.toString().padLeft(2, '0')}';
-  }
+            ),
+        ],
+      );
+    },
+  );
 }
+
+String _formatDate(DateTime date) =>
+    '${date.year}-${date.month.toString().padLeft(2, '0')}-'
+    '${date.day.toString().padLeft(2, '0')}';

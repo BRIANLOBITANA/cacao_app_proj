@@ -10,8 +10,8 @@ class Forecast {
     required this.source,
     this.adjustedBy,
     this.adjustmentNote,
-    required this.expectedDemandG,
-    required this.seasonType,
+    this.expectedDemandG,
+    this.seasonType,
     required this.generatedAt,
     this.actualSupplyG,
   });
@@ -22,8 +22,8 @@ class Forecast {
   final ForecastSource source;
   final String? adjustedBy;
   final String? adjustmentNote;
-  final int expectedDemandG;
-  final SeasonType seasonType;
+  final int? expectedDemandG;
+  final SeasonType? seasonType;
   final Timestamp generatedAt;
   final int? actualSupplyG;
 
@@ -32,6 +32,7 @@ class Forecast {
     SnapshotOptions? options,
   ]) {
     final data = snapshot.data()!;
+    final season = data['seasonType'] as String?;
     return Forecast(
       periodMonth: snapshot.id,
       calculatedSupplyG: data['calculatedSupplyG'] as int?,
@@ -39,8 +40,8 @@ class Forecast {
       source: ForecastSource.values.byWireValue(data['source'] as String),
       adjustedBy: data['adjustedBy'] as String?,
       adjustmentNote: data['adjustmentNote'] as String?,
-      expectedDemandG: data['expectedDemandG'] as int,
-      seasonType: SeasonType.values.byWireValue(data['seasonType'] as String),
+      expectedDemandG: data['expectedDemandG'] as int?,
+      seasonType: season == null ? null : SeasonType.values.byWireValue(season),
       generatedAt: data['generatedAt'] as Timestamp,
       actualSupplyG: data['actualSupplyG'] as int?,
     );
@@ -53,7 +54,7 @@ class Forecast {
     'adjustedBy': adjustedBy,
     'adjustmentNote': adjustmentNote,
     'expectedDemandG': expectedDemandG,
-    'seasonType': seasonType.wireValue,
+    'seasonType': seasonType?.wireValue,
     'generatedAt': generatedAt,
     'actualSupplyG': actualSupplyG,
   };

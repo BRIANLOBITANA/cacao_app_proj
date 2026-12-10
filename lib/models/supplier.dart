@@ -7,6 +7,7 @@ class Supplier {
     required this.id,
     required this.name,
     this.phone,
+    this.address,
     required this.isRegular,
     this.currentGrade,
   });
@@ -14,6 +15,7 @@ class Supplier {
   final String id;
   final String name;
   final String? phone;
+  final String? address;
   final bool isRegular;
   final SupplierGrade? currentGrade;
 
@@ -24,7 +26,8 @@ class Supplier {
     final data = snapshot.data()!;
     return Supplier(
       id: snapshot.id,
-      name: data['name'] as String,
+      name: data['name'] == 'Walk-in' ? 'Non-regular supplier' : data['name'] as String,
+      address: data['address'] as String?,
       phone: data['phone'] as String?,
       isRegular: data['isRegular'] as bool,
       currentGrade: data['currentGrade'] == null
@@ -36,6 +39,7 @@ class Supplier {
   Map<String, dynamic> toFirestore() => {
     'name': name,
     'phone': phone,
+    if (address != null) 'address': address,
     'isRegular': isRegular,
     'currentGrade': currentGrade?.wireValue,
   };

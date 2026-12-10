@@ -1354,15 +1354,23 @@ class _ScanScreenState extends State<ScanScreen> {
   );
 }
 
+String weightComparison(int variance) {
+  if (variance == 0) return 'Weights match';
+  final kind = variance < 0 ? 'Shortage' : 'Excess';
+  return '$kind: ${quantity(variance.abs(), InventoryUnit.g)}';
+}
+
 class BatchScreen extends StatefulWidget {
   const BatchScreen({
     super.key,
     this.activeOnly = false,
     this.readyOnly = false,
+    this.discrepancies = false,
     this.selectedBatchId,
   });
   final bool activeOnly;
   final bool readyOnly;
+  final bool discrepancies;
   final String? selectedBatchId;
   @override
   State<BatchScreen> createState() => _BatchScreenState();
@@ -1388,12 +1396,32 @@ class _BatchScreenState extends State<BatchScreen> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(widget.activeOnly ? 'Fermenting' : 'Batches')),
-    floatingActionButton: FloatingActionButton.extended(
-      onPressed: () => openInventorySheet(context, const StartBatchScreen()),
-      label: const Text('Start batch'),
-      icon: const Icon(Icons.add),
+    appBar: AppBar(
+      title: Text(
+        widget.discrepancies
+            ? 'Discrepancies'
+            : widget.activeOnly
+            ? 'Fermenting'
+            : 'Batches',
+      ),
+      actions: [
+        if (!widget.discrepancies)
+          IconButton(
+            tooltip: 'Discrepancy reports',
+            icon: const Icon(Icons.report_problem_outlined),
+            onPressed: () =>
+                open(context, const BatchScreen(discrepancies: true)),
+          ),
+      ],
     ),
+    floatingActionButton: widget.discrepancies
+        ? null
+        : FloatingActionButton.extended(
+            onPressed: () =>
+                openInventorySheet(context, const StartBatchScreen()),
+            label: const Text('Start batch'),
+            icon: const Icon(Icons.add),
+          ),
     body: StreamBuilder<List<FermentationBatch>>(
       stream: widget.activeOnly
           ? inventory.watchActiveBatches()
@@ -1436,6 +1464,7 @@ class _BatchScreenState extends State<BatchScreen> {
     bool more,
   ) {
     final batches = source
+        .where((batch) => !widget.discrepancies || (batch.varianceG ?? 0) != 0)
         .where(
           (batch) =>
               !widget.activeOnly ||
@@ -1458,7 +1487,7 @@ class _BatchScreenState extends State<BatchScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Text('No batches yet'),
+            Text(widget.discrepancies ? 'No discrepancies' : 'No batches yet'),
             TextButton(
               onPressed: () =>
                   openInventorySheet(context, const StartBatchScreen()),
@@ -1500,11 +1529,26 @@ class StartBatchScreen extends ConsumerStatefulWidget {
 }
 
 class _StartBatchScreenState extends ConsumerState<StartBatchScreen> {
+  final supplier = TextEditingController();
+  final purchase = TextEditingController();
+  final box = TextEditingController();
+  final expected = TextEditingController();
+  int? grams(String text) {
+    if (!RegExp(r'^\d+(\.\d{1,3})?$').hasMatch(text.trim())) return null;
+    final parts = text.trim().split('.');
+    final fraction = parts.length == 1 ? '000' : parts.last.padRight(3, '0');
+    return int.tryParse('${parts.first}$fraction');
+  }
+
   final weight = TextEditingController();
   final hours = TextEditingController(text: '144');
   bool saving = false;
   @override
   void dispose() {
+    supplier.dispose();
+    purchase.dispose();
+    box.dispose();
+    expected.dispose();
     weight.dispose();
     hours.dispose();
     super.dispose();
@@ -1518,10 +1562,41 @@ class _StartBatchScreenState extends ConsumerState<StartBatchScreen> {
       children: [
         InventoryQuantityField(
           controller: weight,
-          label: 'Wet weight',
+          label: 'Wet weight (kg)',
           unit: 'kg',
+          decimalPlaces: 3,
+          onChanged: (_) => setState(() {}),
         ),
         AppSpacing.smallGap,
+        for (final (controller, label) in [
+          (supplier, 'Supplier'),
+          (purchase, 'Purchase receipt reference'),
+          (box, 'Fermentation box number'),
+        ])
+          TextField(
+            controller: controller,
+            enabled: !saving,
+            maxLength: 120,
+            decoration: InputDecoration(labelText: label),
+          ),
+        for (final (controller, label) in [
+          (expected, 'Weight on purchase receipt (kg)'),
+        ])
+          TextField(
+            controller: controller,
+            enabled: !saving,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: InputDecoration(labelText: label),
+            onChanged: (_) => setState(() {}),
+          ),
+        if (grams(expected.text) case final purchased?)
+          if (grams(weight.text) case final received?)
+            if (purchased > 0 && received > 0)
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: Text(weightComparison(received - purchased)),
+              ),
+        const SizedBox(height: 12),
         Wrap(
           spacing: AppSpacing.small,
           children: [
@@ -1548,12 +1623,25 @@ class _StartBatchScreenState extends ConsumerState<StartBatchScreen> {
           onPressed: saving
               ? null
               : () async {
-                  final grams = oneDecimalKgToGrams(weight.text) ?? 0;
+                  final received = grams(weight.text);
+                  final purchased = grams(expected.text);
                   final duration = int.tryParse(hours.text) ?? 0;
-                  if (grams <= 0 || duration <= 0) {
+                  final missingDetails = [
+                    supplier,
+                    purchase,
+                    box,
+                  ].any((field) => field.text.trim().isEmpty);
+                  if (received == null ||
+                      received <= 0 ||
+                      purchased == null ||
+                      purchased <= 0 ||
+                      duration <= 0 ||
+                      missingDetails) {
                     ScaffoldMessenger.of(context).showSnackBar(
                       const SnackBar(
-                        content: Text('Enter valid weight and duration.'),
+                        content: Text(
+                          'Enter supplier, receipt, box, positive weights and duration.',
+                        ),
                       ),
                     );
                     return;
@@ -1566,7 +1654,11 @@ class _StartBatchScreenState extends ConsumerState<StartBatchScreen> {
                         .next(startedAt: startedAt);
                     await inventory.startBatch(
                       userId: uid,
-                      wetWeightG: grams,
+                      supplier: supplier.text,
+                      purchaseRef: purchase.text,
+                      boxNumber: box.text,
+                      purchaseWeightG: purchased,
+                      wetWeightG: received,
                       durationHours: duration,
                       startedAt: startedAt,
                       batchCode: batchCode,

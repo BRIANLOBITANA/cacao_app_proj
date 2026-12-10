@@ -54,8 +54,22 @@ class InventoryBatchCard extends StatelessWidget {
             ),
             AppSpacing.smallGap,
             Text(
-              '$weight kg · Started ${batch.startedAt.toDate().toLocal().toString().substring(0, 10)}',
+              '$weight kg Â· Started ${batch.startedAt.toDate().toLocal().toString().substring(0, 10)}',
             ),
+            if (batch.supplier != null) ...[
+              Text('${batch.supplier} · Box ${batch.boxNumber ?? '—'}'),
+              Text('Receipt ${batch.purchaseRef ?? '—'}'),
+            ],
+            if (batch.purchaseWeightG != null && batch.varianceG != null) ...[
+              Text(
+                'Receipt weight ${(batch.purchaseWeightG! / 1000).toStringAsFixed(3)} kg',
+              ),
+              Text(
+                batch.varianceG == 0
+                    ? 'Weights match'
+                    : '${batch.varianceG! < 0 ? 'Shortage' : 'Excess'}: ${(batch.varianceG!.abs() / 1000).toStringAsFixed(3)} kg',
+              ),
+            ],
             AppSpacing.smallGap,
             LinearProgressIndicator(value: progress),
             AppSpacing.smallGap,

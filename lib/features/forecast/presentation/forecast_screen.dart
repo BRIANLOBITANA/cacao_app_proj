@@ -1,16 +1,47 @@
 import 'dart:math' as math;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/theme/app_colors.dart';
 import '../../../data/forecasting_repository.dart';
+import '../../../data/users_repository.dart';
+import '../../../models/app_user.dart';
+import '../../../models/firestore_enums.dart';
+import '../../../models/forecast.dart';
 import '../../../models/harvest_record.dart';
 import '../domain/harvest_forecast_calculator.dart';
+import 'edit_prediction_dialog.dart';
 import 'harvest_record_entry_screen.dart';
 
+ForecastingRepository get _repository =>
+    ForecastingRepository(FirebaseFirestore.instance);
+
 Future<List<HarvestRecord>> _loadHarvestHistory() async =>
-    ForecastingRepository(FirebaseFirestore.instance).getHarvestHistory();
+    _repository.getHarvestHistory();
+
+Future<Forecast?> _loadStoredForecast(String month) async =>
+    _repository.getForecast(month);
+
+Future<AppUser?> _loadStaffProfile() async {
+  final uid = FirebaseAuth.instance.currentUser?.uid;
+  if (uid == null) return null;
+  return UsersRepository(FirebaseFirestore.instance).getUser(uid);
+}
+
+Future<ForecastBaselineUpdate> _saveCalculated(String month, int grams) async =>
+    _repository.saveCalculatedForecast(
+      periodMonth: month,
+      calculatedSupplyG: grams,
+    );
+
+Future<void> _saveManual(String month, int grams, String? note) async =>
+    _repository.setManualForecastPrediction(
+      periodMonth: month,
+      predictedSupplyG: grams,
+      adjustmentNote: note,
+    );
 
 Widget _buildRecordEntry(BuildContext context) =>
     const HarvestRecordEntryScreen();
@@ -19,11 +50,20 @@ class ForecastScreen extends StatefulWidget {
   const ForecastScreen({
     super.key,
     this.loadHistory = _loadHarvestHistory,
+    this.loadStoredForecast = _loadStoredForecast,
+    this.loadStaffProfile = _loadStaffProfile,
+    this.saveCalculated = _saveCalculated,
+    this.saveManual = _saveManual,
     this.now = DateTime.now,
     this.recordEntryBuilder = _buildRecordEntry,
   });
 
   final Future<List<HarvestRecord>> Function() loadHistory;
+  final Future<Forecast?> Function(String month) loadStoredForecast;
+  final Future<AppUser?> Function() loadStaffProfile;
+  final Future<ForecastBaselineUpdate> Function(String month, int grams)
+  saveCalculated;
+  final Future<void> Function(String month, int grams, String? note) saveManual;
   final DateTime Function() now;
   final WidgetBuilder recordEntryBuilder;
 
@@ -31,23 +71,55 @@ class ForecastScreen extends StatefulWidget {
   State<ForecastScreen> createState() => _ForecastScreenState();
 }
 
-typedef _Outlook = ({String referenceMonth, List<HarvestForecast> months});
+typedef _Outlook = ({String referenceMonth, List<_OutlookMonth> months});
+
+class _OutlookMonth {
+  const _OutlookMonth(this.calculation, this.stored);
+
+  final HarvestForecast calculation;
+  final Forecast? stored;
+
+  String get periodMonth => calculation.periodMonth;
+  bool get isManual => stored?.source == ForecastSource.manual;
+  int? get effectiveSupplyG =>
+      isManual ? stored!.predictedSupplyG : calculation.calculatedSupplyG;
+}
+
+class _StoredForecastLoadFailure implements Exception {
+  const _StoredForecastLoadFailure();
+}
 
 class _ForecastScreenState extends State<ForecastScreen> {
   late Future<_Outlook> _outlook;
+  late Future<AppUser?> _profile;
+  bool _savingForecast = false;
 
   @override
   void initState() {
     super.initState();
     _outlook = _calculateOutlook();
+    _profile = _readProfile();
   }
 
   @override
   void didUpdateWidget(ForecastScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.loadHistory != oldWidget.loadHistory ||
+        widget.loadStoredForecast != oldWidget.loadStoredForecast ||
         widget.now != oldWidget.now) {
       _outlook = _calculateOutlook();
+    }
+    if (widget.loadStaffProfile != oldWidget.loadStaffProfile) {
+      _profile = _readProfile();
+    }
+  }
+
+  Future<AppUser?> _readProfile() async {
+    try {
+      return await widget.loadStaffProfile();
+    } catch (_) {
+      // A missing or unavailable profile cannot expose admin controls.
+      return null;
     }
   }
 
@@ -57,16 +129,90 @@ class _ForecastScreenState extends State<ForecastScreen> {
         '${date.year.toString().padLeft(4, '0')}-'
         '${date.month.toString().padLeft(2, '0')}';
     final records = await widget.loadHistory();
-    return (
-      referenceMonth: referenceMonth,
-      months: calculateHarvestForecast(
-        history: records.map(
-          (record) =>
-              (periodMonth: record.periodMonth, weightG: record.weightG),
-        ),
-        referenceMonth: referenceMonth,
+    final calculations = calculateHarvestForecast(
+      history: records.map(
+        (record) => (periodMonth: record.periodMonth, weightG: record.weightG),
       ),
+      referenceMonth: referenceMonth,
     );
+    try {
+      final stored = await Future.wait([
+        for (final month in calculations)
+          widget.loadStoredForecast(month.periodMonth),
+      ]);
+      return (
+        referenceMonth: referenceMonth,
+        months: [
+          for (final (index, month) in calculations.indexed)
+            _OutlookMonth(month, stored[index]),
+        ],
+      );
+    } catch (_) {
+      throw const _StoredForecastLoadFailure();
+    }
+  }
+
+  Future<bool> _saveMonth(String month, int grams) async {
+    try {
+      return switch (await widget.saveCalculated(month, grams)) {
+        ForecastBaselineUpdate.created ||
+        ForecastBaselineUpdate.updated ||
+        ForecastBaselineUpdate.unchanged => true,
+        ForecastBaselineUpdate.missingBaseline ||
+        ForecastBaselineUpdate.missingDocument => false,
+      };
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> _saveOutlook(List<_OutlookMonth> months) async {
+    if (_savingForecast) return;
+    final eligible = [
+      for (final month in months)
+        if (month.calculation.calculatedSupplyG case final grams?)
+          (period: month.periodMonth, grams: grams),
+    ];
+    if (eligible.isEmpty) return;
+    setState(() => _savingForecast = true);
+    final results = await Future.wait([
+      for (final month in eligible) _saveMonth(month.period, month.grams),
+    ]);
+    if (!mounted) return;
+    setState(() => _savingForecast = false);
+
+    final failed = [
+      for (final (index, month) in eligible.indexed)
+        if (!results[index]) _monthLabel(context, month.period),
+    ];
+    final saved = eligible.length - failed.length;
+    final message = failed.isEmpty
+        ? 'Forecast saved for $saved ${saved == 1 ? 'month' : 'months'}.'
+        : saved == 0
+        ? 'Could not save forecast for ${failed.join(', ')}.'
+        : 'Saved $saved of ${eligible.length} forecast months. Could not save: ${failed.join(', ')}.';
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
+    // The outlook continues to show the calculated values if every write failed.
+    if (saved > 0) _refresh();
+  }
+
+  Future<void> _editPrediction(_OutlookMonth month) async {
+    final stored = month.stored!;
+    final saved = await showEditPredictionDialog(
+      context,
+      month: _monthLabel(context, month.periodMonth),
+      initialWeight: _kilogramValue(
+        month.effectiveSupplyG ?? stored.predictedSupplyG,
+      ),
+      initialNote: stored.adjustmentNote,
+      save: (grams, note) => widget.saveManual(month.periodMonth, grams, note),
+    );
+    if (saved != true || !mounted) return;
+    _refresh();
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('Manual prediction saved.')));
   }
 
   void _refresh() {
@@ -116,8 +262,10 @@ class _ForecastScreenState extends State<ForecastScreen> {
                   return Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text(
-                        'Could not load harvest history from Firestore.',
+                      Text(
+                        snapshot.error is _StoredForecastLoadFailure
+                            ? 'Could not load saved forecasts from Firestore.'
+                            : 'Could not load harvest history from Firestore.',
                       ),
                       TextButton(
                         onPressed: _refresh,
@@ -126,7 +274,20 @@ class _ForecastScreenState extends State<ForecastScreen> {
                     ],
                   );
                 }
-                return _OutlookPreview(outlook: snapshot.requireData);
+                final outlook = snapshot.requireData;
+                return FutureBuilder<AppUser?>(
+                  future: _profile,
+                  builder: (context, profile) => _OutlookPreview(
+                    outlook: outlook,
+                    saving: _savingForecast,
+                    onSave: () => _saveOutlook(outlook.months),
+                    onEdit:
+                        profile.connectionState == ConnectionState.done &&
+                            profile.data?.role == UserRole.admin
+                        ? _editPrediction
+                        : null,
+                  ),
+                );
               },
             ),
             const SizedBox(height: 24),
@@ -138,9 +299,17 @@ class _ForecastScreenState extends State<ForecastScreen> {
 }
 
 class _OutlookPreview extends StatelessWidget {
-  const _OutlookPreview({required this.outlook});
+  const _OutlookPreview({
+    required this.outlook,
+    required this.saving,
+    required this.onSave,
+    this.onEdit,
+  });
 
   final _Outlook outlook;
+  final bool saving;
+  final VoidCallback onSave;
+  final void Function(_OutlookMonth)? onEdit;
 
   @override
   Widget build(BuildContext context) {
@@ -161,16 +330,31 @@ class _OutlookPreview extends StatelessWidget {
           style: const TextStyle(color: AppColors.textSecondary),
         ),
         const SizedBox(height: 12),
+        FilledButton(
+          onPressed:
+              saving ||
+                  months.every(
+                    (month) => month.calculation.calculatedSupplyG == null,
+                  )
+              ? null
+              : onSave,
+          child: Text(saving ? 'Saving forecast…' : 'Save forecast'),
+        ),
+        const SizedBox(height: 12),
         LayoutBuilder(
           builder: (context, constraints) {
             final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
-            if (constraints.maxWidth < 300 * scale) {
+            final minRowWidth = onEdit == null ? 300 : 410;
+            Widget card(_OutlookMonth month) => _MonthCard(
+              month: month,
+              showEdit: onEdit != null && month.stored != null,
+              onEdit: saving ? null : () => onEdit?.call(month),
+            );
+            if (constraints.maxWidth < minRowWidth * scale) {
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 spacing: 10,
-                children: [
-                  for (final month in months) _MonthCard(month: month),
-                ],
+                children: [for (final month in months) card(month)],
               );
             }
             return IntrinsicHeight(
@@ -178,15 +362,14 @@ class _OutlookPreview extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 spacing: 10,
                 children: [
-                  for (final month in months)
-                    Expanded(child: _MonthCard(month: month)),
+                  for (final month in months) Expanded(child: card(month)),
                 ],
               ),
             );
           },
         ),
         const SizedBox(height: 20),
-        if (months.any((month) => month.calculatedSupplyG != null))
+        if (months.any((month) => month.effectiveSupplyG != null))
           _SupplyChart(outlook: months),
       ],
     );
@@ -194,14 +377,17 @@ class _OutlookPreview extends StatelessWidget {
 }
 
 class _MonthCard extends StatelessWidget {
-  const _MonthCard({required this.month});
+  const _MonthCard({required this.month, required this.showEdit, this.onEdit});
 
-  final HarvestForecast month;
+  final _OutlookMonth month;
+  final bool showEdit;
+  final VoidCallback? onEdit;
 
   @override
   Widget build(BuildContext context) {
-    final weightG = month.calculatedSupplyG;
-    final seasonLabel = switch (month.season) {
+    final weightG = month.effectiveSupplyG;
+    final baselineG = month.calculation.calculatedSupplyG;
+    final seasonLabel = switch (month.calculation.season) {
       HarvestSeason.lean => 'Lean season',
       HarvestSeason.normal => 'Normal season',
       HarvestSeason.peak => 'Peak season',
@@ -234,9 +420,18 @@ class _MonthCard extends StatelessWidget {
                   : AppColors.accentDark,
             ),
           ),
+          if (month.isManual) ...[
+            const Text('Manual override', style: _detailStyle),
+            Text(
+              'Calculated baseline: ${baselineG == null ? 'Insufficient history' : _kilograms(baselineG)}',
+              style: _detailStyle,
+            ),
+          ],
           if (seasonLabel != null) Text(seasonLabel, style: _detailStyle),
-          if (month.isLowConfidence)
+          if (month.calculation.isLowConfidence)
             const Text('Low confidence', style: _detailStyle),
+          if (showEdit)
+            TextButton(onPressed: onEdit, child: const Text('Edit prediction')),
         ],
       ),
     );
@@ -246,13 +441,13 @@ class _MonthCard extends StatelessWidget {
 class _SupplyChart extends StatelessWidget {
   const _SupplyChart({required this.outlook});
 
-  final List<HarvestForecast> outlook;
+  final List<_OutlookMonth> outlook;
 
   @override
   Widget build(BuildContext context) {
     final highestG = outlook.fold<int>(
       0,
-      (highest, month) => math.max(highest, month.calculatedSupplyG ?? 0),
+      (highest, month) => math.max(highest, month.effectiveSupplyG ?? 0),
     );
 
     // The cards above already expose the chart's values and missing data.
@@ -281,7 +476,7 @@ class _SupplyChart extends StatelessWidget {
                       spacing: 6,
                       children: [
                         _SupplyBar(
-                          weightG: month.calculatedSupplyG,
+                          weightG: month.effectiveSupplyG,
                           highestG: highestG,
                         ),
                         Text(
@@ -342,15 +537,17 @@ String _monthLabel(BuildContext context, String periodMonth) =>
     MaterialLocalizations.of(context)
         .formatMonthYear(DateTime.parse('$periodMonth-01'));
 
-String _kilograms(int grams) {
+String _kilograms(int grams) => '${_kilogramValue(grams)} kg';
+
+String _kilogramValue(int grams) {
   final whole = grams ~/ 1000;
   final fraction = grams % 1000;
-  if (fraction == 0) return '$whole kg';
+  if (fraction == 0) return '$whole';
   final decimals = fraction
       .toString()
       .padLeft(3, '0')
       .replaceFirst(RegExp(r'0+$'), '');
-  return '$whole.$decimals kg';
+  return '$whole.$decimals';
 }
 
 const _detailStyle = TextStyle(fontSize: 12, color: AppColors.textSecondary);

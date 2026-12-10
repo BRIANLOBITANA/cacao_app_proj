@@ -11,6 +11,11 @@ class FermentationBatch {
     required this.durationHours,
     required this.endsAt,
     required this.status,
+    this.supplier,
+    this.purchaseRef,
+    this.boxNumber,
+    this.purchaseWeightG,
+    this.varianceG,
     this.finalWeightG,
     this.completedAt,
     this.stockMovementId,
@@ -25,6 +30,11 @@ class FermentationBatch {
   final int durationHours;
   final Timestamp endsAt;
   final FermentationStatus status;
+  final String? supplier;
+  final String? purchaseRef;
+  final String? boxNumber;
+  final int? purchaseWeightG;
+  final int? varianceG;
   final int? finalWeightG;
   final Timestamp? completedAt;
   final String? stockMovementId;
@@ -62,6 +72,11 @@ class FermentationBatch {
       durationHours: data['durationHours'] as int,
       endsAt: data['endsAt'] as Timestamp,
       status: FermentationStatus.values.byWireValue(data['status'] as String),
+      supplier: data['supplier'] as String?,
+      purchaseRef: data['purchaseRef'] as String?,
+      boxNumber: data['boxNumber'] as String?,
+      purchaseWeightG: data['purchaseWeightG'] as int?,
+      varianceG: data['varianceG'] as int?,
       finalWeightG: data['finalWeightG'] as int?,
       completedAt: data['completedAt'] as Timestamp?,
       stockMovementId: data['stockMovementId'] as String?,
@@ -77,6 +92,11 @@ class FermentationBatch {
     'durationHours': durationHours,
     'endsAt': endsAt,
     'status': status.wireValue,
+    if (supplier != null) 'supplier': supplier,
+    if (purchaseRef != null) 'purchaseRef': purchaseRef,
+    if (boxNumber != null) 'boxNumber': boxNumber,
+    if (purchaseWeightG != null) 'purchaseWeightG': purchaseWeightG,
+    if (varianceG != null) 'varianceG': varianceG,
     'finalWeightG': finalWeightG,
     'completedAt': completedAt,
     'stockMovementId': stockMovementId,

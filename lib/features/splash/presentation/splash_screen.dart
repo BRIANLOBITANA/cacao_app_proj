@@ -173,7 +173,7 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
                           const CacaoSeedWidget(size: 160),
                           const SizedBox(height: 16),
                           Text(
-                            'CACAO MONITORING',
+                            'TSAMSI',
                             style: TextStyle(
                               fontSize: 22,
                               fontWeight: FontWeight.w800,

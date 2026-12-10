@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart'
@@ -19,6 +20,7 @@ import '../../../core/widgets/cabinet_card.dart';
 import '../../../models/activity_log.dart';
 import '../../../models/app_user.dart';
 import '../../../models/firestore_enums.dart';
+import '../../../models/fermentation_batch.dart';
 import '../../activity/presentation/activity_screen.dart';
 import '../../alerts/presentation/alerts_screen.dart';
 import '../../forecast/presentation/forecast_screen.dart';
@@ -40,31 +42,67 @@ class HomeScreen extends ConsumerStatefulWidget {
   ConsumerState<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends ConsumerState<HomeScreen> {
+class _HomeScreenState extends ConsumerState<HomeScreen>
+    with WidgetsBindingObserver {
   late int _selectedNavIndex;
   final bool _isForecastPositive = true;
   String? _syncedBatchUid;
+  StreamSubscription? _batchSubscription;
+  Timer? _deadlineTimer;
+  List<FermentationBatch> _activeBatches = const [];
   String? _provisionedCatalogUid;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _selectedNavIndex = widget.initialTab;
   }
 
   void _maybeSyncDueBatches(AppUser? staff, bool firebaseReady) {
     if (!firebaseReady || staff == null || _syncedBatchUid == staff.uid) return;
     _syncedBatchUid = staff.uid;
-    ref
+    _batchSubscription?.cancel();
+    _batchSubscription = ref
         .read(inventoryProvider)
         .watchActiveBatches()
-        .first
-        .then(
-          (batches) => ref
-              .read(alertsRepositoryProvider)
-              .syncDueFermentationAlerts(userId: staff.uid, batches: batches),
-        )
-        .catchError((Object _) {});
+        .listen((batches) {
+          _activeBatches = batches;
+          _syncDeadlines();
+        });
+  }
+
+  void _syncDeadlines() {
+    _deadlineTimer?.cancel();
+    final now = DateTime.now();
+    final future =
+        _activeBatches
+            .map((b) => b.endsAt.toDate())
+            .where((end) => end.isAfter(now))
+            .toList()
+          ..sort();
+    if (future.isNotEmpty) {
+      _deadlineTimer = Timer(future.first.difference(now), _syncDeadlines);
+    }
+    final uid = _syncedBatchUid;
+    if (uid != null) {
+      ref
+          .read(alertsRepositoryProvider)
+          .syncDueFermentationAlerts(userId: uid, batches: _activeBatches);
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _syncDeadlines();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _deadlineTimer?.cancel();
+    _batchSubscription?.cancel();
+    super.dispose();
   }
 
   void _maybeProvisionCatalog(AppUser? staff, bool firebaseReady) {

@@ -17,7 +17,6 @@ import 'features/splash/presentation/splash_screen.dart';
 import 'features/activity/presentation/activity_screen.dart';
 import 'features/alerts/presentation/alerts_screen.dart';
 import 'features/home/presentation/home_screen.dart';
-import 'features/inventory/presentation/fermentation_notice.dart';
 import 'features/inventory/presentation/inventory_screen.dart';
 import 'features/profile/presentation/profile_screen.dart';
 import 'features/suppliers/presentation/suppliers_screen.dart';
@@ -69,12 +68,6 @@ class CacaoApp extends StatelessWidget {
   Widget _buildApp() {
     return MaterialApp(
       title: 'TSAMSI',
-      builder: (context, child) => Column(
-        children: [
-          if (Firebase.apps.isNotEmpty) const FermentationNotice(),
-          Expanded(child: child ?? const SizedBox.shrink()),
-        ],
-      ),
       scaffoldMessengerKey: appMessenger,
       debugShowCheckedModeBanner: false,
 

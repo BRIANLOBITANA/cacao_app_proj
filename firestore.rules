@@ -49,9 +49,18 @@ service cloud.firestore {
         && data.createdAt is timestamp
         && (!('receiptPath' in data) || data.receiptPath == null || (data.receiptPath is string && data.receiptPath.size() <= 250));
     }
+    function receivingLabel(value) {
+      return value is string && value.size() > 0 && value.size() <= 120;
+    }
+    function validReceiving(data) {
+      return receivingLabel(data.supplier) && receivingLabel(data.purchaseRef)
+        && receivingLabel(data.boxNumber) && data.purchaseWeightG is int
+        && data.purchaseWeightG > 0 && data.varianceG is int
+        && data.varianceG == data.wetWeightG - data.purchaseWeightG;
+    }
     function validBatch(data) {
       return data.keys().hasAll(['userId', 'wetWeightG', 'startedAt', 'durationHours', 'endsAt', 'status'])
-        && data.keys().hasOnly(['userId', 'wetWeightG', 'startedAt', 'durationHours', 'endsAt', 'status', 'finalWeightG', 'completedAt', 'stockMovementId'])
+        && data.keys().hasOnly(['userId', 'wetWeightG', 'startedAt', 'durationHours', 'endsAt', 'status', 'finalWeightG', 'completedAt', 'stockMovementId', 'supplier', 'purchaseRef', 'boxNumber', 'purchaseWeightG', 'varianceG'])
         && data.userId is string && data.userId.size() > 0 && data.userId.size() <= 128
         && data.wetWeightG is int && data.wetWeightG > 0
         && data.durationHours is int && data.durationHours > 0
@@ -148,7 +157,7 @@ service cloud.firestore {
     }
     match /fermentationBatches/{id} {
       allow read: if isStaff();
-      allow create: if isStaff() && validBatch(request.resource.data)
+      allow create: if isStaff() && validReceiving(request.resource.data) && validBatch(request.resource.data)
         && isOwner(request.resource.data.userId) && request.resource.data.status == 'fermenting'
         && request.resource.data.finalWeightG == null && request.resource.data.stockMovementId == null;
       allow update: if isStaff() && validBatch(request.resource.data)

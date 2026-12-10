@@ -1,506 +1,233 @@
-# Cacao Origin
+# Cacao Origin (TSAMSI)
 
-## 1. Project overview
+TSAMSI is an Android Flutter app for staff at a cacao cooperative or tablea producer. It tracks purchases from requisition through cash reconciliation and physical delivery. Staff can follow wet beans through fermentation and drying, record finished tablea and packaging use, inspect suppliers, and estimate future harvests from recorded history.
 
-Cacao Origin is an Android-first Flutter prototype for a tablea (cacao) producer. It is designed for administrators and procurement officers who need to connect stock on hand with purchasing decisions, supplier inspections and expected harvests.
+[Run the app](#run-the-app) · [Staff workflows](#staff-workflows) · [Architecture](#architecture) · [Firestore model reference](#firestore-model-reference) · [Tests](#tests)
 
-| Area | Implemented in this checkout | Planned |
-|---|---|---|
-| Staff access | Animated splash and login form. Tapping **Log in** navigates directly to the dashboard. | Firebase Auth sign-in and role-aware access. |
-| Operations UI | Dashboard, supplier cards and harvest outlook use sample data. Manage Inventory has a title and an empty body. The process form and monitoring screen exist outside the registered routes. | Repository-backed inventory, purchasing, fermentation, inspections and forecasts. |
-| Persistence | Android initializes Firebase and enables persistent Firestore caching with unlimited cache size. The data layer has 19 typed models and six read-only repositories. | Offline-capable client writes and Riverpod integration. Current screens use local widget state and do not call the repositories. |
+## Run the app
 
-The forecast export, process save and telemetry sync actions display messages. PDF generation, batch persistence and device telemetry are outside the implemented prototype.
-
-## 2. Tech stack
-
-Package `cacao_app_prototype`, version `1.0.0+1`. Verified locally with **Flutter 3.50.0 stable** and **Dart 3.14.0**. The manifest requires Dart `^3.14.0`. The Android Java and Kotlin compilation target is 17. [Manifest](pubspec.yaml) · [Locked versions](pubspec.lock) · [Android build](android/app/build.gradle.kts)
-
-| Dependency | Manifest / resolved | Purpose and current use |
-|---|---|---|
-| `flutter` | Flutter SDK | Widgets, navigation, animation and Material theming. |
-| `material_ui` | `^1.1.0` / `1.11.1` | Provides the UI imports used in the app and screens. |
-| `cupertino_icons` | `^1.0.8` / `1.0.9` | Cupertino icon font dependency. |
-| `firebase_core` | `^5.2.0` / `5.2.0` | Initializes the configured Android Firebase app. |
-| `cloud_firestore` | `^7.2.0` / `7.2.0` | Document types, offline cache, typed reads and snapshot streams. |
-| `firebase_auth` | `^7.1.0` / `7.1.0` | Authentication SDK. The login form has no Auth call yet. |
-| `firebase_app_check` | `^0.5.2` / `0.5.2` | App attestation SDK. The app has no activation call. |
-| `flutter_test` (dev) | Flutter SDK | Widget and Dart tests. |
-| `flutter_lints` (dev) | `^6.0.0` / `6.0.0` | Analyzer rules imported by `analysis_options.yaml`. |
-
-The project targets Firebase Spark. Cloud Functions, Cloud Storage for Firebase, FCM push, SMS and billing-dependent services are outside the project scope. Scan pages use Firestore documents.
-
-## 3. Project structure
-
-```text
-lib/
-├── main.dart                         Android Firebase startup, cache, app theme and routes
-├── firebase_options.dart             Generated FlutterFire options for Android
-├── core/
-│   ├── theme/                        app_colors.dart palette and app_theme.dart Material 3 theme
-│   └── widgets/                      cabinet_card.dart, cacao_seed_widget.dart, status_badge.dart
-├── data/                             Six repositories, one *_repository.dart file per group (§5)
-├── models/                           One Dart file per document type, plus firestore_enums.dart (§4)
-└── features/
-    ├── splash/presentation/          splash_screen.dart — animated entry and login form
-    ├── home/presentation/            home_screen.dart — dashboard and navigation
-    ├── inventory/presentation/       inventory_screen.dart — inventory placeholder
-    ├── suppliers/presentation/       suppliers_screen.dart — sample supplier quality cards
-    ├── forecast/presentation/        forecast_screen.dart — sample harvest outlook
-    ├── process/presentation/         process_screen.dart — local batch-entry demo
-    └── monitoring/presentation/      monitoring_screen.dart — sample batch telemetry
-```
-
-Registered routes are `/`, `/home`, `/inventory`, `/suppliers` and `/forecast`. The shared widgets provide a tappable dashboard card, a painted cacao seed and a status badge. [App entry point](lib/main.dart)
-
-## 4. Data layer
-
-### Collections and document keys
-
-The paths below identify individual documents across **15 top-level collections and four nested subcollections**. Braces mark document IDs. The key column names the Dart property read from `snapshot.id`. Every serializer omits this property from the stored fields.
-
-| Model | Document path | Dart document key | Purpose |
-|---|---|---|---|
-| [AppUser](lib/models/app_user.dart) | `users/{uid}` | `String uid` | Staff identity and role used by the rules. |
-| [UsernameEntry](lib/models/username_entry.dart) | `usernames/{username}` | `String username` | Resolve an exact username to an account. |
-| [AppSetting](lib/models/app_setting.dart) | `settings/{key}` | `SettingKey key` | Numeric configuration, keyed by setting name. |
-| [ActivityLog](lib/models/activity_log.dart) | `activityLogs/{id}` | `String id` | Append-only event with optional before/after values. |
-| [InventoryItem](lib/models/inventory_item.dart) | `inventoryItems/{id}` | `String id` | Stock definition, cached balance and reorder level. |
-| [StockMovement](lib/models/stock_movement.dart) | `stockMovements/{id}` | `String id` | One incoming or outgoing stock entry. |
-| [FermentationBatch](lib/models/fermentation_batch.dart) | `fermentationBatches/{id}` | `String id` | Wet-bean batch, timing and completion yield. |
-| [Requisition](lib/models/requisition.dart) | `requisitions/{requisitionId}` | `String id` | Purchase request header, trigger and status. |
-| [RequisitionItem](lib/models/requisition_item.dart) | `requisitions/{requisitionId}/items/{id}` | `String id` | Requested item, quantity and estimated unit price. |
-| [RequisitionReview](lib/models/requisition_review.dart) | `requisitions/{requisitionId}/reviews/{id}` | `String id` | Recorded decision, named reviewer and evidence. |
-| [RequisitionAssignment](lib/models/requisition_assignment.dart) | `requisitions/{requisitionId}/assignments/{assignmentId}` | `String id` | Supplier assignment, cash issuance and reconciliation. |
-| [AssignmentReceipt](lib/models/assignment_receipt.dart) | `requisitions/{requisitionId}/assignments/{assignmentId}/receipts/{id}` | `String id` | One purchased item per receipt line. Multiple lines can share a receipt number. |
-| [Scan](lib/models/scan.dart) | `scans/{id}` | `String id` | One review page, with MIME type and base64 content. |
-| [Supplier](lib/models/supplier.dart) | `suppliers/{id}` | `String id` | Supplier identity, regular status and cached grade. |
-| [Consolidator](lib/models/consolidator.dart) | `consolidators/{id}` | `String id` | Purchasing intermediary and active status. |
-| [Inspection](lib/models/inspection.dart) | `inspections/{id}` | `String id` | Supplier quality sample, defect weight and grade. |
-| [HarvestRecord](lib/models/harvest_record.dart) | `harvestRecords/{id}` | `String id` | Observed supply for one calendar month. |
-| [Forecast](lib/models/forecast.dart) | `forecasts/{YYYY-MM}` | `String periodMonth` | Monthly supply forecast, demand and optional actual supply. |
-| [StockpileAlert](lib/models/stockpile_alert.dart) | `stockpileAlerts/{forecastId}` | `String forecastId` | Stockpile warning and shortfall snapshot for a forecast month. |
-
-### Stored fields and relationships
-
-Fields sharing a Dart type are grouped together. `?` means nullable. `Timestamp` is the Firestore type. An enum in this table is stored as its string value. Relationships use string IDs, document paths or document ancestry. The converters do not load related documents.
-
-| Model | Stored fields by type | Relationships |
-|---|---|---|
-| `AppUser` | `String` `name`, `username`, `email`<br>`UserRole` `role`<br>`Timestamp` `createdAt` | `uid` is the Firebase Auth user ID. `username` names the corresponding username lookup. |
-| `UsernameEntry` | `String` `email`, `uid` | `uid` → `AppUser`. |
-| `AppSetting` | `num` `value`<br>`String` `updatedBy`<br>`Timestamp` `updatedAt` | `updatedBy` → `AppUser`. |
-| `ActivityLog` | `String?` `userId`, `entityId`<br>`String` `action`, `entityType`, `description`<br>`Map<String, dynamic>?` `oldValues`, `newValues`<br>`Timestamp` `createdAt` | `userId` → `AppUser` when present. `entityType` and `entityId` describe a target whose collection varies. |
-| `InventoryItem` | `String` `name`<br>`InventoryCategory` `category`<br>`InventoryVariant` `variant`<br>`int?` `sizeG`<br>`InventoryUnit` `unit`<br>`int` `quantityOnHand`, `reorderLevel` | Referenced by movements, requisition lines and receipt lines. |
-| `StockMovement` | `String` `itemId`, `itemName`, `userId`, `reason`<br>`StockMovementType` `type`<br>`int` `quantity`<br>`String?` `receiptPath`<br>`Timestamp` `createdAt` | `itemId` → `InventoryItem`, `userId` → `AppUser`. Optional `receiptPath` → `AssignmentReceipt`. |
-| `FermentationBatch` | `String` `userId`<br>`int` `wetWeightG`, `durationHours`<br>`Timestamp` `startedAt`, `endsAt`<br>`FermentationStatus` `status`<br>`int?` `finalWeightG`<br>`Timestamp?` `completedAt`<br>`String?` `stockMovementId` | `userId` → `AppUser`. Optional `stockMovementId` → completion `StockMovement`. |
-| `Requisition` | `String` `requisitionNo`, `preparedBy`, `preparedByName`, `notes`<br>`RequisitionTriggerType` `triggerType`<br>`RequisitionStatus` `status`<br>`Timestamp` `createdAt` | `preparedBy` → `AppUser`. Contains item, review and assignment subcollections. |
-| `RequisitionItem` | `String` `itemId`, `itemName`<br>`int` `quantityRequested`, `estimatedUnitPrice` | Parent `Requisition` in path. `itemId` → `InventoryItem`. |
-| `RequisitionReview` | `ReviewDecision` `decision`<br>`String` `reviewerName`, `recordedBy`, `remarks`<br>`List<String>` `scanIds`<br>`Timestamp` `decidedAt` | Parent `Requisition` in path. `recordedBy` → `AppUser`, `scanIds` → `Scan` IDs. `reviewerName` is typed text. |
-| `RequisitionAssignment` | `String` `consolidatorId`, `consolidatorName`, `supplierId`, `supplierName`<br>`Timestamp` `assignedAt`<br>`AssignmentStatus` `status`<br>`int?` `amountIssued`, `amountReturned`<br>`String?` `issuedByName`, `issuedRecordedBy`, `acknowledgmentReceiptNo`, `reconciledByName`, `reconciledRecordedBy`<br>`Timestamp?` `issuedAt`, `reconciledAt` | Parent `Requisition` in path. `consolidatorId` → `Consolidator`, `supplierId` → `Supplier`. `issuedRecordedBy` and `reconciledRecordedBy` → `AppUser` when present. Cashier names are selected from the admin-managed directory and stored as name snapshots. |
-| `AssignmentReceipt` | `String` `receiptNo`, `itemId`, `itemName`<br>`int` `quantity`, `unitPrice` | Parent `RequisitionAssignment` in path. `itemId` → `InventoryItem`. |
-| `Scan` | `String` `requisitionId`, `reviewId`, `mimeType`, `dataBase64`<br>`int` `page`<br>`Timestamp` `createdAt` | `requisitionId` → `Requisition`, `reviewId` → `RequisitionReview` under that requisition. |
-| `Supplier` | `String` `name`<br>`String?` `phone`<br>`bool` `isRegular`<br>`SupplierGrade?` `currentGrade` | Referenced by assignments, inspections and optionally harvest records. |
-| `Consolidator` | `String` `name`<br>`String?` `phone`<br>`bool` `isActive` | Referenced by assignments. Consolidators do not have a staff role. |
-| `Cashier` | `String` `name`<br>`bool` `isActive` | Admin-managed directory for cash issuance and reconciliation names; cashiers do not have a staff role. |
-| `Inspection` | `String` `supplierId`, `supplierName`, `inspectedBy`<br>`String?` `receiptPath`<br>`int` `totalWeightG`, `defectiveWeightG`<br>`SupplierGrade` `grade`<br>`Timestamp` `inspectedAt` | `supplierId` → `Supplier`, `inspectedBy` → `AppUser`. Optional `receiptPath` → `AssignmentReceipt`. |
-| `HarvestRecord` | `String?` `supplierId`<br>`String` `periodMonth`, `recordedBy`<br>`int` `weightG`<br>`Timestamp` `recordedAt` | `recordedBy` → `AppUser`. Optional `supplierId` → `Supplier`. `periodMonth` groups history by month. |
-| `Forecast` | `int?` `calculatedSupplyG`, `actualSupplyG`<br>`int` `predictedSupplyG`, `expectedDemandG`<br>`ForecastSource` `source`<br>`String?` `adjustedBy`, `adjustmentNote`<br>`SeasonType` `seasonType`<br>`Timestamp` `generatedAt` | Optional `adjustedBy` → `AppUser`. The document ID is the month key used by `StockpileAlert`. |
-| `StockpileAlert` | `String` `message`<br>`int` `shortfallG`<br>`StockpileAlertStatus` `status`<br>`Timestamp` `createdAt`<br>`String?` `acknowledgedBy`, `requisitionId`<br>`Timestamp?` `acknowledgedAt` | `forecastId` → `Forecast` via document ID. Optional `acknowledgedBy` → `AppUser`, `requisitionId` → `Requisition`. |
-
-Money uses integer **centavos**. Weights use integer **grams**. Inventory quantities and reorder levels use the item's unit (`g` or `pcs`). A monthly key such as `2026-12` is a string. Fields such as `itemName` and `supplierName` preserve display names alongside IDs. **`StockpileAlert.shortfallG` stores the shortfall in grams when the alert fired**. Receipt amounts, cash differences and defect rates have no stored fields.
-
-### Enum values
-
-Each entry gives the Dart member and its exact Firestore string where they differ. Setting keys are used as document IDs. [Shared enums](lib/models/firestore_enums.dart)
-
-| Enum | Members and stored strings |
-|---|---|
-| `UserRole` | `admin`, `procurementOfficer` → `procurement_officer` |
-| `SettingKey` | `alertCoverageThreshold` → `alert_coverage_threshold`, `forecastHorizonMonths` → `forecast_horizon_months`, `gradeAMaxDefect` → `grade_a_max_defect`, `gradeBMaxDefect` → `grade_b_max_defect`, `gradeCMaxDefect` → `grade_c_max_defect` |
-| `InventoryCategory` | `bean`, `tablea`, `packaging` |
-| `InventoryVariant` | `dried`, `fermented`, `fermentedTablea` → `fermented_tablea`, `regularTablea` → `regular_tablea`, `pouch`, `sticker` |
-| `InventoryUnit` | `g`, `pcs` |
-| `StockMovementType` | `stockIn` → `in`, `stockOut` → `out` |
-| `FermentationStatus` | `fermenting`, `done` |
-| `RequisitionTriggerType` | `lowStockAlert` → `low_stock_alert`, `urgentRequest` → `urgent_request`, `leanSeasonStockpile` → `lean_season_stockpile`, `weeklySchedule` → `weekly_schedule` |
-| `RequisitionStatus` | `draft`, `submitted`, `approved`, `denied`, `cancelled`, `purchased`, `reconciled` |
-| `ReviewDecision` | `approved`, `denied` |
-| `AssignmentStatus` | `assigned`, `issued`, `reconciled` |
-| `SupplierGrade` | `a` → `A`, `b` → `B`, `c` → `C`, `d` → `D` |
-| `ForecastSource` | `calculated`, `manual` |
-| `SeasonType` | `peak`, `normal`, `lean` |
-| `StockpileAlertStatus` | `active`, `acknowledged`, `resolved` |
-
-The widget-only `StatusType` has `optimal`, `attention`, `alert`, `neutral` and `accent`. It controls badge styling. [Status badge](lib/core/widgets/status_badge.dart)
-
-### Entity relationships
-
-Solid lines show document nesting. Dashed lines show logical references, including the shared forecast/alert key. The diagram describes the model contract. Firestore does not enforce foreign keys. A harvest record's month groups observations for forecasting without requiring a forecast document.
-
-```mermaid
-erDiagram
-    AppUser ||..o{ UsernameEntry : uid
-    AppUser ||..o{ AppSetting : updatedBy
-    AppUser |o..o{ ActivityLog : userId
-    AppUser ||..o{ StockMovement : userId
-    AppUser ||..o{ FermentationBatch : userId
-    InventoryItem ||..o{ StockMovement : itemId
-    StockMovement |o..o{ FermentationBatch : stockMovementId
-    AssignmentReceipt |o..o{ StockMovement : receiptPath
-    AppUser ||..o{ Requisition : preparedBy
-    Requisition ||--o{ RequisitionItem : contains
-    Requisition ||--o{ RequisitionReview : contains
-    Requisition ||--o{ RequisitionAssignment : contains
-    RequisitionAssignment ||--o{ AssignmentReceipt : contains
-    InventoryItem ||..o{ RequisitionItem : itemId
-    InventoryItem ||..o{ AssignmentReceipt : itemId
-    AppUser ||..o{ RequisitionReview : recordedBy
-    Requisition ||..o{ Scan : requisitionId
-    RequisitionReview ||..o{ Scan : "reviewId and scanIds"
-    Consolidator ||..o{ RequisitionAssignment : consolidatorId
-    Supplier ||..o{ RequisitionAssignment : supplierId
-    AppUser |o..o{ RequisitionAssignment : issuedRecordedBy
-    AppUser |o..o{ RequisitionAssignment : reconciledRecordedBy
-    Supplier ||..o{ Inspection : supplierId
-    AppUser ||..o{ Inspection : inspectedBy
-    AssignmentReceipt |o..o{ Inspection : receiptPath
-    Supplier |o..o{ HarvestRecord : supplierId
-    AppUser ||..o{ HarvestRecord : recordedBy
-    AppUser |o..o{ Forecast : adjustedBy
-    Forecast ||..o| StockpileAlert : forecastId
-    AppUser |o..o{ StockpileAlert : acknowledgedBy
-    Requisition |o..o{ StockpileAlert : requisitionId
-```
-
-## 5. Repositories
-
-Each repository accepts a `FirebaseFirestore` instance and exposes typed collection references via `withConverter`. All six currently provide read methods only. A document getter returns `Future<Model?>`. A single-document watcher returns `Stream<Model?>`. List watchers return `Stream<List<Model>>` and call `limit(limit)`.
-
-| Repository | Collection references | Read methods, grouped in collection order | Default list limit |
-|---|---|---|---|
-| [UsersRepository](lib/data/users_repository.dart) | `users`, `usernames`, `settings`, `activityLogs` | `getUser`, `watchUser`, `watchUsers`<br>`getUsername`, `watchUsername`<br>`getSetting`, `watchSettings`<br>`getActivityLog`, `watchActivityLogs` | 50 |
-| [InventoryRepository](lib/data/inventory_repository.dart) | `inventoryItems`, `stockMovements`, `fermentationBatches` | `getInventoryItem`, `watchInventoryItems`<br>`getStockMovement`, `watchStockMovements`<br>`getFermentationBatch`, `watchFermentationBatches` | 50 |
-| [RequisitionsRepository](lib/data/requisitions_repository.dart) | `requisitions`, `items`, `reviews`, `assignments`, `receipts`, `scans` | `getRequisition`, `watchRequisition`, `watchRequisitions`<br>`getItem`, `watchItems`<br>`getReview`, `watchReviews`<br>`getAssignment`, `watchAssignments`<br>`getReceipt`, `watchReceipts`<br>`getScan`, `watchScan` | 50 |
-| [SuppliersRepository](lib/data/suppliers_repository.dart) | `suppliers`, `consolidators` | `getSupplier`, `watchSuppliers`<br>`getConsolidator`, `watchConsolidators` | 50 |
-| [QualityRepository](lib/data/quality_repository.dart) | `inspections` | `getInspection`, `watchInspections` | 50 |
-| [ForecastingRepository](lib/data/forecasting_repository.dart) | `harvestRecords`, `forecasts`, `stockpileAlerts` | `getHarvestRecord`, `watchHarvestRecords`<br>`getForecast`, `watchForecasts`<br>`getStockpileAlert`, `watchStockpileAlerts` | 50 |
-
-Pass the requisition ID to item, review and assignment methods. Receipt methods also take the assignment ID. The `items(...)`, `reviews(...)`, `assignments(...)` and `receipts(...)` reference builders preserve that ancestry. Username and scan methods access individual documents. Listing requisitions or reviews does not fetch scan payloads.
-
-**Write ownership.** The app currently writes to zero collections. The client design calls for admin-managed users, username lookups and settings, staff-created activity logs, and offline client workflows for the operational collections. The rules below describe the permissions available today. **TODO** — specify the writer and permitted operations for each workflow, including who initializes reference data and when forecasts and alerts are generated. There is no backend writer or Cloud Functions deployment.
-
-## 6. Firestore setup
-
-The checked-in Firebase CLI config points to project `cacao-app-9e4c8`, database `(default)`, region `asia-southeast1`. Firestore is schemaless. A collection appears when its first document is written, including at a nested path. Constructing a typed reference or launching the app creates no data. The index manifest declares zero composite indexes and zero field overrides. [Project config](firebase.json) · [Indexes](firestore.indexes.json) · [Firestore data model](https://firebase.google.com/docs/firestore/data-model)
-
-### Security rules in this checkout
-
-The rules get the signed-in caller's role from `users/{request.auth.uid}.role`. Staff means either `admin` or `procurement_officer`. This table describes the local rules file. Deployment state is unverified. [Firestore rules](firestore.rules)
-
-| Path | Allowed reads | Allowed writes |
-|---|---|---|
-| `users/{uid}`, `settings/{key}` | Staff get and list | Admin create, update and delete |
-| `usernames/{username}` | Anyone may get an exact username. List queries are denied for every role. | Admin create, update and delete |
-| `activityLogs/{id}` | Staff get and list | Staff create only. Entries are append-only. |
-| All other top-level collections and their descendants | Staff get and list | Staff create, update and delete, including nested requisition records and scans |
-
-The recursive rule excludes all four protected collection names and their descendants. **TODO** — define collection-specific permissions and validation for the operational data, including field types and units, caller attribution, requisition transitions, scan limits and consistency between stock movements and balance changes. Add emulator tests for those rules.
-
-**Seed data and emulators.** There is no seed script, fixture import, Emulator Suite configuration or client emulator connection. The design calls for `suppliers/walkin` with `isRegular: false` and five setting defaults (coverage `0.80`, horizon `3` months and grade A/B/C limits `0.05`, `0.10`, `0.15`). These values are planned seed data. **TODO** — document a repeatable seed and first-admin bootstrap, along with emulator startup and connection steps once implemented. The admin write rule requires an existing admin role document.
-
-## 7. Getting started
-
-Install Git, Flutter with the Dart SDK above, and an Android toolchain and device or emulator. Run from the project root after cloning the configured origin.
+Use Flutter with Dart `^3.14.0`, an Android toolchain compatible with the project's Java and Kotlin target of 17, and an Android device or emulator. The package is `cacao_app_prototype`, version `1.0.0+1`. Run these commands from the project root and replace `ANDROID_DEVICE_ID` with the ID listed by Flutter. [Package manifest](pubspec.yaml) · [Android build configuration](android/app/build.gradle.kts)
 
 ```sh
-git clone --branch manage_inventory_v3 https://github.com/anderys-dotcom/cacao_app_proj.git
-cd cacao_app_proj
 flutter doctor
 flutter pub get
 flutter devices
+flutter run -d ANDROID_DEVICE_ID
 ```
 
-This README describes the working tree on `manage_inventory_v3`. At verification time the model and repository directories were local additions. **TODO** — publish those sources with this README so a fresh clone includes the documented data layer.
+Android initializes Firebase project `cacao-app-9e4c8` for package `com.example.cacao_app_prototype`, using the `(default)` Firestore database in `asia-southeast1`. The checkout also contains iOS, macOS, Windows and web runners. Android is the configured Firebase target. [Firebase setup for collaborators](FIREBASE_SETUP.md) · [Project configuration](firebase.json) · [Startup](lib/main.dart)
 
-The Android app targets `com.example.cacao_app_prototype` in the shared Firebase project `cacao-app-9e4c8`. Android is the only platform initialized in `main()`. The other platform runners have no generated Firebase options. Follow the [collaborator Firebase setup guide](FIREBASE_SETUP.md) for project access, configuration checks, staff sign-in, and Firestore rules deployment.
+Sign in with the email and password of a Firebase Authentication account that has a matching `users/{uid}` staff profile. The gate restores an existing session and offers retry or sign-out if the profile cannot load. An existing administrator can invite a procurement officer from **Profile → Add user**. The app creates the Auth account in a secondary Firebase app, writes the profile and username lookup, and sends a password setup email. The first administrator needs an existing account and an admin profile. [Staff gate](lib/main.dart) · [Onboarding implementation](lib/features/profile/staff_onboarding.dart)
 
-Use the Android device ID from `flutter devices` in the run command.
+## Staff workflows
 
-```sh
-flutter run -d <android-device-id>
+### Home, access and administration
+
+Home links to Manage Inventory, Requisitions, Purchasing, Receiving, Supplier Quality and Harvest Outlook. The bottom bar opens Home, Alerts and Profile. Recent activity opens the underlying record when available. The forecast banner on Home uses sample figures. Open **Harvest Outlook** for the calculation based on stored harvests. [Dashboard](lib/features/home/presentation/home_screen.dart)
+
+| Person | Responsibilities in the app |
+| --- | --- |
+| Procurement officer | Creates and edits requisition drafts, submits them and marks approved requisitions purchased. Can start a draft from a low-stock alert. |
+| Administrator | Invites officers and resends setup emails, maintains consolidator and cashier names, adds catalog items, changes reorder levels and overrides saved forecasts. |
+| Both staff roles | View operational records, record a named manager's decision, work on purchase assignments and deliveries, maintain stock, record inspections and harvests, and manage their own profile and alert preferences. |
+| Named participants | Suppliers, consolidators and cashiers are directory records. A review stores the manager's name and the signed-in recorder's UID separately. |
+
+Staff can edit their display name, co-op, phone and avatar, change their password or request a reset. The inbox supports filters, related-record navigation and read status. Preferences cover requisitions, low stock, fermentation and quality. System alerts always pass the preference filter. Activity history supports filtering and paging. The rules allow staff to read their own events and events tied to an existing requisition. [Profile](lib/features/profile/presentation/profile_screen.dart) · [Alerts](lib/features/alerts/presentation/alerts_screen.dart) · [Activity](lib/features/activity/presentation/activity_screen.dart)
+
+### Requisition, purchase and delivery
+
+| Stage | Staff action and resulting record |
+| --- | --- |
+| 1. File | An officer selects a low-stock, urgent, lean-season stockpile or weekly trigger, adds items, quantities and estimated prices, then saves a numbered draft and submits it. The detail view can print or save/share the requisition PDF. |
+| 2. Review | Staff record the manager's name, decision, decision date and remarks. Approval requires at least one signed JPEG page. Staff can capture or import pages, review the saved scans, and return a denied request to draft or cancel it. |
+| 3. Purchase | Staff assign an approved request to a consolidator and supplier, record a cash advance, cashier and acknowledgment receipt number, then enter purchased lines with actual quantities and prices. The receipt form offers wet cacao beans and non-bean catalog items. An officer marks purchasing done. |
+| 4. Reconcile cash | Each assignment records receipt lines, returned cash and the reconciling cashier. The app calculates the difference as advance minus receipt total minus returned cash. Reconciling the last open assignment closes the requisition financially. |
+| 5. Receive goods | Receiving lists outstanding lines on purchased or reconciled requests. Staff compare purchased, delivered and remaining quantities and record each arrival. Ordinary catalog deliveries post the accepted quantity to stock at this step. Previously posted legacy purchases are excluded to prevent a second stock entry. |
+| 6. Receive wet beans | Staff select a box and a 5-, 6- or 7-day duration. Each wet delivery opens a fermentation batch linked to its receipt. The receipt tracks partial deliveries and excess weight. After an arrival, staff can close a short delivery with an explanation. Fermented stock is posted when the batch is completed. |
+
+A requisition can have several assignments, and a single printed receipt number can cover several item lines. Each physical arrival belongs to a specific receipt line. This lets staff answer two different questions about the same purchase. The assignment shows how much cash was accounted for, and its receiving records show how much product arrived. [Requisition screens](lib/features/requisitions/presentation/) · [Receiving screen](lib/features/receiving/presentation/receiving_screen.dart) · [Workflow writes](lib/data/requisitions_repository.dart)
+
+### Inventory and production
+
+The inventory landing screen has **Summary**, **In progress**, **Alerts** and **History** tabs. Staff can search and filter stock by status, inspect bean, tablea and packaging balances, and open an item to see its movements. Inventory settings provides camera scanning, manual item-code lookup and count history. The **Export reports** menu currently opens an on-screen stock report with item counts and separate totals for weight and pieces. [Inventory home](lib/features/inventory/presentation/inventory_home_view.dart) · [Item, scanner and report screens](lib/features/inventory/presentation/inventory_screen.dart)
+
+| Operation | Effect on stock |
+| --- | --- |
+| Manual movement | Staff record a positive quantity, direction and reason. A dispatch is limited by stock on hand. Undoing an eligible movement writes a linked movement in the opposite direction and preserves the original entry. Low stock includes equality with the reorder level. |
+| Fermentation | Wet beans stay in a timed batch with a display code and box. Staff see due batches in the app, and Android can schedule a local reminder. Completion records final weight, credits the selected fermented bean item and links the stock movement to its batch. |
+| Sun drying | Starting a drying run consumes fermented stock. Completing it credits dried beans, records output weight and makes weight loss traceable. Output cannot exceed input. |
+| Tablea production | One posting consumes dried beans, pouches and stickers and credits finished pieces. For sized products, 75 g or 120 g packaging must match the tablea, with one pouch and one matching regular or fermented sticker per piece. The matcher also supports legacy unsized sets. Production is recorded as a completed run. |
+| Monthly count | The checklist compares counts against the current catalog. Staff enter physical quantities and explain variances. A difference creates a linked adjustment movement. The checklist shows completion once each current item has a count for the month. |
+
+Balances are tracked per catalog item. The movement history provides traceability, while lot-level FIFO allocation and individual rack balances remain outside the implemented inventory model. [Inventory writes](lib/data/inventory_repository.dart) · [Product matching](lib/features/inventory/product_match.dart) · [Counts, production and drying screens](lib/features/inventory/presentation/inventory_workflows_screen.dart)
+
+### Suppliers, inspections and harvest outlook
+
+**Supplier Quality.** Staff maintain regular and non-regular supplier contacts and record inspected and defective weights. The inspection grade uses the delivery's defect fraction. The supplier grade pools the five most recent inspections by inspection date, dividing their total defective weight by their total inspected weight. The default cutoffs are A below 5%, B from 5% to under 10%, C from 10% to under 15%, and D from 15%. Configured grading settings override the defaults. An inspection, the supplier's updated grade and an activity entry are saved together. [Grading logic](lib/core/grading.dart) · [Quality repository](lib/data/quality_repository.dart)
+
+**Harvest Outlook.** Staff enter a combined monthly harvest total in kilograms. For each of the next three calendar months, the calculator sums observations by historical month, then averages totals for that calendar month across prior years. It excludes the current, incomplete month. A recorded zero contributes to the average, missing history yields no estimate, and one matching year is flagged as low confidence. Staff can save eligible months. An administrator can override a saved prediction, and recalculation preserves the manual value. The model also supports expected demand, actual supply and season. The app can read stored stockpile alerts. The forecast save operation writes the monthly forecast only. [Calculator](lib/features/forecast/domain/harvest_forecast_calculator.dart) · [Outlook screen](lib/features/forecast/presentation/forecast_screen.dart) · [Forecast repository](lib/data/forecasting_repository.dart)
+
+**Standalone prototypes.** The process-entry and telemetry screens demonstrate local form feedback and sample sensor readings. Neither screen is registered in app navigation. Operational fermentation, drying and production use the inventory workflows above. [Prototype notes](docs/process-and-telemetry-prototypes.md)
+
+## Architecture
+
+| Location | Responsibility |
+| --- | --- |
+| [App entry point](lib/main.dart) | Initializes Firebase and Firestore caching on Android, creates the Riverpod scope, applies the Material theme and registers routes. |
+| [Shared code](lib/core/) | Staff session and providers, supplier service injection, entity navigation, grading and weight helpers, theme and reusable widgets. |
+| [Feature modules](lib/features/) | Screens grouped by staff workflow, forecast calculator, requisition PDF generation, scan capture, numbering and fermentation notifications. |
+| [Repositories](lib/data/) | Typed Firestore reads, snapshot streams, batched writes, transactions and activity logging. |
+| [Models](lib/models/) | Dart document types, Firestore converters, nested preference map and enum wire values. |
+| [PDF assets](assets/pdf/) | Bundled regular and bold Roboto fonts and license for requisition PDFs. |
+| [Firebase rules](firestore.rules) and [indexes](firestore.indexes.json) | Staff access and workflow write constraints, composite query indexes and the scan payload index exemption. |
+
+Named routes are `/`, `/home`, `/inventory`, `/purchasing`, `/receiving`, `/suppliers`, `/forecast`, `/alerts`, `/profile` and `/activity`. Both entry routes use the staff gate. The dashboard opens requisitions directly with a widget route. Detail views, forms, reports and scans open from their parent feature.
+
+**Persistence and device services.** Firebase Authentication manages credentials. Cloud Firestore holds operational data and uses persistent Android caching with unlimited cache size. Some screens show cached results or pending writes. Server-only harvest history, Firestore transactions and the first requisition device-code claim require connectivity. SQLite stores device numbering and review drafts with captured pages. A requisition number includes the reserved device code, date and sequence. A fermentation display code includes the day, a device letter and a daily counter. [Numbering](lib/features/requisitions/requisition_number.dart) · [Batch codes](lib/features/inventory/batch_code.dart) · [Review draft storage](lib/features/requisitions/scan_capture_service.dart)
+
+Flutter and Material provide the UI, Riverpod supplies state and dependencies, and `sqflite` handles local tables. `mobile_scanner` reads inventory codes. `image_picker` and `flutter_image_compress` handle images, `pdf` and `printing` generate and share PDFs, and `flutter_local_notifications` and `timezone` schedule fermentation reminders. Firebase App Check is declared in the manifest and has no activation call in startup. [Dependency versions](pubspec.lock)
+
+### Repository responsibilities
+
+| Repository or service | Data and operations |
+| --- | --- |
+| [UsersRepository](lib/data/users_repository.dart) | Staff profiles, username lookups, profile and preference updates, setting reads and activity queries. |
+| [InventoryRepository](lib/data/inventory_repository.dart) | Catalog, reorder points, stock balances and movements, reversals, monthly counts, fermentation, drying and production. |
+| [RequisitionsRepository](lib/data/requisitions_repository.dart) | Device-code claims, numbered requests, decisions and scans, assignments, receipts, cash reconciliation and physical deliveries. |
+| [SuppliersRepository](lib/data/suppliers_repository.dart) | Supplier and assignment directory reads, including walk-in supplier setup and consolidator and cashier lookups. |
+| [QualityRepository](lib/data/quality_repository.dart) | Inspection history, grading cutoffs and inspection saves. |
+| [ForecastingRepository](lib/data/forecasting_repository.dart) | Harvest observations, full server history, calculated baselines, manual predictions and stockpile alert reads. |
+| [AlertsRepository](lib/data/alerts_repository.dart) | Per-user inbox, read status, alert creation and due-fermentation checks. |
+| [ActivityLogService](lib/data/activity_log_service.dart) | Appends actor, target, description and timestamp to an operation's batch or transaction. |
+
+## Firestore model reference
+
+The tables group the 25 document models by workflow. The path gives the document key. Field types are Dart types used by the converters, and `?` means nullable. Some non-null properties have defaults for older documents. The model links include the exact serialization and default values.
+
+Weights use integer grams, inventory quantities use the item's `g` or `pcs` unit, money uses integer Philippine centavos, and monthly keys use `YYYY-MM`. New weight-based purchase prices are per kilogram. The line amount in centavos is grams × price per kg ÷ 1,000, rounded to the nearest centavo. Historical lines without a pricing unit use their stored per-unit price. Names recorded alongside IDs preserve the label used at the time of an event. [Purchase calculations](lib/features/requisitions/requisition_values.dart)
+
+The main traceability chain runs from a request to the stock it produces. Solid links in this diagram show nested Firestore documents. Dotted links connect records by stored IDs or paths.
+
+```mermaid
+flowchart LR
+    R[Requisition] --> A[Assignment]
+    R --> V[Review]
+    V -.-> S[Scan]
+    A --> L[Receipt line]
+    L --> D[Receiving]
+    D -. wet beans .-> F[Fermentation batch]
+    D -. stock delivery .-> M[Stock movement]
+    F -. completion .-> M
+    DR[Drying run] -.-> M
+    PR[Production run] -.-> M
+    C[Stock count] -. adjustment .-> M
+    M -.-> I[Inventory item]
 ```
 
-Run the project checks with the following commands.
+### Staff, settings and activity
+
+| Model and document path | Purpose | Document fields by type |
+| --- | --- | --- |
+| [AppUser](lib/models/app_user.dart)<br>`users/{uid}` | Staff identity, role and personal preferences. The UID is the Auth account key. | `String` `name`, `username`, `email`<br>`UserRole` `role`<br>`Timestamp` `createdAt`<br>`String?` `phone`, `coOpName`, `avatarBase64`<br>`NotificationPreferences` `notificationPreferences` |
+| [UsernameEntry](lib/models/username_entry.dart)<br>`usernames/{username}` | Username lookup pointing to the staff UID and email. | `String` `email`, `uid` |
+| [AppSetting](lib/models/app_setting.dart)<br>`settings/{key}` | Numeric configuration keyed by the setting's wire value. | `num` `value`<br>`String` `updatedBy`<br>`Timestamp` `updatedAt` |
+| [AppAlert](lib/models/app_alert.dart)<br>`alerts/{id}` | Inbox message for one user with read status and an optional navigation target. | `String` `userId`, `title`, `message`<br>`AlertType` `type`<br>`String?` `targetType`, `targetId`<br>`bool` `isRead`<br>`Timestamp` `createdAt` |
+| [ActivityLog](lib/models/activity_log.dart)<br>`activityLogs/{id}` | Append-only audit event with optional before and after values. | `String?` `userId`, `entityId`<br>`String` `action`, `entityType`, `description`<br>`Map<String, dynamic>?` `oldValues`, `newValues`<br>`Timestamp` `createdAt` |
+
+### Purchasing and receiving
+
+In these paths, `R` is `requisitions/{requisitionId}`, `A` is `R/assignments/{assignmentId}`, and `L` is `A/receipts/{receiptId}`. Review scans live in a top-level collection and reference their review and request by ID.
+
+| Model and document path | Purpose | Document fields by type |
+| --- | --- | --- |
+| [Requisition](lib/models/requisition.dart)<br>`requisitions/{id}` | Request header. Revision and child IDs track changes across workflow steps. | `String` `requisitionNo`, `preparedBy`, `preparedByName`, `notes`<br>`RequisitionTriggerType` `triggerType`<br>`RequisitionStatus` `status`<br>`Timestamp` `createdAt`<br>`List<String>?` `itemIds`, `assignmentIds`<br>`int` `openAssignmentCount`, `revision`<br>`String?` `lastAssignmentId` |
+| [RequisitionItem](lib/models/requisition_item.dart)<br>`R/items/{id}` | Requested item, estimated price and unit. Wet bean lines use the purchase item ID and kind. | `String` `itemId`, `itemName`<br>`int` `quantityRequested`, `estimatedUnitPrice`<br>`String?` `pricingUnit`, `kind` |
+| [RequisitionReview](lib/models/requisition_review.dart)<br>`R/reviews/{id}` | Decision for a review round, including recorded manager and ordered scan IDs. | `ReviewDecision` `decision`<br>`String` `reviewerName`, `recordedBy`, `remarks`<br>`List<String>` `scanIds`<br>`Timestamp` `decidedAt` |
+| [Scan](lib/models/scan.dart)<br>`scans/{id}` | One signed-page image. Each JPEG is limited to 400,000 bytes before base64 encoding. | `String` `requisitionId`, `reviewId`, `mimeType`, `dataBase64`<br>`int` `page`<br>`Timestamp` `createdAt` |
+| [RequisitionAssignment](lib/models/requisition_assignment.dart)<br>`R/assignments/{id}` | Buyer and supplier assignment, advance, cashier names, receipt IDs and returned cash. | `String` `consolidatorId`, `consolidatorName`, `supplierId`, `supplierName`<br>`Timestamp` `assignedAt`<br>`AssignmentStatus` `status`<br>`List<String>?` `receiptIds`, `reconciledReceiptIds`<br>`int?` `amountIssued`, `amountReturned`<br>`String?` `issuedByName`, `issuedRecordedBy`, `acknowledgmentReceiptNo`, `reconciledByName`, `reconciledRecordedBy`<br>`Timestamp?` `issuedAt`, `reconciledAt` |
+| [AssignmentReceipt](lib/models/assignment_receipt.dart)<br>`A/receipts/{id}` | One purchased item. Tracks cumulative deliveries and short-delivery closure. | `String` `receiptNo`, `itemId`, `itemName`<br>`int` `quantity`, `unitPrice`, `receivedQuantity`<br>`String?` `pricingUnit`, `kind`, `deliveryCloseNote`, `deliveryClosedBy`, `lastReceivingId`<br>`bool` `deliveryClosed`<br>`Timestamp?` `deliveryClosedAt` |
+| [PurchaseReceiving](lib/models/purchase_receiving.dart)<br>`L/receivings/{id}` | One physical arrival for a purchased line, optionally linked to fermentation. | `int` `quantity`<br>`String` `recordedBy`, `note`<br>`Timestamp` `receivedAt`<br>`String?` `fermentationBatchId` |
+
+### Stock, fermentation and production
+
+| Model and document path | Purpose | Document fields by type |
+| --- | --- | --- |
+| [InventoryItem](lib/models/inventory_item.dart)<br>`inventoryItems/{id}` | Catalog definition, packaging identity, current balance and reorder point. | `String` `name`<br>`InventoryCategory` `category`<br>`InventoryVariant` `variant`<br>`int?` `sizeG`<br>`InventoryVariant?` `productVariant`<br>`InventoryUnit` `unit`<br>`int` `quantityOnHand`, `reorderLevel`<br>`String?` `lastMovementId`<br>`bool` `isDemo` |
+| [StockMovement](lib/models/stock_movement.dart)<br>`stockMovements/{id}` | Incoming or outgoing ledger entry with optional references to the operation that caused it. | `String` `itemId`, `itemName`, `userId`, `reason`<br>`StockMovementType` `type`<br>`int` `quantity`<br>`String?` `receiptPath`, `receivingId`, `batchCode`, `fermentationBatchId`, `reversalOf`, `stockCountId`, `productionRunId`, `dryingRunId`<br>`int?` `purchaseTotal`<br>`bool` `isDemo`<br>`Timestamp` `createdAt` |
+| [FermentationBatch](lib/models/fermentation_batch.dart)<br>`fermentationBatches/{id}` | Timed wet batch, box, purchase reference, actual yield and resulting movement. | `String` `userId`<br>`int` `wetWeightG`, `durationHours`<br>`Timestamp` `startedAt`, `endsAt`<br>`FermentationStatus` `status`<br>`String?` `supplier`, `purchaseRef`, `receiptPath`, `boxNumber`, `stockMovementId`, `batchCode`<br>`int?` `purchaseWeightG`, `varianceG`, `finalWeightG`<br>`Timestamp?` `completedAt`<br>`bool` `isDemo` |
+| [DryingRun](lib/models/drying_run.dart)<br>`dryingRuns/{id}` | Fermented input, dried output and movements for one drying cycle. | `String` `userId`, `fermentedItemId`<br>`DryingStatus` `status`<br>`Timestamp` `startedAt`<br>`int` `inputWeightG`<br>`Timestamp?` `completedAt`<br>`String?` `driedItemId`<br>`int?` `outputWeightG`<br>`List<String>` `movementIds`<br>`bool` `isDemo` |
+| [ProductionRun](lib/models/production_run.dart)<br>`productionRuns/{id}` | Bean and packaging consumption and finished tablea quantities for one posting. | `String` `userId`, `driedBeanItemId`, `pouchItemId`, `stickerItemId`, `tableaItemId`<br>`Timestamp` `createdAt`<br>`int` `driedBeanWeightG`, `pouchCount`, `stickerCount`, `tableaCount`<br>`List<String>` `movementIds`<br>`bool` `isDemo` |
+| [StockCount](lib/models/stock_count.dart)<br>`stockCounts/{id}` | Physical count and investigation. The stored difference is counted quantity minus system quantity. | `String` `itemId`, `userId`<br>`Timestamp` `countedAt`<br>`int` `systemQuantity`, `countedQuantity`, `difference`<br>`String?` `investigationNote`, `adjustmentMovementId`<br>`bool` `isDemo` |
+
+### Supplier directory and quality
+
+| Model and document path | Purpose | Document fields by type |
+| --- | --- | --- |
+| [Supplier](lib/models/supplier.dart)<br>`suppliers/{id}` | Contact details, regular status and grade from recent inspections. | `String` `name`<br>`String?` `phone`, `address`<br>`bool` `isRegular`<br>`SupplierGrade?` `currentGrade` |
+| [Consolidator](lib/models/consolidator.dart)<br>`consolidators/{id}` | Purchasing intermediary available for assignment while active. | `String` `name`<br>`String?` `phone`<br>`bool` `isActive` |
+| [Cashier](lib/models/cashier.dart)<br>`cashiers/{id}` | Active or inactive name for cash issuance and reconciliation. | `String` `name`<br>`bool` `isActive` |
+| [Inspection](lib/models/inspection.dart)<br>`inspections/{id}` | Delivery sample, defect weight and grade, optionally linked to a receipt. | `String` `supplierId`, `supplierName`, `inspectedBy`<br>`String?` `receiptPath`<br>`int` `totalWeightG`, `defectiveWeightG`<br>`SupplierGrade` `grade`<br>`Timestamp` `inspectedAt` |
+
+### Harvest and forecasts
+
+| Model and document path | Purpose | Document fields by type |
+| --- | --- | --- |
+| [HarvestRecord](lib/models/harvest_record.dart)<br>`harvestRecords/{id}` | Monthly observation, optionally attributable to one supplier. | `String?` `supplierId`<br>`String` `periodMonth`, `recordedBy`<br>`int` `weightG`<br>`Timestamp` `recordedAt` |
+| [Forecast](lib/models/forecast.dart)<br>`forecasts/{periodMonth}` | Monthly baseline, effective prediction, source and optional planning values. | `int?` `calculatedSupplyG`, `expectedDemandG`, `actualSupplyG`<br>`int` `predictedSupplyG`<br>`ForecastSource` `source`<br>`String?` `adjustedBy`, `adjustmentNote`<br>`SeasonType?` `seasonType`<br>`Timestamp` `generatedAt` |
+| [StockpileAlert](lib/models/stockpile_alert.dart)<br>`stockpileAlerts/{forecastId}` | Shortfall snapshot keyed by forecast month, with optional acknowledgment and requisition link. | `String` `message`<br>`int` `shortfallG`<br>`StockpileAlertStatus` `status`<br>`Timestamp` `createdAt`<br>`String?` `acknowledgedBy`, `requisitionId`<br>`Timestamp?` `acknowledgedAt` |
+
+`NotificationPreferences` is embedded in `AppUser`. Its four boolean fields are `requisitions`, `lowStock`, `fermentation` and `quality`, each defaulting to true. The additional `deviceCodes/{code}` collection stores `registeredBy` and `createdAt` for each reserved requisition numbering code and is accessed directly by the requisition repository. [Profile model](lib/models/app_user.dart) · [Device-code reservation](lib/data/requisitions_repository.dart)
+
+### Stored enum values
+
+Enum values are serialized as the strings below. `SettingKey` values are document IDs. [Dart enum definitions](lib/models/firestore_enums.dart)
+
+| Enum | Wire values |
+| --- | --- |
+| `UserRole` | `admin`, `procurement_officer` |
+| `SettingKey` | `alert_coverage_threshold`, `forecast_horizon_months`, `grade_a_max_defect`, `grade_b_max_defect`, `grade_c_max_defect` |
+| `InventoryCategory` | `bean`, `tablea`, `packaging` |
+| `InventoryVariant` | `dried`, `fermented`, `fermented_tablea`, `regular_tablea`, `pouch`, `sticker` |
+| `InventoryUnit` | `g`, `pcs` |
+| `StockMovementType` | `in`, `out` |
+| `FermentationStatus` | `fermenting`, `done` |
+| `DryingStatus` | `drying`, `done` |
+| `RequisitionTriggerType` | `low_stock_alert`, `urgent_request`, `lean_season_stockpile`, `weekly_schedule` |
+| `RequisitionStatus` | `draft`, `submitted`, `approved`, `denied`, `cancelled`, `purchased`, `reconciled` |
+| `ReviewDecision` | `approved`, `denied` |
+| `AssignmentStatus` | `assigned`, `issued`, `reconciled` |
+| `SupplierGrade` | `A`, `B`, `C`, `D` |
+| `ForecastSource` | `calculated`, `manual` |
+| `SeasonType` | `peak`, `normal`, `lean` |
+| `StockpileAlertStatus` | `active`, `acknowledged`, `resolved` |
+| `AlertType` | `requisition`, `low_stock`, `fermentation`, `quality`, `system` |
+
+## Tests
+
+Run the analyzer and checked-in Dart unit and widget suites from the project root.
 
 ```sh
 flutter analyze
 flutter test
 ```
 
-Verified **9 December 2026** with Flutter 3.50.0. Analysis exited 0 with **No issues found**. The default widget suite passed **1/1**, and the separate data-layer checks reproduced below passed **20/20**.
+| Suite | What it exercises | How to run |
+| --- | --- | --- |
+| [Dart and widget tests](test/) | Model conversion, grading, weights and pricing, forecast calculation, permissions shown in the UI, PDFs, receiving, counts, inventory and profile screens. | `flutter test`, or target a file such as `flutter test test/wet_receiving_test.dart`. |
+| [Auth and Firestore rule suites](test/rules/) | Requisition transitions, inventory writes, staff profile changes, alerts and activity access. | Run with the Firebase CLI, Node.js and Auth/Firestore emulators. Use a fresh emulator session per suite to isolate fixtures. See the example below. |
+| [Forecast rules](test/firestore/forecast_rules.test.cjs) | Forecast creation, recalculation and role restrictions on overrides. | Uses project `demo-cacao-forecast`. The suite requires `firebase` and `@firebase/rules-unit-testing` on Node's module path. |
+| [Example-data test](test/replace_demo_with_examples.test.mjs) | Replacement and preservation of example records in the Firestore emulator. | Run with `node --test test/replace_demo_with_examples.test.mjs` inside a fresh Firestore emulator session for `demo-cacao-req`. |
+| [Android integration tests](integration_test/) | SQLite batch numbering across restarts and a requisition workflow against Firebase emulators. | On an Android emulator, run either file with `flutter test integration_test/FILE_NAME.dart -d ANDROID_DEVICE_ID`. The requisition test also needs Auth and Firestore running for `demo-cacao-req`. |
 
-## 8. Testing
-
-| Suite | Coverage | How to run |
-|---|---|---|
-| Checked-in widget test | Pumps `CacaoApp`, advances 3.5 seconds and finds “CACAO MONITORING” and “Log in”. It exercises the UI without calling `main()`. | `flutter test` or `flutter test test/widget_test.dart` |
-| 19 model checks | One fake document per model. Verifies the document key and exact serialized map, with populated fields and a second all-null optional-field case where applicable. Includes timestamps, enum wire values, centavos, grams and the alert snapshot. | Use the local reproduction below. |
-| One repository path check | With Firebase Core mocked, constructs all 19 typed collection references and verifies their paths, including nested receipts and top-level scans. | Included in the same local reproduction. |
-
-The original 20 checks passed using a temporary test file. The equivalent reproduction below runs locally without Firebase credentials or a database. Its results cover conversion and paths. Live reads, rules, offline synchronization and business workflows need separate tests. **TODO** — promote the data-layer checks to a maintained suite under `test/` so default test discovery includes them. [Checked-in widget test](test/widget_test.dart)
-
-<details>
-<summary>Run the 20 local Firestore checks</summary>
-
-After `flutter pub get`, save the following Dart block as `build/firestore_checks_test.dart` (create `build/` if needed). Run from the project root.
+For example, this runs the requisition rules suite against isolated emulator data. Auth uses port 9099 and Firestore uses 8080. The Android requisition integration test reaches the host at `10.0.2.2` by default and accepts an `EMULATOR_HOST` Dart define. [Emulator configuration](firebase.json)
 
 ```sh
-flutter test --no-pub --reporter expanded build/firestore_checks_test.dart
+firebase emulators:exec --only auth,firestore --project demo-cacao-req "node --test test/rules/requisitions.test.mjs"
 ```
 
-```dart
-import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:firebase_core/firebase_core.dart';
-import 'package:firebase_core_platform_interface/test.dart';
-import 'package:flutter_test/flutter_test.dart';
+## Project guides and example data
 
-import 'package:cacao_app_prototype/data/forecasting_repository.dart';
-import 'package:cacao_app_prototype/data/inventory_repository.dart';
-import 'package:cacao_app_prototype/data/quality_repository.dart';
-import 'package:cacao_app_prototype/data/requisitions_repository.dart';
-import 'package:cacao_app_prototype/data/suppliers_repository.dart';
-import 'package:cacao_app_prototype/data/users_repository.dart';
-import 'package:cacao_app_prototype/models/activity_log.dart';
-import 'package:cacao_app_prototype/models/app_setting.dart';
-import 'package:cacao_app_prototype/models/app_user.dart';
-import 'package:cacao_app_prototype/models/assignment_receipt.dart';
-import 'package:cacao_app_prototype/models/consolidator.dart';
-import 'package:cacao_app_prototype/models/fermentation_batch.dart';
-import 'package:cacao_app_prototype/models/forecast.dart';
-import 'package:cacao_app_prototype/models/harvest_record.dart';
-import 'package:cacao_app_prototype/models/inspection.dart';
-import 'package:cacao_app_prototype/models/inventory_item.dart';
-import 'package:cacao_app_prototype/models/requisition.dart';
-import 'package:cacao_app_prototype/models/requisition_assignment.dart';
-import 'package:cacao_app_prototype/models/requisition_item.dart';
-import 'package:cacao_app_prototype/models/requisition_review.dart';
-import 'package:cacao_app_prototype/models/scan.dart';
-import 'package:cacao_app_prototype/models/stock_movement.dart';
-import 'package:cacao_app_prototype/models/stockpile_alert.dart';
-import 'package:cacao_app_prototype/models/supplier.dart';
-import 'package:cacao_app_prototype/models/username_entry.dart';
-
-class LocalSnapshot extends Fake implements DocumentSnapshot<Map<String, dynamic>> {
-  LocalSnapshot(this.id, this.fields);
-  @override
-  final String id;
-  final Map<String, dynamic> fields;
-  @override
-  Map<String, dynamic> data() => fields;
-}
-
-void roundTrip<T>(
-  FromFirestore<T> read,
-  Map<String, dynamic> Function(T) write,
-  String Function(T) idOf,
-  String docId,
-  Map<String, dynamic> fields, [
-  Set<String> nullable = const {},
-]) {
-  test('$T round trip', () {
-    for (final data in [
-      fields,
-      if (nullable.isNotEmpty) {...fields, for (final key in nullable) key: null},
-    ]) {
-      final model = read(LocalSnapshot(docId, data), null);
-      expect(idOf(model), docId);
-      expect(write(model), data);
-    }
-  });
-}
-
-void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
-  setupFirebaseCoreMocks();
-  final time = Timestamp(1700000000, 123456000);
-
-  roundTrip(AppUser.fromFirestore, (m) => m.toFirestore(),
-      (m) => m.uid, 'document-1', {
-        'name': 'name-example', 'username': 'username-example', 'email': 'email-example',
-        'role': 'procurement_officer', 'createdAt': time,
-      });
-
-  roundTrip(UsernameEntry.fromFirestore, (m) => m.toFirestore(),
-      (m) => m.username, 'document-1', {
-        'email': 'email-example', 'uid': 'uid-example',
-      });
-
-  roundTrip(AppSetting.fromFirestore, (m) => m.toFirestore(),
-      (m) => m.key.wireValue, 'alert_coverage_threshold', {
-        'value': 0.8, 'updatedBy': 'updatedBy-example', 'updatedAt': time,
-      });
-
-  roundTrip(ActivityLog.fromFirestore, (m) => m.toFirestore(),
-      (m) => m.id, 'document-1', {
-        'userId': 'userId-example', 'action': 'action-example', 'entityType': 'entityType-example',
-        'entityId': 'entityId-example', 'oldValues': {'weightG': 104}, 'newValues': {'weightG': 105},
-        'description': 'description-example', 'createdAt': time,
-      }, {'userId', 'entityId', 'oldValues', 'newValues'});
-
-  roundTrip(InventoryItem.fromFirestore, (m) => m.toFirestore(),
-      (m) => m.id, 'document-1', {
-        'name': 'name-example', 'category': 'packaging', 'variant': 'sticker', 'sizeG': 75,
-        'unit': 'pcs', 'quantityOnHand': 105, 'reorderLevel': 106,
-      }, {'sizeG'});
-
-  roundTrip(StockMovement.fromFirestore, (m) => m.toFirestore(),
-      (m) => m.id, 'document-1', {
-        'itemId': 'itemId-example', 'itemName': 'itemName-example', 'userId': 'userId-example',
-        'type': 'out', 'quantity': 104, 'reason': 'reason-example',
-        'receiptPath': 'receiptPath-example', 'createdAt': time,
-      }, {'receiptPath'});
-
-  roundTrip(FermentationBatch.fromFirestore, (m) => m.toFirestore(),
-      (m) => m.id, 'document-1', {
-        'userId': 'userId-example', 'wetWeightG': 101, 'startedAt': time, 'durationHours': 103,
-        'endsAt': time, 'status': 'done', 'finalWeightG': 106, 'completedAt': time,
-        'stockMovementId': 'stockMovementId-example',
-      }, {'finalWeightG', 'completedAt', 'stockMovementId'});
-
-  roundTrip(Requisition.fromFirestore, (m) => m.toFirestore(),
-      (m) => m.id, 'document-1', {
-        'requisitionNo': 'requisitionNo-example', 'triggerType': 'weekly_schedule',
-        'preparedBy': 'preparedBy-example', 'preparedByName': 'preparedByName-example',
-        'status': 'reconciled', 'notes': 'notes-example', 'createdAt': time,
-      });
-
-  roundTrip(RequisitionItem.fromFirestore, (m) => m.toFirestore(),
-      (m) => m.id, 'document-1', {
-        'itemId': 'itemId-example', 'itemName': 'itemName-example', 'quantityRequested': 102,
-        'estimatedUnitPrice': 103,
-      });
-
-  roundTrip(RequisitionReview.fromFirestore, (m) => m.toFirestore(),
-      (m) => m.id, 'document-1', {
-        'decision': 'denied', 'reviewerName': 'reviewerName-example',
-        'recordedBy': 'recordedBy-example', 'scanIds': ['scan-1', 'scan-2'],
-        'remarks': 'remarks-example', 'decidedAt': time,
-      });
-
-  roundTrip(RequisitionAssignment.fromFirestore, (m) => m.toFirestore(),
-      (m) => m.id, 'document-1', {
-        'consolidatorId': 'consolidatorId-example', 'consolidatorName': 'consolidatorName-example',
-        'supplierId': 'supplierId-example', 'supplierName': 'supplierName-example', 'assignedAt': time,
-        'status': 'reconciled', 'amountIssued': 106, 'issuedByName': 'issuedByName-example',
-        'issuedRecordedBy': 'issuedRecordedBy-example',
-        'acknowledgmentReceiptNo': 'acknowledgmentReceiptNo-example', 'issuedAt': time,
-        'amountReturned': 111, 'reconciledByName': 'reconciledByName-example',
-        'reconciledRecordedBy': 'reconciledRecordedBy-example', 'reconciledAt': time,
-      }, {'amountIssued', 'issuedByName', 'issuedRecordedBy', 'acknowledgmentReceiptNo', 'issuedAt', 'amountReturned', 'reconciledByName', 'reconciledRecordedBy', 'reconciledAt'});
-
-  roundTrip(AssignmentReceipt.fromFirestore, (m) => m.toFirestore(),
-      (m) => m.id, 'document-1', {
-        'receiptNo': 'receiptNo-example', 'itemId': 'itemId-example', 'itemName': 'itemName-example',
-        'quantity': 103, 'unitPrice': 104,
-      });
-
-  roundTrip(Scan.fromFirestore, (m) => m.toFirestore(),
-      (m) => m.id, 'document-1', {
-        'requisitionId': 'requisitionId-example', 'reviewId': 'reviewId-example', 'page': 102,
-        'mimeType': 'image/jpeg', 'dataBase64': 'Y2FjYW8=', 'createdAt': time,
-      });
-
-  roundTrip(Supplier.fromFirestore, (m) => m.toFirestore(),
-      (m) => m.id, 'document-1', {
-        'name': 'name-example', 'phone': 'phone-example', 'isRegular': true, 'currentGrade': 'D',
-      }, {'phone', 'currentGrade'});
-
-  roundTrip(Consolidator.fromFirestore, (m) => m.toFirestore(),
-      (m) => m.id, 'document-1', {
-        'name': 'name-example', 'phone': 'phone-example', 'isActive': true,
-      }, {'phone'});
-
-  roundTrip(Inspection.fromFirestore, (m) => m.toFirestore(),
-      (m) => m.id, 'document-1', {
-        'supplierId': 'supplierId-example', 'supplierName': 'supplierName-example',
-        'receiptPath': 'receiptPath-example', 'inspectedBy': 'inspectedBy-example',
-        'totalWeightG': 104, 'defectiveWeightG': 105, 'grade': 'D', 'inspectedAt': time,
-      }, {'receiptPath'});
-
-  roundTrip(HarvestRecord.fromFirestore, (m) => m.toFirestore(),
-      (m) => m.id, 'document-1', {
-        'supplierId': 'supplierId-example', 'periodMonth': '2026-12', 'weightG': 102,
-        'recordedBy': 'recordedBy-example', 'recordedAt': time,
-      }, {'supplierId'});
-
-  roundTrip(Forecast.fromFirestore, (m) => m.toFirestore(),
-      (m) => m.periodMonth, '2026-12', {
-        'calculatedSupplyG': 100, 'predictedSupplyG': 101, 'source': 'manual',
-        'adjustedBy': 'adjustedBy-example', 'adjustmentNote': 'adjustmentNote-example',
-        'expectedDemandG': 105, 'seasonType': 'lean', 'generatedAt': time, 'actualSupplyG': 108,
-      }, {'calculatedSupplyG', 'adjustedBy', 'adjustmentNote', 'actualSupplyG'});
-
-  roundTrip(StockpileAlert.fromFirestore, (m) => m.toFirestore(),
-      (m) => m.forecastId, '2026-12', {
-        'message': 'message-example', 'shortfallG': 101, 'status': 'resolved', 'createdAt': time,
-        'acknowledgedBy': 'acknowledgedBy-example', 'acknowledgedAt': time,
-        'requisitionId': 'requisitionId-example',
-      }, {'acknowledgedBy', 'acknowledgedAt', 'requisitionId'});
-
-  test('All 19 typed collection paths', () async {
-    await Firebase.initializeApp();
-    final db = FirebaseFirestore.instance;
-    final users = UsersRepository(db);
-    final stock = InventoryRepository(db);
-    final req = RequisitionsRepository(db);
-    final partners = SuppliersRepository(db);
-    final quality = QualityRepository(db);
-    final outlook = ForecastingRepository(db);
-    const parent = 'requisitions/req';
-    expect(users.users.path, 'users');
-    expect(users.usernames.path, 'usernames');
-    expect(users.settings.path, 'settings');
-    expect(users.activityLogs.path, 'activityLogs');
-    expect(stock.inventoryItems.path, 'inventoryItems');
-    expect(stock.stockMovements.path, 'stockMovements');
-    expect(stock.fermentationBatches.path, 'fermentationBatches');
-    expect(req.requisitions.path, 'requisitions');
-    expect(req.items('req').path, '$parent/items');
-    expect(req.reviews('req').path, '$parent/reviews');
-    expect(req.assignments('req').path, '$parent/assignments');
-    expect(req.receipts('req', 'assignment').path, '$parent/assignments/assignment/receipts');
-    expect(req.scans.path, 'scans');
-    expect(partners.suppliers.path, 'suppliers');
-    expect(partners.consolidators.path, 'consolidators');
-    expect(quality.inspections.path, 'inspections');
-    expect(outlook.harvestRecords.path, 'harvestRecords');
-    expect(outlook.forecasts.path, 'forecasts');
-    expect(outlook.stockpileAlerts.path, 'stockpileAlerts');
-  });
-}
-```
-
-</details>
-
-## 9. Roadmap / next steps
-
-These are planned client features under the Spark-only constraint. Cloud Functions has no implementation or planned role.
-
-1. **Staff access and data binding.** Connect login to Firebase Auth, load the staff role and provide the repositories to screens via Riverpod. Add loading, empty and error states.
-2. **Stock and fermentation.** Build inventory views and write methods. Record each movement and its corresponding `FieldValue.increment()` on the item in one `WriteBatch`. Capture actual final weight at fermentation completion and use a local timer notification.
-3. **Purchasing.** Implement draft, submission, approved/denied review with scan evidence for approval, assignments, cash issuance, receipt lines and reconciliation. Keep review scans compressed to the planned 400 KB limit.
-4. **Supplier quality.** Persist inspections and recompute the supplier's cached grade in the same batch using the pooled defect rate from the latest five inspections and configured thresholds.
-5. **Forecasting and alerts.** Aggregate harvest history by month, preserve manual supply overrides, and create at most one alert per month for low coverage or a lean season. Save the shortfall at firing time.
-6. **Rules and verification.** Complete the write policies, seed/bootstrap process and tests described in §§5–8.
-
-## 10. Conventions
-
-| Topic | Project convention |
-|---|---|
-| Names and keys | Dart files use `snake_case`, classes use `UpperCamelCase`, document fields and collection names use `lowerCamelCase`. Preserve exact wire strings and case, including supplier grades and setting keys. |
-| Serialization | Use `fromFirestore(snapshot, [options])` and `toFirestore()`. There are no `fromMap` or `toMap` APIs. IDs come from the document path. Nullable fields are included as null on serialization. |
-| Reads and pagination | Pass a named `limit` to override the default of 50 for list watchers. This returns one limited result set. Cursor pagination is unimplemented. Names sort ascending, dated activity and operational lists generally sort newest first, and forecasts sort by descending document ID. Settings, requisition items and receipts have no explicit sort. |
-| Errors | A successful single-document read returns null for a missing document. Repositories propagate SDK and conversion errors through the future or stream. Unknown enum strings raise `FormatException`. Missing or wrongly typed required fields fail strict casts. |
-| Offline writes (planned) | Use field-specific `update()` for existing documents. Use a single batch for coupled stock writes. Writes that must work offline cannot depend on a Firestore transaction. |
-| Identity and secrets | Firebase Auth owns passwords. Keep passwords, PINs and credential hashes out of Firestore, including audit maps. The only user roles are `admin` and `procurement_officer`. |
+- **Firebase access and configuration.** Project access, Android configuration, staff sign-in prerequisites and rules deployment are documented in the [collaborator setup guide](FIREBASE_SETUP.md).
+- **Feature history and scenarios.** The feature audit records the implementation at the time of that review. Its test-data companion lists scenarios and expected results. Purchasing, receiving and onboarding have evolved since that snapshot. [Feature audit](docs/FEATURE_AUDIT.md) · [Test scenarios](docs/TEST_DATA.md)
+- **Workflow notes.** The project includes guides for [stock movements](docs/manual-stock-movements.md), [scanning and reports](docs/inventory-scan-and-reports.md), [drying](docs/drying-runs.md), [supplier quality](docs/supplier-contacts-and-quality.md), [harvest forecasting](docs/harvest-history-and-forecast.md), [staff profiles](docs/staff-access-and-profile.md), [alerts](docs/alerts-inbox-and-preferences.md) and [activity history](docs/activity-history.md).
+- **Example-data maintenance.** One tool previews replacement of demo records and requires the preview digest to apply it. A separate reset tool replaces business records while preserving staff accounts and profiles. The Android cleanup script clears local Firestore cache, numbering and review drafts. These are maintenance operations on existing data, independent of app setup and testing. [Demo replacement](tool/replace_demo_with_examples.mjs) · [Business-data reset](tool/reset_with_examples.mjs) · [Android local cleanup](scripts/clear_example_local_data.ps1)

@@ -123,14 +123,22 @@ class AlertsRepository {
   }) async {
     final currentTime = now ?? DateTime.now();
     for (final batch in batches) {
-      if (batch.userId != userId ||
-          batch.status != FermentationStatus.fermenting) {
+      if (batch.status != FermentationStatus.fermenting) {
         continue;
       }
       if (batch.endsAt.toDate().isAfter(currentTime)) continue;
       final alertId = 'batch_due_${batch.id}_$userId';
       if (!_checkedDueBatches.add(alertId)) continue;
       try {
+        final matches = await alerts.where('userId', isEqualTo: userId).get();
+        if (matches.docs.any(
+          (doc) =>
+              doc.data().type == AlertType.fermentation &&
+              doc.data().targetType == 'fermentationBatch' &&
+              doc.data().targetId == batch.id,
+        )) {
+          continue;
+        }
         final existing = await alerts.doc(alertId).get();
         if (existing.exists) continue;
         await createAlert(

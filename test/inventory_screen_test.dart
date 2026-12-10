@@ -6,6 +6,9 @@ import 'package:cacao_app_prototype/models/firestore_enums.dart';
 import 'package:cacao_app_prototype/models/inventory_item.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:cacao_app_prototype/core/app_providers.dart';
+import 'package:cacao_app_prototype/models/app_alert.dart';
 
 void main() {
   testWidgets('Stock filters and long item fit a narrow phone', (tester) async {
@@ -37,16 +40,31 @@ void main() {
     expect(oneDecimalKgToGrams('-1'), isNull);
   });
 
-  testWidgets('inventory home fits a phone and offers stock actions', (
+  testWidgets('inventory home groups stock and opens the action menu', (
     tester,
   ) async {
-    tester.view.physicalSize = const Size(390, 844);
+    tester.view.physicalSize = const Size(320, 640);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(
       ProviderScope(
-        overrides: [staffProvider.overrideWith((_) => Stream.value(null))],
+        overrides: [
+          staffProvider.overrideWith((_) => Stream.value(null)),
+          visibleAlertsProvider.overrideWith(
+            (ref) => AsyncData([
+              AppAlert(
+                id: 'alert',
+                userId: 'staff',
+                type: AlertType.lowStock,
+                title: 'Low',
+                message: 'Beans are low.',
+                isRead: false,
+                createdAt: Timestamp.now(),
+              ),
+            ]),
+          ),
+        ],
         child: MaterialApp(
           home: InventoryScreen(
             catalog: Stream.value(const [
@@ -66,13 +84,37 @@ void main() {
       ),
     );
     await tester.pump();
-    expect(find.text('Cacao beans'), findsOneWidget);
-    expect(find.text('1 Low or out'), findsOneWidget);
-    await tester.tap(find.text('Cacao beans'));
-    await tester.pumpAndSettle();
-    expect(find.text('Stock in'), findsOneWidget);
-    expect(find.text('Stock out'), findsOneWidget);
+    expect(find.text('Summary'), findsOneWidget);
+    expect(find.text('In progress'), findsOneWidget);
+    expect(find.text('Alerts'), findsWidgets);
     expect(find.text('History'), findsOneWidget);
+    expect(find.text('Beans (1)'), findsOneWidget);
+    expect(find.text('Cacao beans'), findsOneWidget);
+    expect(find.text('1'), findsWidgets);
+    expect(
+      find.descendant(of: find.byType(CircleAvatar), matching: find.text('1')),
+      findsOneWidget,
+    );
+    await tester.tap(find.byTooltip('Inventory actions'));
+    await tester.pumpAndSettle();
+    expect(find.text('Start processing batch'), findsOneWidget);
+    expect(find.text('Finish batch'), findsOneWidget);
+    expect(find.text('No batch in progress'), findsOneWidget);
+    expect(find.text('No beans fermenting or drying'), findsOneWidget);
+    await tester.tapAt(const Offset(12, 200));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Inventory actions'), findsOneWidget);
+    final tabs = tester.widget<TabBar>(find.byType(TabBar)).controller!;
+    tabs.animateTo(1);
+    await tester.pumpAndSettle();
+    expect(find.text('Nothing fermenting right now.'), findsOneWidget);
+    expect(find.byTooltip('Inventory actions'), findsOneWidget);
+    tabs.animateTo(2);
+    await tester.pumpAndSettle();
+    expect(find.text('Beans are low.'), findsOneWidget);
+    tabs.animateTo(3);
+    await tester.pumpAndSettle();
+    expect(find.text('No stock history yet.'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

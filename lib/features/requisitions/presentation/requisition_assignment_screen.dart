@@ -169,6 +169,8 @@ class _AssignmentState extends ConsumerState<RequisitionAssignmentScreen> {
     List<InventoryItem> items,
   ) async {
     if (busy || !receiptForm.currentState!.validate()) return;
+    final actor = ref.read(staffProvider).value;
+    if (actor == null) return;
     final itemById = {for (final item in items) item.id: item};
     final lines = <AssignmentReceipt>[];
     for (final entry in entries) {
@@ -202,6 +204,7 @@ class _AssignmentState extends ConsumerState<RequisitionAssignmentScreen> {
             assignment,
             receiptNo: receiptNo.text,
             lines: lines,
+            actor: actor,
           );
     } catch (error) {
       appMessage('Receipt could not be saved: $error');
@@ -252,17 +255,26 @@ class _AssignmentState extends ConsumerState<RequisitionAssignmentScreen> {
       lines,
       returned,
     );
-    final message = difference == BigInt.zero
-        ? 'This settles cash. Record physical deliveries separately.'
-        : 'Difference: ${signedAmountPesos(difference)}. The cash does not balance. Record physical deliveries separately. Continue anyway?';
-    if (!await confirmAction(
-          context,
-          'Reconcile assignment?',
-          message,
-          'Reconcile',
-        ) ||
-        !mounted) {
-      return;
+    String? reason;
+    if (difference == BigInt.zero) {
+      if (!await confirmAction(
+            context,
+            'Reconcile assignment?',
+            'This settles cash. Record physical deliveries separately.',
+            'Reconcile',
+          ) ||
+          !mounted) {
+        return;
+      }
+    } else {
+      if (!actor.role.canReviewRequisitions) {
+        appMessage(
+          'Cash does not balance. Ask a manager or admin to review it.',
+        );
+        return;
+      }
+      reason = await _askForCashOverride(difference);
+      if (reason == null || !mounted) return;
     }
     queued(
       ref
@@ -273,8 +285,48 @@ class _AssignmentState extends ConsumerState<RequisitionAssignmentScreen> {
             actor,
             amountReturned: returned,
             reconciledByName: cashier.name,
+            overrideReason: reason,
           ),
       'Reconciliation',
+    );
+  }
+
+  Future<String?> _askForCashOverride(BigInt difference) {
+    final overrideForm = GlobalKey<FormState>();
+    var reason = '';
+    return showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Authorize cash difference'),
+        content: Form(
+          key: overrideForm,
+          child: TextFormField(
+            decoration: InputDecoration(
+              labelText: 'Reason',
+              helperText: 'Difference: ${signedAmountPesos(difference)}',
+            ),
+            maxLength: 500,
+            maxLines: 3,
+            onChanged: (value) => reason = value.trim(),
+            validator: (_) =>
+                reason.isEmpty ? 'Enter the override reason.' : null,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () {
+              if (overrideForm.currentState?.validate() == true) {
+                Navigator.pop(context, reason);
+              }
+            },
+            child: const Text('Authorize and reconcile'),
+          ),
+        ],
+      ),
     );
   }
 
@@ -485,8 +537,10 @@ class _AssignmentState extends ConsumerState<RequisitionAssignmentScreen> {
                               'Cash returned: ${pesos(a.amountReturned ?? 0)} by ${a.reconciledByName ?? 'Unknown'}',
                             ),
                             Text(
-                              'Difference: ${signedAmountPesos(cashDifference(a.amountIssued ?? 0, lines, a.amountReturned ?? 0))}',
+                              'Difference: ${signedAmountPesos(a.cashDifferenceCentavos == null ? cashDifference(a.amountIssued ?? 0, lines, a.amountReturned ?? 0) : BigInt.from(a.cashDifferenceCentavos!))}',
                             ),
+                            if (a.cashOverrideReason case final reason?)
+                              Text('Override by ${a.cashOverrideBy}: $reason'),
                             if (a.reconciledAt != null)
                               Text(
                                 'Settled: ${dateLabel(a.reconciledAt!.toDate())}',
@@ -828,9 +882,12 @@ class _AssignmentState extends ConsumerState<RequisitionAssignmentScreen> {
                                   }))}',
                                 ),
                                 TextButton.icon(
-                                  onPressed: () => setState(
-                                    () => entries.add(_ReceiptEntry()),
-                                  ),
+                                  onPressed:
+                                      entries.length >= maxReceiptLinesPerSave
+                                      ? null
+                                      : () => setState(
+                                          () => entries.add(_ReceiptEntry()),
+                                        ),
                                   icon: const Icon(Icons.add),
                                   label: const Text('Add line'),
                                 ),

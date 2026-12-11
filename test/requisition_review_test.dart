@@ -43,19 +43,19 @@ void main() {
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
       final actor = AppUser(
-        uid: 'officer',
-        name: 'Officer',
-        username: 'officer',
-        email: 'officer@example.test',
-        role: UserRole.procurementOfficer,
+        uid: 'manager',
+        name: 'Manager',
+        username: 'manager',
+        email: 'manager@example.test',
+        role: UserRole.manager,
         createdAt: Timestamp.now(),
       );
       final requisition = Requisition(
         id: 'req',
         requisitionNo: 'REQ-TEST',
         triggerType: RequisitionTriggerType.urgentRequest,
-        preparedBy: actor.uid,
-        preparedByName: actor.name,
+        preparedBy: 'officer',
+        preparedByName: 'Officer',
         status: RequisitionStatus.submitted,
         notes: '',
         createdAt: Timestamp.now(),

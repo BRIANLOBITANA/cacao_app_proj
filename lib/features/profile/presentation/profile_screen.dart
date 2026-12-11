@@ -334,9 +334,12 @@ class _ProfileViewState extends ConsumerState<ProfileView> {
                         alignment: WrapAlignment.center,
                         children: [
                           StatusBadge(
-                            label: user.role == UserRole.admin
-                                ? 'Administrator'
-                                : 'Procurement Officer',
+                            label: switch (user.role) {
+                              UserRole.admin => 'Administrator',
+                              UserRole.manager => 'Manager',
+                              UserRole.procurementOfficer =>
+                                'Procurement Officer',
+                            },
                             type: user.role == UserRole.admin
                                 ? StatusType.accent
                                 : StatusType.optimal,

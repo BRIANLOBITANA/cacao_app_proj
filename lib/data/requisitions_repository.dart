@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 
+import '../features/requisitions/requisition_values.dart';
 import '../models/assignment_receipt.dart';
 import '../models/requisition.dart';
 import '../models/requisition_assignment.dart';
@@ -394,6 +395,20 @@ class RequisitionsRepository {
     if (header.status != RequisitionStatus.submitted) {
       throw StateError('Only submitted requisitions can be reviewed.');
     }
+    if (!actor.role.canReviewRequisitions) {
+      throw StateError('Only a manager or admin can review this requisition.');
+    }
+    if (decision == ReviewDecision.approved && actor.uid == header.preparedBy) {
+      throw StateError('The preparer cannot approve their own requisition.');
+    }
+    if (decision == ReviewDecision.denied) {
+      throw ArgumentError('Choose return for revision or cancel.');
+    }
+    if (decision != ReviewDecision.approved && remarks.trim().isEmpty) {
+      throw ArgumentError(
+        'Explain why this requisition is being returned or cancelled.',
+      );
+    }
     final name = reviewerName.trim();
     if (name.isEmpty) throw ArgumentError('Enter the manager’s name.');
     if (decision == ReviewDecision.approved && pages.isEmpty) {
@@ -435,7 +450,7 @@ class RequisitionsRepository {
       ),
     );
     batch.update(requisitions.doc(header.id), {
-      'status': decision.wireValue,
+      'status': decision.resultingStatus.wireValue,
       'revision': revision,
     });
     _log(
@@ -443,16 +458,15 @@ class RequisitionsRepository {
       header.id,
       header.requisitionNo,
       actor,
-      decision == ReviewDecision.approved ? 'approve' : 'deny',
+      decision.auditAction,
       revision,
     );
     _notify(
       batch,
       userId: header.preparedBy,
-      title: decision == ReviewDecision.approved
-          ? 'Requisition approved'
-          : 'Requisition denied',
-      message: '${header.requisitionNo} was ${decision.wireValue} by $name.',
+      title: 'Requisition ${decision.label.toLowerCase()}',
+      message:
+          '${header.requisitionNo} was ${decision.label.toLowerCase()} by $name.',
       requisitionId: header.id,
     );
     return batch.commit();
@@ -463,6 +477,9 @@ class RequisitionsRepository {
     AppUser actor, {
     required bool returnForRevision,
   }) {
+    if (!actor.role.canReviewRequisitions) {
+      throw StateError('Only a manager or admin can resolve a denial.');
+    }
     if (header.status != RequisitionStatus.denied) {
       throw StateError('Only a denied requisition can be resolved.');
     }
@@ -613,7 +630,11 @@ class RequisitionsRepository {
     if (supplier.isRegular && (receiptNo == null || receiptNo.isEmpty)) {
       throw ArgumentError('Enter the acknowledgment receipt number.');
     }
-    return assignments(requisitionId).doc(assignment.id).update({
+    if (amountIssued > maxCashCentavos) {
+      throw ArgumentError('The cash advance is above the supported amount.');
+    }
+    final batch = _firestore.batch();
+    batch.update(assignments(requisitionId).doc(assignment.id), {
       'status': AssignmentStatus.issued.wireValue,
       'amountIssued': amountIssued,
       'issuedByName': issuedByName.trim(),
@@ -621,6 +642,21 @@ class RequisitionsRepository {
       'issuedAt': Timestamp.now(),
       'acknowledgmentReceiptNo': supplier.isRegular ? receiptNo : null,
     });
+    _assignmentLog(
+      batch,
+      requisitionId,
+      assignment.id,
+      actor,
+      action: 'issue_cash',
+      sequence: 'issue',
+      description:
+          'Cash advance recorded by ${actor.name} for ${supplier.name}.',
+      values: {
+        'amountIssued': amountIssued,
+        'cashierName': issuedByName.trim(),
+      },
+    );
+    return batch.commit();
   }
 
   CollectionReference<AssignmentReceipt> receipts(
@@ -759,9 +795,32 @@ class RequisitionsRepository {
     return result;
   }
 
+  void _assignmentLog(
+    WriteBatch batch,
+    String requisitionId,
+    String assignmentId,
+    AppUser actor, {
+    required String action,
+    required String sequence,
+    required String description,
+    required Map<String, dynamic> values,
+  }) {
+    ActivityLogService(_firestore).addToBatch(
+      batch,
+      id: '${requisitionId}_${assignmentId}_$sequence',
+      userId: actor.uid,
+      action: action,
+      entityType: 'requisitionAssignment',
+      entityId: assignmentId,
+      description: description,
+      newValues: {'requisitionId': requisitionId, ...values},
+    );
+  }
+
   Future<void> addReceipts(
     String requisitionId,
     RequisitionAssignment assignment, {
+    required AppUser actor,
     required String receiptNo,
     required List<AssignmentReceipt> lines,
   }) async {
@@ -770,15 +829,18 @@ class RequisitionsRepository {
     }
     if (receiptNo.trim().isEmpty ||
         lines.isEmpty ||
+        lines.length > maxReceiptLinesPerSave ||
         lines.any(
           (line) =>
               line.itemId.isEmpty ||
               line.itemName.trim().isEmpty ||
               line.quantity <= 0 ||
-              line.unitPrice < 0,
+              line.quantity > maxReceiptQuantity ||
+              line.unitPrice < 0 ||
+              line.unitPrice > maxReceiptPriceCentavos,
         )) {
       throw ArgumentError(
-        'Check the receipt number and each item, quantity and price.',
+        'Check the receipt number, quantities and prices. Save up to three lines at a time.',
       );
     }
     final prior = await loadReceipts(requisitionId, assignment);
@@ -786,6 +848,28 @@ class RequisitionsRepository {
       throw StateError(
         'This assignment has too many receipt lines for one reconciliation.',
       );
+    }
+    final assignmentRef = assignments(requisitionId).doc(assignment.id);
+    final current = (await assignmentRef.get()).data();
+    if (current == null ||
+        current.status != AssignmentStatus.issued ||
+        (current.receiptIds != null &&
+            !listEquals(
+              current.receiptIds,
+              prior.map((line) => line.id).toList(),
+            ))) {
+      throw StateError(
+        'Receipts changed. Reload the assignment before saving.',
+      );
+    }
+    final oldTotal = receiptTotal(prior);
+    final newTotal = oldTotal + receiptTotal(lines);
+    if (newTotal > BigInt.from(maxCashCentavos)) {
+      throw ArgumentError('The receipt total is above the supported amount.');
+    }
+    if (prior.isNotEmpty && current.receiptTotalCentavos == null) {
+      _requireCheckableLegacyReceipts(current, prior);
+      await assignmentRef.update({'receiptTotalCentavos': oldTotal.toInt()});
     }
     final batch = _firestore.batch();
     final ids = <String>[...prior.map((line) => line.id)];
@@ -806,10 +890,37 @@ class RequisitionsRepository {
         ),
       );
     }
-    batch.update(assignments(requisitionId).doc(assignment.id), {
+    batch.update(assignmentRef, {
       'receiptIds': ids,
+      'receiptTotalCentavos': newTotal.toInt(),
     });
+    _assignmentLog(
+      batch,
+      requisitionId,
+      assignment.id,
+      actor,
+      action: 'record_receipts',
+      sequence: 'receipts_${ids.length}',
+      description: 'Recorded receipt ${receiptNo.trim()} for the assignment.',
+      values: {
+        'receiptNo': receiptNo.trim(),
+        'lineCount': lines.length,
+        'receiptTotalCentavos': newTotal.toInt(),
+      },
+    );
     return batch.commit();
+  }
+
+  void _requireCheckableLegacyReceipts(
+    RequisitionAssignment assignment,
+    List<AssignmentReceipt> lines,
+  ) {
+    if (assignment.receiptIds == null ||
+        lines.length > maxLegacyReceiptLinesForCashCheck) {
+      throw StateError(
+        'This legacy assignment needs a verified receipt total before changing its cash records.',
+      );
+    }
   }
 
   Future<void> markPurchased(Requisition header, AppUser actor) async {
@@ -821,11 +932,28 @@ class RequisitionsRepository {
     if (all.isEmpty) {
       throw StateError('Assign at least one consolidator first.');
     }
+    RequisitionAssignment? proof;
+    for (final assignment in all) {
+      final firstId = assignment.receiptIds?.firstOrNull;
+      if (assignment.status == AssignmentStatus.issued &&
+          assignment.amountIssued != null &&
+          firstId != null &&
+          await getReceipt(header.id, assignment.id, firstId) != null) {
+        proof = assignment;
+        break;
+      }
+    }
+    if (proof == null) {
+      throw StateError(
+        'Record a cash advance and at least one receipt before marking purchasing done.',
+      );
+    }
     final revision = header.revision + 1;
     final batch = _firestore.batch();
     batch.update(requisitions.doc(header.id), {
       'status': 'purchased',
       'revision': revision,
+      'purchaseProofAssignmentId': proof.id,
     });
     _log(batch, header.id, header.requisitionNo, actor, 'purchase', revision);
     return batch.commit();
@@ -837,6 +965,7 @@ class RequisitionsRepository {
     AppUser actor, {
     required int amountReturned,
     required String reconciledByName,
+    String? overrideReason,
   }) async {
     if (header.status != RequisitionStatus.purchased ||
         assignment.status != AssignmentStatus.issued) {
@@ -845,14 +974,15 @@ class RequisitionsRepository {
       );
     }
     if (amountReturned < 0 ||
-        reconciledByName.trim().isEmpty ||
-        assignment.amountIssued == null) {
+        amountReturned > maxCashCentavos ||
+        reconciledByName.trim().isEmpty) {
       throw ArgumentError('Check the amount returned and reconciler name.');
     }
     final current = await assignments(header.id).doc(assignment.id).get();
     final currentAssignment = current.data();
     if (currentAssignment == null ||
         currentAssignment.status != AssignmentStatus.issued ||
+        currentAssignment.amountIssued == null ||
         currentAssignment.receiptIds == null ||
         !listEquals(currentAssignment.receiptIds, assignment.receiptIds)) {
       throw StateError(
@@ -867,9 +997,35 @@ class RequisitionsRepository {
     if (lines.isEmpty) {
       throw StateError('Record at least one receipt line first.');
     }
+    if (currentAssignment.receiptTotalCentavos == null) {
+      _requireCheckableLegacyReceipts(currentAssignment, lines);
+    } else if (BigInt.from(currentAssignment.receiptTotalCentavos!) !=
+        receiptTotal(lines)) {
+      throw StateError(
+        'The stored receipt total does not match the persisted receipt lines.',
+      );
+    }
+    final difference = cashDifference(
+      currentAssignment.amountIssued!,
+      lines,
+      amountReturned,
+    );
+    final reason = overrideReason?.trim();
+    if (difference != BigInt.zero &&
+        (!actor.role.canReviewRequisitions ||
+            reason == null ||
+            reason.isEmpty ||
+            reason.length > 500)) {
+      throw StateError(
+        'A manager or admin must record a reason for a cash difference.',
+      );
+    }
     final batch = _firestore.batch();
     batch.update(assignments(header.id).doc(assignment.id), {
       'status': 'reconciled',
+      'cashDifferenceCentavos': difference.toInt(),
+      if (difference != BigInt.zero) 'cashOverrideBy': actor.uid,
+      if (difference != BigInt.zero) 'cashOverrideReason': reason,
       'amountReturned': amountReturned,
       'reconciledByName': reconciledByName.trim(),
       'reconciledRecordedBy': actor.uid,
@@ -966,22 +1122,31 @@ class RequisitionsRepository {
       }
       throw StateError('This delivery reference has already been used.');
     }
-    if (saved == null || saved.itemId != receipt.itemId || saved.isFullyReceived) {
-      throw StateError('Receipt line is missing or delivery is already complete.');
+    if (saved == null ||
+        saved.itemId != receipt.itemId ||
+        saved.isFullyReceived) {
+      throw StateError(
+        'Receipt line is missing or delivery is already complete.',
+      );
     }
     final item = saved.isWetBeans
         ? null
         : await inventory.getInventoryItem(saved.itemId);
-    final isDry = item?.category == InventoryCategory.bean &&
+    final isDry =
+        item?.category == InventoryCategory.bean &&
         item?.variant == InventoryVariant.dried &&
         item?.unit == InventoryUnit.g;
     final rack = storageLocation?.trim();
     if ((isDry && (rack == null || rack.isEmpty || rack.length > 120)) ||
         (!isDry && rack != null)) {
-      throw ArgumentError('Record a storage rack of up to 120 characters for dried beans.');
+      throw ArgumentError(
+        'Record a storage rack of up to 120 characters for dried beans.',
+      );
     }
     if ((isDry || saved.isWetBeans) && fermentationBatchId != null) {
-      throw ArgumentError('This delivery cannot be linked to an existing fermentation batch.');
+      throw ArgumentError(
+        'This delivery cannot be linked to an existing fermentation batch.',
+      );
     }
     final isBean = saved.isWetBeans || isDry;
     if (!isBean && quantity > saved.remainingQuantity) {
@@ -996,7 +1161,9 @@ class RequisitionsRepository {
             batchCode.isEmpty)) {
       throw ArgumentError('Choose a fermentation box and 5, 6, or 7 days.');
     }
-    if (isBean && (assignment.supplierId.isEmpty || assignment.supplierName.trim().isEmpty)) {
+    if (isBean &&
+        (assignment.supplierId.isEmpty ||
+            assignment.supplierName.trim().isEmpty)) {
       throw ArgumentError('A supplier is required for bean deliveries.');
     }
     final legacy = await inventory.getStockMovement(
@@ -1022,14 +1189,20 @@ class RequisitionsRepository {
       receivedAt: now,
       note: note.trim(),
       fermentationBatchId: newBatch?.id ?? fermentationBatchId,
-      beanType: saved.isWetBeans ? 'wet' : isDry ? 'dry' : null,
+      beanType: saved.isWetBeans
+          ? 'wet'
+          : isDry
+          ? 'dry'
+          : null,
       supplierId: isBean ? assignment.supplierId : null,
       purchaseWeightG: purchaseWeight,
       varianceG: variance,
       varianceType: varianceType,
       discrepancyStatus: varianceType == null
           ? null
-          : varianceType == 'match' ? 'none' : 'open',
+          : varianceType == 'match'
+          ? 'none'
+          : 'open',
       discrepancyNote: varianceType != null && varianceType != 'match'
           ? note.trim()
           : null,
@@ -1147,11 +1320,12 @@ class RequisitionsRepository {
     await batch.commit();
   }
 
-  Stream<QuerySnapshot<Map<String, dynamic>>> watchOpenReceivingDiscrepancies() =>
-      _firestore.collectionGroup('receivings')
-          .where('discrepancyStatus', isEqualTo: 'open')
-          .orderBy('receivedAt', descending: true)
-          .snapshots();
+  Stream<QuerySnapshot<Map<String, dynamic>>>
+  watchOpenReceivingDiscrepancies() => _firestore
+      .collectionGroup('receivings')
+      .where('discrepancyStatus', isEqualTo: 'open')
+      .orderBy('receivedAt', descending: true)
+      .snapshots();
 
   Future<void> closeBeanDelivery({
     required Requisition header,
@@ -1162,8 +1336,10 @@ class RequisitionsRepository {
   }) async {
     final item = receipt.isWetBeans
         ? null
-        : await InventoryRepository(_firestore).getInventoryItem(receipt.itemId);
-    final isDry = item?.category == InventoryCategory.bean &&
+        : await InventoryRepository(_firestore)
+              .getInventoryItem(receipt.itemId);
+    final isDry =
+        item?.category == InventoryCategory.bean &&
         item?.variant == InventoryVariant.dried &&
         item?.unit == InventoryUnit.g;
     if ((!receipt.isWetBeans && !isDry) ||

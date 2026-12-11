@@ -3,6 +3,13 @@ import '../../models/requisition_item.dart';
 import '../../models/assignment_receipt.dart';
 import '../../core/weights.dart';
 
+// Limit each receipt save to stay inside the Firestore rules read budget.
+const maxReceiptLinesPerSave = 3;
+const maxLegacyReceiptLinesForCashCheck = 5;
+const maxCashCentavos = 1000000000000;
+const maxReceiptQuantity = 100000000;
+const maxReceiptPriceCentavos = 100000000;
+
 const wetBeansItemId = 'wet_cacao_beans_purchase';
 const wetBeansName = 'Wet cacao beans';
 

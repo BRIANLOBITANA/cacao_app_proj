@@ -26,46 +26,46 @@ Preconditions for this set. Signed in, catalog item BEAN-75 exists. Actor is pro
 
 ## F02 Form output and manager decision
 
-Preconditions for this set. Submitted REQ-TST0001 exists; paper decision available. Actor is procurement officer.
+Use a submitted requisition with a signed paper decision available. Sign in as a manager or admin for review and as a procurement officer to revise a returned draft.
 
 | Case | Set | Input or action | Expected result |
 | --- | --- | --- | --- |
-| F02-V01 | Valid | print draft PDF | Decision and scan are recorded or form is exported |
-| F02-V02 | Valid | save draft PDF | Decision and scan are recorded or form is exported |
-| F02-V03 | Valid | approve with one JPEG | Decision and scan are recorded or form is exported |
-| F02-V04 | Valid | deny with remarks | Decision and scan are recorded or form is exported |
-| F02-V05 | Valid | revise denied request | Decision and scan are recorded or form is exported |
+| F02-V01 | Valid | print draft PDF | Print preview opens |
+| F02-V02 | Valid | save draft PDF | PDF is exported |
+| F02-V03 | Valid | manager approves another user's submission with one JPEG | Request is approved and the signed page is saved |
+| F02-V04 | Valid | return for revision with a reason | Request returns to draft, and the reason appears in review history |
+| F02-V05 | Valid | cancel a submission with a reason | Request is cancelled, and the reason appears in review history |
 | F02-I01 | Invalid | approve without scan | Attach at least one signed page; no operational write |
 | F02-I02 | Invalid | blank manager name | Enter manager name; no operational write |
 | F02-I03 | Invalid | scan above 400 KB | Scan exceeds size limit; no operational write |
 | F02-I04 | Invalid | approve a draft | Only submitted requests can be reviewed; no operational write |
-| F02-I05 | Invalid | cancel approved request | Only denied requests can be cancelled; no operational write |
+| F02-I05 | Invalid | approve your own submission or attempt approval as an officer | Approval is rejected |
 | F02-E01 | Edge | 83 lines in PDF | Create a readable multipage PDF with all 83 lines |
 | F02-E02 | Edge | one 400 KB scan | Accept a page at the configured 400 KB limit |
 | F02-E03 | Edge | two ordered scan pages | Store pages in page order |
-| F02-E04 | Edge | denied request revised once | Allow one revised draft after denial |
+| F02-E04 | Edge | revise and resubmit a returned request | The original return remains in review history and the new submission can be reviewed |
 | F02-E05 | Edge | same decision sent twice | Reject the repeated decision; existing review remains |
 
 ## F03 Assignment, cash advance, acknowledgment, and reconciliation
 
-Preconditions for this set. Approved request, assigned consolidator and supplier. Actor is procurement officer.
+Use an approved request with a consolidator and supplier. Sign in as a procurement officer, then use a manager or admin account for the override case.
 
 | Case | Set | Input or action | Expected result |
 | --- | --- | --- | --- |
 | F03-V01 | Valid | regular farmer with acknowledgment A-01 | Cash, receipt and returned change reconcile to zero |
 | F03-V02 | Valid | non-regular seller without acknowledgment | Cash, receipt and returned change reconcile to zero |
-| F03-V03 | Valid | Receipts total ₱850 and returned change is ₱150, so the ₱1,000 advance closes with ₱0 difference |
+| F03-V03 | Valid | ₱1,000 issued, ₱850 in saved receipts, ₱150 returned | Cash difference is ₱0 |
 | F03-V04 | Valid | two receipt lines and exact change | Cash, receipt and returned change reconcile to zero |
 | F03-V05 | Valid | second assignment reconciled | Cash, receipt and returned change reconcile to zero |
 | F03-I01 | Invalid | cash before assignment | Assign consolidator first; no operational write |
 | F03-I02 | Invalid | regular supplier without acknowledgment | Enter acknowledgment number; no operational write |
 | F03-I03 | Invalid | receipt before cash | Issue cash first; no operational write |
 | F03-I04 | Invalid | negative returned amount | Returned amount must be nonnegative; no operational write |
-| F03-I05 | Invalid | nonzero cash difference | Cash reconciliation difference must be zero; no operational write |
+| F03-I05 | Invalid | ₱1,000 issued, ₱850 in saved receipts, officer enters ₱100 returned | Officer cannot reconcile the ₱50 difference. A manager or admin can reconcile with a reason, and the app stores the difference and their user ID. |
 | F03-E01 | Edge | zero change exactly | Reconcile with ₱0 returned when purchase equals advance |
 | F03-E02 | Edge | one-cent unit price | Record ₱0.01 unit price |
 | F03-E03 | Edge | same receipt number across two lines | Keep two receipt lines under the same receipt number |
-| F03-E04 | Edge | retry same reconciliation | Do not add a second stock posting |
+| F03-E04 | Edge | mark purchasing done with cash issued and zero saved receipt lines | Purchasing stays open. Save a receipt line and retry. |
 | F03-E05 | Edge | 249 receipt lines | Reject line 249 because the batch limit is 248 |
 
 ## F04 Wet purchase

@@ -12,7 +12,7 @@ const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const code = Array.from({length: 8}, () => alphabet[randomInt(alphabet.length)]).join('');
 const id = 'REQ-' + code + '-20261209-0001';
 const req = 'requisitions/' + id;
-let buyer, admin;
+let buyer, admin, manager;
 
 function value(v) {
   if (v === null) return { nullValue: null };
@@ -20,6 +20,9 @@ function value(v) {
   if (typeof v === 'string') return { stringValue: v };
   if (typeof v === 'number') return { integerValue: String(v) };
   if (typeof v === 'boolean') return { booleanValue: v };
+  if (typeof v === 'object' && !Object.keys(v).some(k => k.endsWith('Value'))) {
+    return {mapValue:{fields:Object.fromEntries(Object.entries(v).map(([k,v]) => [k,value(v)]))}};
+  }
   return v;
 }
 function write(path, fields, mask) {
@@ -56,6 +59,7 @@ function log(action, revision) {
 before(async () => {
   buyer = await account('procurement_officer');
   admin = await account('admin');
+  manager = await account('manager');
   await check(commit('owner',write('deviceCodes/' + code,{registeredBy:buyer.uid,createdAt:ts})));
 
 });
@@ -182,9 +186,9 @@ function decisionBatch(rid, actor, status, revision, ids) {
   const round = 'round-' + revision;
   return [
     write(path, {status, revision}, true),
-    write(path + '/reviews/' + round, {decision:status, reviewerName:'Maria Reyes', recordedBy:actor.uid,
-      scanIds:ids, remarks:'Paper decision', decidedAt:ts}),
-    actionLog(rid, actor, status === 'approved' ? 'approve' : 'deny', revision),
+    write(path + '/reviews/' + round, {decision:status === 'draft' ? 'returned_for_revision' : status,
+      reviewerName:'Maria Reyes', recordedBy:actor.uid, scanIds:ids, remarks:'Paper decision', decidedAt:ts}),
+    actionLog(rid, actor, status === 'approved' ? 'approve' : status === 'draft' ? 'return_for_revision' : 'cancel', revision),
     ...ids.map((pageId, i) => write('scans/' + pageId, {requisitionId:rid, reviewId:round, page:i + 1,
       mimeType:'image/jpeg', dataBase64:'/9j/2Q==', createdAt:ts})),
   ];
@@ -223,20 +227,38 @@ test('approval requires a new matching review, audit entry and signed page in th
   await check(commit(buyer.token, ...decisionBatch(rid, buyer, 'denied', 3, [])), 403);
 });
 
-test('either staff role can resolve a denial, and resubmission creates a separate review', async () => {
+test('manager can return and cancel, but cannot approve their own requisition', async () => {
   const rid = await submitted('rounds');
   const path = 'requisitions/' + rid;
-  await check(commit(buyer.token, ...decisionBatch(rid, buyer, 'denied', 3, [])));
-  await check(commit(admin.token, write(path, {status:'draft', revision:4}, true)),403);
-  await check(commit(admin.token, write(path, {status:'draft', revision:4}, true), actionLog(rid,admin,'return_for_revision',4)));
-  await check(commit(buyer.token, write(path, {status:'submitted', revision:5}, true), actionLog(rid,buyer,'submit',5)));
-  await check(commit(admin.token, ...decisionBatch(rid, admin, 'denied', 6, [rid + '-signed'])));
-  await check(commit(buyer.token, write(path, {status:'cancelled', revision:7}, true), actionLog(rid,buyer,'cancel',7)));
-  for (const version of [3,6]) {
+  await check(commit(buyer.token, ...decisionBatch(rid, buyer, 'draft', 3, [])), 403);
+  const noReason = decisionBatch(rid, manager, 'draft', 3, []);
+  noReason[1].update.fields.remarks = value('   ');
+  await check(commit(manager.token, ...noReason), 403);
+  await check(commit(manager.token, ...decisionBatch(rid, manager, 'draft', 3, [])));
+  await check(commit(buyer.token, write(path, {status:'submitted', revision:4}, true), actionLog(rid,buyer,'submit',4)));
+  await check(commit(manager.token, ...decisionBatch(rid, manager, 'cancelled', 5, [])));
+  for (const version of [3,5]) {
     await check(fetch(db + '/' + path + '/reviews/round-' + version, {headers:{Authorization:'Bearer ' + buyer.token}}));
   }
-  await check(commit(admin.token, write(path, {status:'draft',revision:8}, true), actionLog(rid,admin,'return_for_revision',8)),403);
+  const own = await submitted('self-review');
+  await check(commit('owner', write('requisitions/' + own,{preparedBy:manager.uid},true)));
+  await check(commit(manager.token, ...decisionBatch(own, manager, 'approved', 3, [own+'-manager'])),403);
+  await check(commit(admin.token, ...decisionBatch(own, admin, 'approved', 3, [own+'-admin'])));
+  const other = await submitted('manager-approves');
+  await check(commit(manager.token, ...decisionBatch(other, manager, 'approved', 3, [other+'-page'])));
+  const legacy = await submitted('legacy-denial');
+  const legacyPath = 'requisitions/' + legacy;
+  await check(commit('owner',write(legacyPath,{status:'denied'},true)));
+  await check(commit(buyer.token,write(legacyPath,{status:'draft',revision:3},true),actionLog(legacy,buyer,'return_for_revision',3)),403);
+  await check(commit(manager.token,write(legacyPath,{status:'draft',revision:3},true),actionLog(legacy,manager,'return_for_revision',3)));
 });
+
+function assignmentLog(rid, assignmentId, actor, action, sequence, values) {
+  return write('activityLogs/' + rid + '_' + assignmentId + '_' + sequence, {
+    action, entityType:'requisitionAssignment', entityId:assignmentId, description:action,
+    userId:actor.uid, oldValues:null, newValues:{requisitionId:rid,...values}, createdAt:ts,
+  });
+}
 
 test('purchasing requires paired assignment, cash, receipt and one reconciliation batch', async () => {
   const rid = id + '-purchasing';
@@ -254,11 +276,25 @@ test('purchasing requires paired assignment, cash, receipt and one reconciliatio
   const headerUpdate = write(path, {assignmentIds:['a1'],openAssignmentCount:1,lastAssignmentId:'a1',revision:4}, true);
   await check(commit(admin.token, assigned),403);
   await check(commit(admin.token, headerUpdate, assigned, actionLog(rid,admin,'assign',4)));
-  await check(commit(buyer.token, write(assignment, {status:'issued',amountIssued:500,
-    issuedByName:'Cashier',issuedRecordedBy:buyer.uid,issuedAt:ts,acknowledgmentReceiptNo:null},true)));
-  await check(commit(admin.token, write(assignment, {receiptIds:['r1','r2']},true),
-    write(receipt,{receiptNo:'OR-1',itemId:'beans',itemName:'Beans',quantity:5,unitPrice:80}),
-    write(assignment+'/receipts/r2',{receiptNo:'OR-2',itemId:'intake',itemName:'Intake',quantity:2,unitPrice:80})));
+  const purchase = write(path,{status:'purchased',revision:5,purchaseProofAssignmentId:'a1'},true);
+  const purchaseLog = actionLog(rid,buyer,'purchase',5);
+  await check(commit(buyer.token,purchase,purchaseLog),403);
+  const issuance = write(assignment, {status:'issued',amountIssued:600,
+    issuedByName:'Cashier',issuedRecordedBy:buyer.uid,issuedAt:ts,acknowledgmentReceiptNo:null},true);
+  await check(commit(buyer.token,issuance),403);
+  await check(commit(buyer.token,issuance,
+    assignmentLog(rid,'a1',buyer,'issue_cash','issue',{amountIssued:600,cashierName:'Cashier'})));
+  await check(commit(buyer.token,purchase,purchaseLog),403);
+  const first = write(receipt,{receiptNo:'OR-1',itemId:'beans',itemName:'Beans',quantity:5,unitPrice:80});
+  const second = write(assignment+'/receipts/r2',{receiptNo:'OR-2',itemId:'intake',itemName:'Intake',quantity:2,unitPrice:80250,pricingUnit:'kg'});
+  const receiptLog = assignmentLog(rid,'a1',admin,'record_receipts','receipts_2',
+    {receiptNo:'OR-1',lineCount:2,receiptTotalCentavos:561});
+  const append = write(assignment,{receiptIds:['r1','r2'],receiptTotalCentavos:561},true);
+  const wrongTotal = write(assignment,{receiptIds:['r1','r2'],receiptTotalCentavos:560},true);
+  await check(commit(admin.token,append,first,second),403);
+  await check(commit(admin.token,append,first,receiptLog),403);
+  await check(commit(admin.token,wrongTotal,first,second,receiptLog),403);
+  await check(commit(admin.token,append,first,second,receiptLog));
   const receivingQueue = (token) => fetch(db+':runQuery', {
     method:'POST', headers:{'Content-Type':'application/json',
       ...(token ? {Authorization:'Bearer '+token} : {})},
@@ -270,10 +306,11 @@ test('purchasing requires paired assignment, cash, receipt and one reconciliatio
   await check(receivingQueue(null),403);
   await check(commit(buyer.token, write(path,{status:'purchased',revision:5},true)),403);
   await check(commit(buyer.token, write(path,{status:'reconciled',revision:5},true)),403);
-  await check(commit(buyer.token, write(path,{status:'purchased',revision:5},true),actionLog(rid,buyer,'purchase',5)));
+  await check(commit(buyer.token,purchase,purchaseLog));
   const reconciliation = [
-    write(assignment,{status:'reconciled',amountReturned:100,reconciledByName:'Officer',
-      reconciledRecordedBy:admin.uid,reconciledAt:ts,reconciledReceiptIds:['r1','r2']},true),
+    write(assignment,{status:'reconciled',amountReturned:40,reconciledByName:'Officer',
+      reconciledRecordedBy:admin.uid,reconciledAt:ts,reconciledReceiptIds:['r1','r2'],
+      cashDifferenceCentavos:-1,cashOverrideBy:admin.uid,cashOverrideReason:'Documented excess change'},true),
     write(path,{status:'reconciled',openAssignmentCount:0,lastAssignmentId:'a1',revision:6},true),
     actionLog(rid,admin,'reconcile',6),
     write('alerts/' + rid + '-reconciled', {userId:buyer.uid,type:'requisition',
@@ -283,6 +320,17 @@ test('purchasing requires paired assignment, cash, receipt and one reconciliatio
   const staleReceipts = structuredClone(reconciliation);
   staleReceipts[0].update.fields.reconciledReceiptIds = value(['r1']);
   await check(commit(admin.token,...staleReceipts),403);
+  const withoutReason = structuredClone(reconciliation);
+  withoutReason[0].update.fields.cashOverrideReason = value('   ');
+  await check(commit(admin.token,...withoutReason),403);
+  const wrongDifference = structuredClone(reconciliation);
+  wrongDifference[0].update.fields.cashDifferenceCentavos = value(0);
+  await check(commit(admin.token,...wrongDifference),403);
+  const unauthorized = structuredClone(reconciliation);
+  unauthorized[0].update.fields.reconciledRecordedBy = value(buyer.uid);
+  unauthorized[0].update.fields.cashOverrideBy = value(buyer.uid);
+  unauthorized[2] = actionLog(rid,buyer,'reconcile',6);
+  await check(commit(buyer.token,...unauthorized),403);
   await check(commit(admin.token,...reconciliation));
   await check(commit(admin.token,...reconciliation),403);
   await check(commit(null,write('stockMovements/other',{itemId:'beans'})),403);
@@ -348,8 +396,9 @@ test('regular suppliers require an acknowledgment number when cash is issued', a
     actionLog(rid,admin,'assign',4)));
   const issued = {status:'issued',amountIssued:1000,issuedByName:'Cashier',
     issuedRecordedBy:buyer.uid,issuedAt:ts};
-  await check(commit(buyer.token,write(assignment,{...issued,acknowledgmentReceiptNo:null},true)),403);
-  await check(commit(buyer.token,write(assignment,{...issued,acknowledgmentReceiptNo:'ACK-1'},true)));
+  const audit = assignmentLog(rid,'a1',buyer,'issue_cash','issue',{amountIssued:1000,cashierName:'Cashier'});
+  await check(commit(buyer.token,write(assignment,{...issued,acknowledgmentReceiptNo:null},true),audit),403);
+  await check(commit(buyer.token,write(assignment,{...issued,acknowledgmentReceiptNo:'ACK-1'},true),audit));
 });
 
 test('seller approval is admin-only and defect summaries require a matching inspection', async () => {
@@ -382,4 +431,30 @@ test('seller approval is admin-only and defect summaries require a matching insp
   await check(commit(buyer.token,summary,write(inspection,{...record,defectRateBps:334})),403);
   await check(commit(buyer.token,summary,write(inspection,record)));
   await check(commit(buyer.token,write(inspection,{grade:'C'},true)),403);
+});
+
+test('cash reconciliation permits exact balance for an officer and verifies legacy receipts', async () => {
+  const rid = id + '-legacy-balanced';
+  const path = 'requisitions/' + rid;
+  const assignment = path + '/assignments/legacy';
+  await check(commit('owner',
+    write(path,{...header(),requisitionNo:rid,status:'purchased',revision:5,
+      assignmentIds:['legacy'],openAssignmentCount:1,lastAssignmentId:'legacy'}),
+    write(assignment,{consolidatorId:'c1',consolidatorName:'Consolidator One',
+      supplierId:'walkin',supplierName:'Walk-in market',assignedAt:ts,status:'issued',
+      amountIssued:1000,receiptIds:['first','second']}),
+    write(assignment+'/receipts/first',{quantity:2505,unitPrice:100,pricingUnit:'kg'}),
+    write(assignment+'/receipts/second',{quantity:2,unitPrice:100})));
+  // 250.5 centavos rounds up to 251, so persisted receipts total 451.
+  const change = amount => [
+    write(assignment,{status:'reconciled',amountReturned:amount,
+      reconciledByName:'Cashier',reconciledRecordedBy:buyer.uid,reconciledAt:ts,
+      reconciledReceiptIds:['first','second'],cashDifferenceCentavos:0},true),
+    write(path,{status:'reconciled',openAssignmentCount:0,lastAssignmentId:'legacy',revision:6},true),
+    actionLog(rid,buyer,'reconcile',6),
+  ];
+  await check(commit(buyer.token,...change(550)),403);
+  await check(commit(buyer.token,write(assignment,{receiptTotalCentavos:450},true)),403);
+  await check(commit(buyer.token,write(assignment,{receiptTotalCentavos:451},true)));
+  await check(commit(buyer.token,...change(549)));
 });

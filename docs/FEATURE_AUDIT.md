@@ -54,5 +54,13 @@ The updated Firestore rules have been tested locally. They have not been publish
 
 - **Receiving** (F06–F08): new bean arrivals use the outstanding receipt weight before the delivery as their comparison weight. Wet excess of 1 g counts as a match; dry variances are recorded to the gram. A discrepancy can be resolved by staff from Receiving. Dried storage lots are visible under Inventory → History. Older records without variance or rack data remain readable.
 - **Supplier foundations** (F04/F05): admins can approve or revoke a seller in Supplier contacts. Standalone inspections save their own defect rate and update the supplier’s pooled grade, rate, sample count, and inspection date. Purchase-linked QA and approval gates for new dry purchases remain open.
-- **Still needed**: manager review separation and requisition triggers, quotes, purchase-linked wet and dry QA and pricing, acknowledgments and supplier notification, cash enforcement, backfills, and device rollout.
+- **Still needed**: requisition trigger automation, quotes, purchase-linked wet and dry QA and pricing, acknowledgments and supplier notification, backfills, and device rollout.
 - **Compatibility**: new wet/dry arrivals, rack completion, and inspection writes require the upgraded client when these rules are deployed. Coordinate the app and rules release. No historical locations are fabricated.
+
+## Requisition approval and cash controls
+
+- A manager or admin records approval, returns a submission to draft, or cancels it. The preparer cannot approve their own submission. Returns and cancellations retain the reason and reviewer in a review round.
+- Purchasing completion requires an issued assignment with a real receipt. Cash issuance and receipt saves create activity entries atomically. Staff can save up to three receipt lines in one action and add another set afterward.
+- Reconciliation uses the persisted receipt prices and quantities in centavos. A nonzero difference requires a manager or admin to reconcile with a reason. The assignment retains the signed difference, authorizing user ID, and reason.
+- Existing reviews and reconciled assignments remain readable. In-flight legacy assignments without a receipt total can be verified against up to five existing receipt IDs. Larger legacy lists or documents without a receipt manifest require a trusted migration before editing receipts or reconciling. The new rules require the matching app version for cash and review writes.
+- Provision manager profiles through the existing administrator-managed staff setup by setting the Firestore role to `manager`. Cashiers remain named directory entries in this phase. No live accounts were changed.

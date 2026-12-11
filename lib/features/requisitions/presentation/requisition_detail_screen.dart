@@ -190,7 +190,8 @@ class _DetailState extends ConsumerState<RequisitionDetailScreen> {
                   ),
                 ),
                 AppSpacing.gap,
-                if (h.status == RequisitionStatus.submitted)
+                if (h.status == RequisitionStatus.submitted &&
+                    actor.role.canReviewRequisitions)
                   ElevatedButton(
                     onPressed: () => Navigator.push(
                       context,
@@ -200,7 +201,8 @@ class _DetailState extends ConsumerState<RequisitionDetailScreen> {
                     ),
                     child: const Text('Record manager decision'),
                   ),
-                if (h.status == RequisitionStatus.denied) ...[
+                if (h.status == RequisitionStatus.denied &&
+                    actor.role.canReviewRequisitions) ...[
                   ElevatedButton(
                     onPressed: () => resolve(h, revise: true),
                     child: const Text('Send back for revision'),
@@ -496,11 +498,7 @@ class _ReviewHistoryState extends ConsumerState<_ReviewHistory> {
                   footer: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      StatusBadge.requisition(
-                        review.decision == ReviewDecision.approved
-                            ? RequisitionStatus.approved
-                            : RequisitionStatus.denied,
-                      ),
+                      Text(review.decision.label),
                       if (review.remarks.isNotEmpty) Text(review.remarks),
                       ScanPageList(
                         count: review.scanIds.length,

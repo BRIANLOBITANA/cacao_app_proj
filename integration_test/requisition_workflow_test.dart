@@ -237,10 +237,25 @@ void main() {
       final compressed = await ScanCaptureService.compressPage(source.path);
       expect(compressed.length, lessThanOrEqualTo(400000));
       expect(compressed.take(2), [255, 216]);
+      final managerEmail = 'manager-$stamp@example.test';
+      final managerUser = (await auth.createUserWithEmailAndPassword(
+        email: managerEmail,
+        password: 'local-test-123',
+      )).user!;
+      await seed({
+        'users/${managerUser.uid}': {
+          'role': str('manager'),
+          'name': str('Paper manager'),
+          'email': str(managerEmail),
+          'username': str('manager'),
+          'createdAt': time,
+        },
+      });
+      final manager = (await users.getUser(managerUser.uid))!;
       await db.disableNetwork();
       final approved = repo.recordDecision(
         confirmed.requisition,
-        actor,
+        manager,
         decision: ReviewDecision.approved,
         reviewerName: 'Paper manager',
         decidedAt: DateTime.now(),
@@ -255,6 +270,10 @@ void main() {
       expect(localApproval!.pending, isTrue);
       await db.enableNetwork();
       await approved;
+      await auth.signInWithEmailAndPassword(
+        email: email,
+        password: 'local-test-123',
+      );
       final review = await repo.getReview(number, 'round-4');
       expect(review?.scanIds.length, 2);
       final firstPage = await repo.getScan(review!.scanIds.first);
@@ -305,6 +324,7 @@ void main() {
       final receiptWrite = repo.addReceipts(
         number,
         issued!,
+        actor: actor,
         receiptNo: 'OR-ANDROID',
         lines: const [
           AssignmentReceipt(
@@ -436,16 +456,18 @@ void main() {
         ),
         throwsStateError,
       );
-      final competing = repo.recordDecision(
-        confirmed.requisition,
-        actor,
-        decision: ReviewDecision.denied,
-        reviewerName: 'Other manager',
-        decidedAt: DateTime.now(),
-        remarks: '',
-        pages: [],
+      expect(
+        () => repo.recordDecision(
+          confirmed.requisition,
+          actor,
+          decision: ReviewDecision.returnedForRevision,
+          reviewerName: 'Officer',
+          decidedAt: DateTime.now(),
+          remarks: 'Needs changes',
+          pages: [],
+        ),
+        throwsStateError,
       );
-      await expectLater(competing, throwsA(isA<FirebaseException>()));
       await dir.delete(recursive: true);
 
       // Exercise the same session gate and dashboard route used on a staff device.

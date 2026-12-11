@@ -12,9 +12,12 @@ extension FirestoreEnumLookup<T extends FirestoreEnum> on Iterable<T> {
 
 enum UserRole implements FirestoreEnum {
   admin('admin'),
+  manager('manager'),
   procurementOfficer('procurement_officer');
 
   const UserRole(this.wireValue);
+
+  bool get canReviewRequisitions => this == admin || this == manager;
 
   @override
   final String wireValue;
@@ -126,7 +129,30 @@ enum RequisitionStatus implements FirestoreEnum {
 
 enum ReviewDecision implements FirestoreEnum {
   approved('approved'),
+  returnedForRevision('returned_for_revision'),
+  cancelled('cancelled'),
   denied('denied');
+
+  RequisitionStatus get resultingStatus => switch (this) {
+    approved => RequisitionStatus.approved,
+    returnedForRevision => RequisitionStatus.draft,
+    cancelled => RequisitionStatus.cancelled,
+    denied => RequisitionStatus.denied,
+  };
+
+  String get auditAction => switch (this) {
+    approved => 'approve',
+    returnedForRevision => 'return_for_revision',
+    cancelled => 'cancel',
+    denied => 'deny',
+  };
+
+  String get label => switch (this) {
+    approved => 'Approved',
+    returnedForRevision => 'Returned for revision',
+    cancelled => 'Cancelled',
+    denied => 'Denied',
+  };
 
   const ReviewDecision(this.wireValue);
 

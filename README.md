@@ -28,8 +28,9 @@ Home links to Manage Inventory, Requisitions, Purchasing, Receiving, Supplier Qu
 | Person | Responsibilities in the app |
 | --- | --- |
 | Procurement officer | Creates and edits requisition drafts, submits them and marks approved requisitions purchased. Can start a draft from a low-stock alert. |
-| Administrator | Invites officers and resends setup emails, maintains consolidator and cashier names, adds catalog items, changes reorder levels and overrides saved forecasts. |
-| Both staff roles | View operational records, record a named manager's decision, work on purchase assignments and deliveries, maintain stock, record inspections and harvests, and manage their own profile and alert preferences. |
+| Manager | Reviews submitted requisitions and can authorize a cash difference with a reason. |
+| Administrator | Has the same review and cash override permissions as a manager. Invites officers, maintains directories and catalog items, and manages application settings. |
+| All staff | View operational records, work on purchase assignments and deliveries, maintain stock, record inspections and harvests, and manage their own profile and alert preferences. |
 | Named participants | Suppliers, consolidators and cashiers are directory records. A review stores the manager's name and the signed-in recorder's UID separately. |
 
 Staff can edit their display name, co-op, phone and avatar, change their password or request a reset. The inbox supports filters, related-record navigation and read status. Preferences cover requisitions, low stock, fermentation and quality. System alerts always pass the preference filter. Activity history supports filtering and paging. The rules allow staff to read their own events and events tied to an existing requisition. [Profile](lib/features/profile/presentation/profile_screen.dart) · [Alerts](lib/features/alerts/presentation/alerts_screen.dart) · [Activity](lib/features/activity/presentation/activity_screen.dart)
@@ -39,9 +40,9 @@ Staff can edit their display name, co-op, phone and avatar, change their passwor
 | Stage | Staff action and resulting record |
 | --- | --- |
 | 1. File | An officer selects a low-stock, urgent, lean-season stockpile or weekly trigger, adds items, quantities and estimated prices, then saves a numbered draft and submits it. The detail view can print or save/share the requisition PDF. |
-| 2. Review | Staff record the manager's name, decision, decision date and remarks. Approval requires at least one signed JPEG page. Staff can capture or import pages, review the saved scans, and return a denied request to draft or cancel it. |
-| 3. Purchase | Staff assign an approved request to a consolidator and supplier, record a cash advance, cashier and acknowledgment receipt number, then enter purchased lines with actual quantities and prices. The receipt form offers wet cacao beans and non-bean catalog items. An officer marks purchasing done. |
-| 4. Reconcile cash | Each assignment records receipt lines, returned cash and the reconciling cashier. The app calculates the difference as advance minus receipt total minus returned cash. Reconciling the last open assignment closes the requisition financially. |
+| 2. Review | A manager or admin approves, returns for revision, or cancels a submitted request. Approval requires a signed JPEG and a reviewer other than the preparer. Returns and cancellations require a reason. |
+| 3. Purchase | Staff assign an approved request, record the cash advance and cashier, and enter purchased lines with actual quantities and prices. Cash issuance and receipt entry are logged. An officer can mark purchasing done once an issued assignment has at least one receipt line. |
+| 4. Reconcile cash | The difference is issued cash minus saved receipt total minus returned cash. It must be zero unless a manager or admin records a reason. The assignment stores the signed difference and the authorizing account. Reconciling the last open assignment closes the requisition financially. |
 | 5. Receive goods | Receiving lists outstanding lines on purchased or reconciled requests. Staff compare purchased, delivered and remaining quantities and record each arrival. Ordinary catalog deliveries post the accepted quantity to stock at this step. Previously posted legacy purchases are excluded to prevent a second stock entry. |
 | 6. Receive wet beans | Staff select a box and a 5-, 6- or 7-day duration. Each wet delivery opens a fermentation batch linked to its receipt. The receipt tracks partial deliveries and excess weight. After an arrival, staff can close a short delivery with an explanation. Fermented stock is posted when the batch is completed. |
 
@@ -184,7 +185,7 @@ Enum values are serialized as the strings below. `SettingKey` values are documen
 
 | Enum | Wire values |
 | --- | --- |
-| `UserRole` | `admin`, `procurement_officer` |
+| `UserRole` | `admin`, `manager`, `procurement_officer` |
 | `SettingKey` | `alert_coverage_threshold`, `forecast_horizon_months`, `grade_a_max_defect`, `grade_b_max_defect`, `grade_c_max_defect` |
 | `InventoryCategory` | `bean`, `tablea`, `packaging` |
 | `InventoryVariant` | `dried`, `fermented`, `fermented_tablea`, `regular_tablea`, `pouch`, `sticker` |
@@ -194,7 +195,7 @@ Enum values are serialized as the strings below. `SettingKey` values are documen
 | `DryingStatus` | `drying`, `done` |
 | `RequisitionTriggerType` | `low_stock_alert`, `urgent_request`, `lean_season_stockpile`, `weekly_schedule` |
 | `RequisitionStatus` | `draft`, `submitted`, `approved`, `denied`, `cancelled`, `purchased`, `reconciled` |
-| `ReviewDecision` | `approved`, `denied` |
+| `ReviewDecision` | `approved`, `returned_for_revision`, `cancelled`, `denied` (legacy) |
 | `AssignmentStatus` | `assigned`, `issued`, `reconciled` |
 | `SupplierGrade` | `A`, `B`, `C`, `D` |
 | `ForecastSource` | `calculated`, `manual` |

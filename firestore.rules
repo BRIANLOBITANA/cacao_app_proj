@@ -20,7 +20,7 @@ service cloud.firestore {
     }
 
     function isStaff() {
-      return request.auth != null && role() in ['admin', 'procurement_officer'];
+      return request.auth != null && role() in ['admin', 'manager', 'procurement_officer'];
     }
 
     function isAdmin() {
@@ -332,6 +332,21 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
+    function canReviewRequisitions() {
+      return request.auth != null && role() in ['admin', 'manager'];
+    }
+
+    function reviewAction(status) {
+      return status == 'approved' ? 'approve' : status == 'draft' ? 'return_for_revision' : 'cancel';
+    }
+
+    function receiptCost(data) {
+      let product = data.quantity * data.unitPrice;
+      let rounded = product + 500;
+      return data.get('pricingUnit', 'legacy') == 'kg'
+        ? int((rounded - rounded % 1000) / 1000) : product;
+    }
+
     function officer() {
       return request.auth != null && role() == 'procurement_officer';
     }
@@ -346,7 +361,7 @@ service cloud.firestore {
 
     function validHeader(data) {
       return data.keys().hasOnly(['requisitionNo','triggerType','preparedBy','preparedByName',
-        'notes','createdAt','status','itemIds','revision','assignmentIds','openAssignmentCount','lastAssignmentId'])
+        'notes','createdAt','status','itemIds','revision','assignmentIds','openAssignmentCount','lastAssignmentId','purchaseProofAssignmentId'])
         && data.notes is string && data.createdAt is timestamp
         && data.preparedBy is string && data.preparedByName is string
         && data.itemIds is list && data.itemIds.size() > 0
@@ -429,21 +444,40 @@ service cloud.firestore {
         let round = 'round-' + string(version);
         let path = /databases/$(database)/documents/requisitions/$(id)/reviews/$(round);
         let review = getAfter(path).data;
-        return !exists(path) && review.decision == status && review.recordedBy == request.auth.uid
-          && (status == 'denied' || (review.scanIds.size() > 0 && hasSignedPage(review, round)));
+        return !exists(path) && review.recordedBy == request.auth.uid
+          && (status == 'approved'
+            ? review.decision == 'approved' && review.scanIds.size() > 0 && hasSignedPage(review, round)
+            : review.decision == (status == 'draft' ? 'returned_for_revision' : 'cancelled'));
       }
 
-      allow update: if isStaff()
+      function hasPurchaseProof(assignmentId) {
+        let assignment = get(assignmentPath(assignmentId)).data;
+        let firstReceipt = assignment.get('receiptIds', [])[0];
+        return assignmentId in resource.data.get('assignmentIds', [])
+          && assignment.status == 'issued' && assignment.amountIssued is int
+          && assignment.amountIssued >= 0
+          && exists(/databases/$(database)/documents/requisitions/$(id)/assignments/$(assignmentId)/receipts/$(firstReceipt));
+      }
+
+      allow update: if canReviewRequisitions()
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','revision'])
         && request.resource.data.revision == resource.data.get('revision', 0) + 1
-        && ((resource.data.status == 'submitted' && request.resource.data.status in ['approved','denied']
+        && ((resource.data.status == 'submitted'
+              && request.resource.data.status in ['approved','draft','cancelled']
+              && (request.resource.data.status != 'approved' || resource.data.preparedBy != request.auth.uid)
               && hasNewReview(request.resource.data.status, request.resource.data.revision)
-              && logged(id, request.resource.data.status == 'approved' ? 'approve' : 'deny', request.resource.data.revision))
+              && logged(id, reviewAction(request.resource.data.status), request.resource.data.revision))
           || (resource.data.status == 'denied' && request.resource.data.status in ['draft','cancelled']
-              && logged(id, request.resource.data.status == 'draft' ? 'return_for_revision' : 'cancel', request.resource.data.revision))
-          || (officer() && resource.data.status == 'approved' && request.resource.data.status == 'purchased'
-              && resource.data.get('openAssignmentCount', 0) > 0
-              && logged(id, 'purchase', request.resource.data.revision)));
+              && logged(id, reviewAction(request.resource.data.status), request.resource.data.revision)));
+
+      allow update: if officer() && resource.data.status == 'approved'
+        && request.resource.data.status == 'purchased'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','revision','purchaseProofAssignmentId'])
+        && request.resource.data.revision == resource.data.get('revision', 0) + 1
+        && resource.data.get('openAssignmentCount', 0) > 0
+        && request.resource.data.purchaseProofAssignmentId is string
+        && hasPurchaseProof(request.resource.data.purchaseProofAssignmentId)
+        && logged(id, 'purchase', request.resource.data.revision);
 
       allow update: if resource.data.status in ['approved', 'purchased']
         && isStaff()
@@ -455,10 +489,14 @@ service cloud.firestore {
           return data.keys().hasOnly(['consolidatorId','consolidatorName','supplierId','supplierName',
             'assignedAt','status','receiptIds','amountIssued','issuedByName','issuedRecordedBy',
             'acknowledgmentReceiptNo','issuedAt','amountReturned','reconciledByName',
-            'reconciledRecordedBy','reconciledAt','reconciledReceiptIds'])
+            'reconciledRecordedBy','reconciledAt','reconciledReceiptIds',
+            'receiptTotalCentavos','cashDifferenceCentavos','cashOverrideBy','cashOverrideReason'])
             && data.consolidatorId is string && data.consolidatorName is string
             && data.supplierId is string && data.supplierName is string
             && data.assignedAt is timestamp && data.status in ['assigned','issued','reconciled']
+            && (!('receiptTotalCentavos' in data) ||
+              (data.receiptTotalCentavos is int && data.receiptTotalCentavos >= 0
+                && data.receiptTotalCentavos <= 1000000000000))
             && data.get('receiptIds', []) is list
             && data.get('receiptIds', []).toSet().size() == data.get('receiptIds', []).size()
             && (data.get('reconciledReceiptIds', null) == null
@@ -470,6 +508,62 @@ service cloud.firestore {
         function parentAfter() {
           return getAfter(/databases/$(database)/documents/requisitions/$(id)).data;
         }
+        function receiptPath(receiptId) {
+          return /databases/$(database)/documents/requisitions/$(id)/assignments/$(assignmentId)/receipts/$(receiptId);
+        }
+        function oldReceiptCost(ids, i) {
+          return i < ids.size() ? receiptCost(get(receiptPath(ids[i])).data) : 0;
+        }
+        function legacyTotal(ids) {
+          return oldReceiptCost(ids, 0) + oldReceiptCost(ids, 1)
+            + oldReceiptCost(ids, 2) + oldReceiptCost(ids, 3) + oldReceiptCost(ids, 4);
+        }
+        function newReceiptCost(ids, i) {
+          return i < ids.size() ? receiptCost(getAfter(receiptPath(ids[i])).data) : 0;
+        }
+        function newlyCreated(ids, i) {
+          return i >= ids.size() || !exists(receiptPath(ids[i]));
+        }
+        function hasAssignmentLog(suffix, action, expectedTotal) {
+          let key = id + '_' + assignmentId + '_' + suffix;
+          let path = /databases/$(database)/documents/activityLogs/$(key);
+          let log = getAfter(path).data;
+          return !exists(path) && log.userId == request.auth.uid
+            && log.entityType == 'requisitionAssignment' && log.entityId == assignmentId
+            && log.action == action && log.newValues.requisitionId == id
+            && (action == 'issue_cash'
+              ? log.newValues.amountIssued == expectedTotal && log.newValues.cashierName == request.resource.data.issuedByName
+              : log.newValues.receiptTotalCentavos == expectedTotal
+                && log.newValues.lineCount == request.resource.data.receiptIds.size() - resource.data.get('receiptIds', []).size());
+        }
+        function recordsReceipts(before, after) {
+          let oldIds = before.get('receiptIds', []);
+          let ids = after.receiptIds;
+          let n = oldIds.size();
+          let count = ids.size() - n;
+          return count >= 1 && count <= 3 && ids.size() <= 248
+            && (n == 0 || ids[0:n] == oldIds)
+            && (n == 0 || ('receiptTotalCentavos' in before))
+            && newlyCreated(ids, n) && newlyCreated(ids, n + 1) && newlyCreated(ids, n + 2)
+            && after.receiptTotalCentavos == before.get('receiptTotalCentavos', 0)
+              + newReceiptCost(ids, n) + newReceiptCost(ids, n + 1) + newReceiptCost(ids, n + 2)
+            && hasAssignmentLog('receipts_' + string(ids.size()), 'record_receipts', after.receiptTotalCentavos);
+        }
+        function balancedOrAuthorized(before, after) {
+          let ids = before.get('receiptIds', []);
+          let total = 'receiptTotalCentavos' in before ? before.receiptTotalCentavos
+            : ids.size() <= 5 ? legacyTotal(ids) : -1;
+          return total >= 0 && total <= 1000000000000
+            && before.amountIssued is int && before.amountIssued >= 0
+            && after.cashDifferenceCentavos is int
+            && after.cashDifferenceCentavos == before.amountIssued - total - after.amountReturned
+            && (after.cashDifferenceCentavos == 0
+              ? !after.keys().hasAny(['cashOverrideBy','cashOverrideReason'])
+              : canReviewRequisitions() && isOwner(after.cashOverrideBy)
+                && after.cashOverrideReason is string
+                && after.cashOverrideReason.size() <= 500
+                && after.cashOverrideReason.matches('.*[^\\s].*'));
+        }
         allow read: if isStaff();
         allow create: if isStaff() && validAssignment(request.resource.data)
           && parentBefore().status == 'approved' && parentAfter().status == 'approved'
@@ -477,6 +571,9 @@ service cloud.firestore {
           && assignmentId in parentAfter().assignmentIds
           && request.resource.data.status == 'assigned'
           && request.resource.data.get('receiptIds', []).size() == 0
+          && request.resource.data.get('receiptTotalCentavos', 0) == 0
+          && request.resource.data.get('amountIssued', null) == null
+          && !request.resource.data.keys().hasAny(['cashDifferenceCentavos','cashOverrideBy','cashOverrideReason'])
           && request.resource.data.consolidatorName == get(/databases/$(database)/documents/consolidators/$(request.resource.data.consolidatorId)).data.name
           && get(/databases/$(database)/documents/consolidators/$(request.resource.data.consolidatorId)).data.isActive == true
           && request.resource.data.supplierName == getAfter(/databases/$(database)/documents/suppliers/$(request.resource.data.supplierId)).data.name;
@@ -485,6 +582,8 @@ service cloud.firestore {
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
               'status','amountIssued','issuedByName','issuedRecordedBy','issuedAt','acknowledgmentReceiptNo'])
             && request.resource.data.amountIssued is int && request.resource.data.amountIssued >= 0
+            && request.resource.data.amountIssued <= 1000000000000
+            && hasAssignmentLog('issue', 'issue_cash', request.resource.data.amountIssued)
             && request.resource.data.issuedByName is string && request.resource.data.issuedByName.matches('.*[^\\s].*')
             && request.resource.data.issuedRecordedBy == request.auth.uid
             && request.resource.data.issuedAt is timestamp
@@ -492,12 +591,16 @@ service cloud.firestore {
               ? (request.resource.data.acknowledgmentReceiptNo is string && request.resource.data.acknowledgmentReceiptNo.matches('.*[^\\s].*'))
               : request.resource.data.acknowledgmentReceiptNo == null))
           || (resource.data.status == 'issued' && request.resource.data.status == 'issued'
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['receiptIds'])
-            && request.resource.data.receiptIds.size() > resource.data.get('receiptIds', []).size()
-            && request.resource.data.receiptIds.hasAll(resource.data.get('receiptIds', [])))
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['receiptIds','receiptTotalCentavos'])
+            && recordsReceipts(resource.data, request.resource.data))
+          || (resource.data.status == 'issued' && request.resource.data.status == 'issued'
+            && !('receiptTotalCentavos' in resource.data)
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['receiptTotalCentavos'])
+            && resource.data.receiptIds.size() <= 5
+            && request.resource.data.receiptTotalCentavos == legacyTotal(resource.data.receiptIds))
           || (resource.data.status == 'issued' && request.resource.data.status == 'reconciled'
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-              'status','amountReturned','reconciledByName','reconciledRecordedBy','reconciledAt','reconciledReceiptIds'])
+              'status','amountReturned','reconciledByName','reconciledRecordedBy','reconciledAt','reconciledReceiptIds','cashDifferenceCentavos','cashOverrideBy','cashOverrideReason'])
             && parentBefore().status == 'purchased'
             && parentAfter().lastAssignmentId == assignmentId
             && parentAfter().revision == parentBefore().revision + 1
@@ -506,7 +609,9 @@ service cloud.firestore {
             && request.resource.data.amountReturned is int && request.resource.data.amountReturned >= 0
             && request.resource.data.reconciledByName is string && request.resource.data.reconciledByName.matches('.*[^\\s].*')
             && request.resource.data.reconciledRecordedBy == request.auth.uid
-            && request.resource.data.reconciledAt is timestamp));
+            && request.resource.data.reconciledAt is timestamp
+            && request.resource.data.amountReturned <= 1000000000000
+            && balancedOrAuthorized(resource.data, request.resource.data)));
 
         match /receipts/{receiptId} {
           function validReceipt(data) {
@@ -527,6 +632,8 @@ service cloud.firestore {
           }
           allow read: if isStaff();
           allow create: if isStaff() && validReceipt(request.resource.data)
+            && request.resource.data.quantity <= 100000000 && request.resource.data.unitPrice <= 100000000
+            && !(receiptId in get(/databases/$(database)/documents/requisitions/$(id)/assignments/$(assignmentId)).data.get('receiptIds', []))
             && request.resource.data.get('receivedQuantity', 0) == 0
             && !('lastReceivingId' in request.resource.data)
             && get(/databases/$(database)/documents/requisitions/$(id)/assignments/$(assignmentId)).data.status == 'issued'
@@ -627,12 +734,15 @@ service cloud.firestore {
           return get(path).data.status == 'submitted'
             && round == 'round-' + string(after.revision)
             && data.keys().hasOnly(['decision','reviewerName','recordedBy','scanIds','remarks','decidedAt'])
-            && data.decision in ['approved','denied'] && data.decision == after.status
+            && ((data.decision == 'approved' && after.status == 'approved')
+              || (data.decision == 'returned_for_revision' && after.status == 'draft')
+              || (data.decision == 'cancelled' && after.status == 'cancelled'))
+            && (data.decision == 'approved' || (data.remarks is string && data.remarks.matches('.*[^\\s].*')))
             && data.recordedBy == request.auth.uid && data.reviewerName is string
             && data.reviewerName.matches('.*[^\\s].*') && data.remarks is string && data.decidedAt is timestamp
             && data.scanIds is list && data.scanIds.size() <= 497 && data.scanIds.toSet().size() == data.scanIds.size();
         }
-        allow create: if isStaff() && validReview(request.resource.data);
+        allow create: if canReviewRequisitions() && validReview(request.resource.data);
       }
 
       match /items/{line} {
@@ -884,11 +994,12 @@ service cloud.firestore {
       }
       function reviewLogTransition(id, action, after) {
         let before = get(/databases/$(database)/documents/requisitions/$(id)).data;
-        return after.revision == before.get('revision', 0) + 1
-          && ((before.status == 'submitted' &&
-              ((action == 'approve' && after.status == 'approved') || (action == 'deny' && after.status == 'denied')))
-            || (before.status == 'denied' &&
-              ((action == 'return_for_revision' && after.status == 'draft') || (action == 'cancel' && after.status == 'cancelled'))));
+        return canReviewRequisitions() && after.revision == before.get('revision', 0) + 1
+          && ((before.status == 'submitted' && action == 'approve'
+                && after.status == 'approved' && before.preparedBy != request.auth.uid)
+            || (before.status in ['submitted','denied']
+              && ((action == 'return_for_revision' && after.status == 'draft')
+                || (action == 'cancel' && after.status == 'cancelled'))));
       }
       function purchaseLogTransition(id, action, after) {
         let before = get(/databases/$(database)/documents/requisitions/$(id)).data;
@@ -898,9 +1009,21 @@ service cloud.firestore {
             || (action == 'reconcile' && before.status == 'purchased'
               && after.status in ['purchased','reconciled']));
       }
+      function validAssignmentLog(data) {
+        let path = /databases/$(database)/documents/requisitions/$(data.newValues.requisitionId)/assignments/$(data.entityId);
+        let before = get(path).data;
+        let after = getAfter(path).data;
+        let key = data.newValues.requisitionId + '_' + data.entityId + '_';
+        return after.status == 'issued'
+          && (data.action == 'issue_cash'
+            ? entry == key + 'issue' && before.status == 'assigned'
+            : data.action == 'record_receipts' && before.status == 'issued'
+              && entry == key + 'receipts_' + string(after.receiptIds.size())
+              && after.receiptIds.size() > before.get('receiptIds', []).size());
+      }
       allow create: if isStaff() && validActivityLog(request.resource.data)
-        && (request.resource.data.get('entityType','') != 'requisition'
-          || validReqLog(request.resource.data));
+        && (request.resource.data.entityType != 'requisition' || validReqLog(request.resource.data))
+        && (request.resource.data.entityType != 'requisitionAssignment' || validAssignmentLog(request.resource.data));
       allow update, delete: if false;
     }
 

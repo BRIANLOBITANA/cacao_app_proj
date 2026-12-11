@@ -88,6 +88,14 @@ class _PurchasingState extends ConsumerState<RequisitionPurchasingScreen> {
     final partners = ref.watch(partnersProvider);
     final assignments = ref.watch(assignmentsProvider(widget.id));
     final actor = ref.watch(staffProvider).value;
+    final hasPurchaseProof =
+        assignments.value?.any(
+          (assignment) =>
+              assignment.status == AssignmentStatus.issued &&
+              assignment.amountIssued != null &&
+              assignment.receiptIds?.isNotEmpty == true,
+        ) ??
+        false;
     return Scaffold(
       appBar: AppBar(title: const Text('Purchasing')),
       body: SafeArea(
@@ -234,13 +242,16 @@ class _PurchasingState extends ConsumerState<RequisitionPurchasingScreen> {
                         ),
                       ),
                       AppSpacing.gap,
-                      if (actor?.role == UserRole.procurementOfficer)
+                      if (actor?.role == UserRole.procurementOfficer) ...[
                         OutlinedButton(
-                          onPressed: assignments.value?.isNotEmpty == true
-                              ? markDone
-                              : null,
+                          onPressed: hasPurchaseProof ? markDone : null,
                           child: const Text('Mark purchasing done'),
                         ),
+                        if (!hasPurchaseProof)
+                          const Text(
+                            'Record a cash advance and at least one receipt first.',
+                          ),
+                      ],
                       AppSpacing.gap,
                     ],
                   ],

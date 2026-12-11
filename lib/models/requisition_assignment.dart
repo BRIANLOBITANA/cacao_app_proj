@@ -22,6 +22,10 @@ class RequisitionAssignment {
     this.reconciledByName,
     this.reconciledRecordedBy,
     this.reconciledAt,
+    this.receiptTotalCentavos,
+    this.cashDifferenceCentavos,
+    this.cashOverrideBy,
+    this.cashOverrideReason,
   });
 
   final String id;
@@ -42,6 +46,10 @@ class RequisitionAssignment {
   final String? reconciledByName;
   final String? reconciledRecordedBy;
   final Timestamp? reconciledAt;
+  final int? receiptTotalCentavos;
+  final int? cashDifferenceCentavos;
+  final String? cashOverrideBy;
+  final String? cashOverrideReason;
 
   factory RequisitionAssignment.fromFirestore(
     DocumentSnapshot<Map<String, dynamic>> snapshot, [
@@ -68,6 +76,10 @@ class RequisitionAssignment {
       reconciledByName: data['reconciledByName'] as String?,
       reconciledRecordedBy: data['reconciledRecordedBy'] as String?,
       reconciledAt: data['reconciledAt'] as Timestamp?,
+      receiptTotalCentavos: data['receiptTotalCentavos'] as int?,
+      cashDifferenceCentavos: data['cashDifferenceCentavos'] as int?,
+      cashOverrideBy: data['cashOverrideBy'] as String?,
+      cashOverrideReason: data['cashOverrideReason'] as String?,
     );
   }
 
@@ -90,5 +102,11 @@ class RequisitionAssignment {
     'reconciledByName': reconciledByName,
     'reconciledRecordedBy': reconciledRecordedBy,
     'reconciledAt': reconciledAt,
+    if (receiptTotalCentavos != null)
+      'receiptTotalCentavos': receiptTotalCentavos,
+    if (cashDifferenceCentavos != null)
+      'cashDifferenceCentavos': cashDifferenceCentavos,
+    if (cashOverrideBy != null) 'cashOverrideBy': cashOverrideBy,
+    if (cashOverrideReason != null) 'cashOverrideReason': cashOverrideReason,
   };
 }

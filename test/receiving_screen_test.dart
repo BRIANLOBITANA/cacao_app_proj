@@ -51,6 +51,45 @@ void main() {
     unitPrice: 100,
   );
 
+  for (final code in ['permission-denied', 'unavailable', 'unknown']) {
+    testWidgets('discrepancies handles $code and retries the query', (
+      tester,
+    ) async {
+      final repository = _DiscrepancyRepository(code);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            staffProvider.overrideWith((_) => Stream.value(staff)),
+            receivingQueueProvider.overrideWith(
+              (_) async => <ReceivingQueueEntry>[],
+            ),
+            requisitionsProvider.overrideWithValue(repository),
+          ],
+          child: const MaterialApp(home: ReceivingScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Open delivery discrepancies'));
+      await tester.pumpAndSettle();
+      expect(find.text("Couldn't load discrepancies"), findsOneWidget);
+      expect(find.textContaining('PRIVATE TECHNICAL ERROR'), findsNothing);
+      expect(
+        find.text(
+          code == 'permission-denied'
+              ? "You don't have access to this screen"
+              : code == 'unavailable'
+              ? 'Check your connection and try again.'
+              : 'Please try again in a moment.',
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+      expect(repository.calls, 2);
+      expect(find.text('No open delivery discrepancies.'), findsOneWidget);
+    });
+  }
+
   testWidgets('Receiving lists outstanding lines from reconciled purchases', (
     tester,
   ) async {
@@ -140,4 +179,34 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+}
+
+class _DiscrepancyRepository implements RequisitionsRepository {
+  _DiscrepancyRepository(this.code);
+  final String code;
+  int calls = 0;
+  @override
+  Stream<QuerySnapshot<Map<String, dynamic>>>
+  watchOpenReceivingDiscrepancies() {
+    calls++;
+    return calls == 1
+        ? Stream.error(
+            FirebaseException(
+              plugin: 'cloud_firestore',
+              code: code,
+              message: 'PRIVATE TECHNICAL ERROR',
+            ),
+          )
+        : Stream.value(_EmptyDiscrepancySnapshot());
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _EmptyDiscrepancySnapshot implements QuerySnapshot<Map<String, dynamic>> {
+  @override
+  List<QueryDocumentSnapshot<Map<String, dynamic>>> get docs => [];
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

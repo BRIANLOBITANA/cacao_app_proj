@@ -235,3 +235,40 @@ test('creating a staff profile requires an admin and its matching username reser
     await check(commit(admin.token, profile, index));
   }
 });
+
+
+test('delivery discrepancy collection-group query permits active staff only and preserves write validation', async () => {
+  const manager = await account('discrepancy-manager', 'manager');
+  const outsider = await account('discrepancy-outsider', 'supplier');
+  const inactive = await account('discrepancy-inactive', 'procurement_officer');
+  const missing = await account('discrepancy-missing', 'procurement_officer');
+  await check(commit('owner', write('users/' + inactive.uid, {isActive:false}, true),
+    {delete:root + 'users/' + missing.uid}));
+  const path = `requisitions/discrepancy-${suffix}/assignments/a/receipts/r/receivings/open`;
+  await check(commit('owner', write(path, {quantity:100, recordedBy:alice.uid, receivedAt:ts,
+    note:'Short delivery', discrepancyStatus:'open'})));
+  const query = token => fetch(db + ':runQuery', {method:'POST', headers:{'Content-Type':'application/json',
+    ...(token ? {Authorization:'Bearer ' + token} : {})}, body:JSON.stringify({structuredQuery:{
+      from:[{collectionId:'receivings',allDescendants:true}],
+      where:{fieldFilter:{field:{fieldPath:'discrepancyStatus'},op:'EQUAL',value:{stringValue:'open'}}},
+      orderBy:[{field:{fieldPath:'receivedAt'},direction:'DESCENDING'}],
+    }})});
+  for (const user of [alice, admin, manager]) {
+    const result = await query(user.token);
+    assert.equal(result.status, 200, await result.clone().text());
+    assert.ok((await result.json()).some(row => row.document?.name === root + path));
+  }
+  for (const token of [null, outsider.token, inactive.token, missing.token]) {
+    await check(query(token), 403);
+    await check(commit(token, write(path, {discrepancyStatus:'resolved',resolvedBy:alice.uid,resolvedAt:ts}, true)),403);
+  }
+  await check(commit(alice.token, write(path, {quantity:999}, true)),403);
+  await check(commit(alice.token, write(path, {discrepancyStatus:'resolved',resolvedBy:bob.uid,resolvedAt:ts}, true)),403);
+  await check(commit(alice.token, {delete:root+path}),403);
+  await check(commit(alice.token, write(path+'-invalid', {quantity:999})),403);
+  await check(commit(alice.token, {...write(path, {discrepancyStatus:'resolved',resolvedBy:alice.uid}, true),
+    updateTransforms:[{fieldPath:'resolvedAt',setToServerValue:'REQUEST_TIME'}]}));
+  const resolved = await query(alice.token);
+  assert.equal(resolved.status, 200);
+  assert.ok(!(await resolved.json()).some(row => row.document?.name === root + path));
+});

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:firebase_core/firebase_core.dart' show FirebaseException;
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/app_spacing.dart';
@@ -553,9 +554,15 @@ class _DiscrepancyScreen extends ConsumerStatefulWidget {
 }
 
 class _DiscrepancyScreenState extends ConsumerState<_DiscrepancyScreen> {
-  late final _stream = ref
+  late var _stream = ref
       .read(requisitionsProvider)
       .watchOpenReceivingDiscrepancies();
+  Object? _loggedError;
+
+  void _retry() => setState(() {
+    _loggedError = null;
+    _stream = ref.read(requisitionsProvider).watchOpenReceivingDiscrepancies();
+  });
   final _saving = <String>{};
 
   @override
@@ -565,8 +572,45 @@ class _DiscrepancyScreenState extends ConsumerState<_DiscrepancyScreen> {
       stream: _stream,
       builder: (context, snapshot) {
         if (snapshot.hasError) {
-          return AppAsyncState(
-            'Could not load discrepancies. ${snapshot.error}',
+          final error = snapshot.error;
+          if (!identical(_loggedError, error)) {
+            _loggedError = error;
+            debugPrint('Delivery discrepancies query failed: $error');
+          }
+          final code = error is FirebaseException ? error.code : null;
+          final denied =
+              code == 'permission-denied' || code == 'unauthenticated';
+          final network =
+              code == 'unavailable' ||
+              code == 'deadline-exceeded' ||
+              code == 'network-request-failed';
+          return Center(
+            child: Padding(
+              padding: AppSpacing.page,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    denied
+                        ? Icons.lock_outline
+                        : network
+                        ? Icons.wifi_off
+                        : Icons.error_outline,
+                  ),
+                  AppSpacing.smallGap,
+                  const Text("Couldn't load discrepancies"),
+                  Text(
+                    denied
+                        ? "You don't have access to this screen"
+                        : network
+                        ? 'Check your connection and try again.'
+                        : 'Please try again in a moment.',
+                    textAlign: TextAlign.center,
+                  ),
+                  TextButton(onPressed: _retry, child: const Text('Retry')),
+                ],
+              ),
+            ),
           );
         }
         final docs = snapshot.data?.docs;
@@ -607,7 +651,15 @@ class _DiscrepancyScreenState extends ConsumerState<_DiscrepancyScreen> {
                                 actor: actor,
                               );
                         } catch (error) {
-                          appMessage('Could not resolve discrepancy: $error');
+                          debugPrint(
+                            'Resolving delivery discrepancy failed: $error',
+                          );
+                          appMessage(
+                            error is FirebaseException &&
+                                    error.code == 'permission-denied'
+                                ? "You don't have access to resolve this discrepancy."
+                                : 'Could not resolve discrepancy. Please try again.',
+                          );
                         } finally {
                           if (mounted) {
                             setState(() => _saving.remove(doc.reference.path));

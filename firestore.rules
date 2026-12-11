@@ -1338,6 +1338,8 @@ service cloud.firestore {
           || validDryingExtension(request.resource.data, resource.data));
       allow delete: if isAdmin() && resource.data.get('isDemo', false) == true;
     }
+    // Required by the Delivery discrepancies collection-group query.
+    // Read only: writes retain the nested delivery validations.
     match /{path=**}/receivings/{receivingId} {
       allow read: if isStaff();
     }

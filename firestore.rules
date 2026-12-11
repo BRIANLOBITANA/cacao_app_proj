@@ -798,6 +798,42 @@ service cloud.firestore {
                 && matchesAgreedQuote(getAfter(assignmentPath(assignmentId)).data, request.resource.data)));
         }
 
+        match /purchaseEvidence/{evidenceId} {
+          function validImage(data) {
+            return data.dataBase64 is string && data.dataBase64.size() >= 8
+              && data.dataBase64.size() <= 533336 && data.dataBase64.size() % 4 == 0
+              && data.dataBase64.matches('/9j/[A-Za-z0-9+/]*={0,2}')
+              && (data.dataBase64.size() < 533336 || data.dataBase64.matches('.*=='));
+          }
+          function confirmsWetPickup(data, assignment) {
+            let pickup = get(inspectionPath(data.inspectionId)).data;
+            return data.inspectionId == assignment.wetPickupInspectionId
+              && pickup.beanType == 'wet' && pickup.stage == 'pickup'
+              && pickup.requisitionId == id && pickup.assignmentId == assignmentId
+              && pickup.supplierId == assignment.supplierId;
+          }
+          function validEvidenceSource(data, assignment) {
+            return assignment.status in ['assigned','issued','reconciled'] && (data.kind == 'receipt'
+              ? !data.keys().hasAny(['signer','inspectionId'])
+                && data.receiptId is string && data.receiptId.matches('^[^/]{1,120}$')
+                && evidenceId == 'receipt-' + data.receiptId && exists(receiptPath(data.receiptId))
+              : !('receiptId' in data) && evidenceId == data.kind && receivingLabel(data.signer)
+                && data.signer.matches('.*[^\\s].*')
+                && (data.kind == 'wetSupplierConfirmation' ? confirmsWetPickup(data, assignment)
+                  : !('inspectionId' in data) && assignment.status in ['issued','reconciled']
+                    && assignment.amountIssued is int && (data.kind == 'cashRelease'
+                      || (data.kind == 'supplierAcknowledgment'
+                        && receivingLabel(assignment.acknowledgmentReceiptNo)
+                        && get(supplierPath(assignment.supplierId)).data.isRegular == true))));
+          }
+          allow read: if isStaff();
+          allow create: if isStaff()
+            && request.resource.data.keys().hasOnly(['kind','recordedBy','recordedAt','dataBase64','signer','receiptId','inspectionId'])
+            && isOwner(request.resource.data.recordedBy) && request.resource.data.recordedAt == request.time
+            && validImage(request.resource.data)
+            && validEvidenceSource(request.resource.data, get(assignmentPath(assignmentId)).data);
+        }
+
         match /receipts/{receiptId} {
           function validReceipt(data) {
             return data.keys().hasOnly(['receiptNo','itemId','itemName','quantity','unitPrice','pricingUnit','kind','receivedQuantity','lastReceivingId','deliveryClosed','deliveryCloseNote','deliveryClosedBy','deliveryClosedAt','quoteId','pickupInspectionId'])

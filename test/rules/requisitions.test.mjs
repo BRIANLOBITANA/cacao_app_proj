@@ -74,7 +74,7 @@ test('wet pickup links the purchase, validates pod math and grade, and writes th
   const supplier = 'suppliers/'+seller.supplierId;
   const wet = {itemId:'wet_cacao_beans_purchase',itemName:'Wet cacao beans',kind:'wetBeans',pricingUnit:'kg'};
   const assigned = {...seller,consolidatorId:'buyer',consolidatorName:'Buyer',assignedAt:ts,
-    status:'issued',receiptIds:[]};
+    status:'issued',receiptIds:[],amountIssued:200000,acknowledgmentReceiptNo:'ACK-WET'};
   const receiptPath = receipted+'/receipts/wet';
   await check(commit('owner',
     write(reqPath,{...header(),requisitionNo:rid,status:'purchased',itemIds:['line'],
@@ -143,6 +143,26 @@ test('wet pickup links the purchase, validates pod math and grade, and writes th
   await check(commit(buyer.token,...payment(8000,'another-receipt')),403);
   await check(commit(buyer.token,...payment(8000)));
   await check(commit(buyer.token,...payment(8000)),403);
+  function evidence(kind, fields, evidenceId = kind) {
+    const operation = write(assignment+'/purchaseEvidence/'+evidenceId,
+      {kind,recordedBy:buyer.uid,dataBase64:'/9j/2Q==',...fields});
+    operation.updateTransforms = [{fieldPath:'recordedAt',setToServerValue:'REQUEST_TIME'}];
+    return operation;
+  }
+  await check(commit(buyer.token,evidence('wetSupplierConfirmation',{signer:'Maya',inspectionId:'foreign'})),403);
+  await check(commit(buyer.token,evidence('supplierAcknowledgment',{signer:' '})),403);
+  await check(commit(buyer.token,evidence('cashRelease',{signer:'Cashier',dataBase64:'QUJDRA=='})),403);
+  await check(commit(buyer.token,evidence('receipt',{receiptId:'other'},'receipt-other')),403);
+  for (const operation of [
+    evidence('wetSupplierConfirmation',{signer:'Maya',inspectionId:firstId}),
+    evidence('supplierAcknowledgment',{signer:'Maya'}),
+    evidence('cashRelease',{signer:'Cashier'}),
+    evidence('receipt',{receiptId:'wet-'+firstId},'receipt-wet-'+firstId),
+  ]) {
+    await check(commit(buyer.token,operation));
+    await check(commit(buyer.token,operation),403);
+  }
+  await check(fetch(db+'/'+assignment+'/purchaseEvidence/wetSupplierConfirmation'),403);
   await check(commit(buyer.token,...save(code+'-wet-duplicate',assignment)),403);
   await check(commit(buyer.token,write(firstPath,{extractedBeanWeightG:9000},true)),403);
   await check(commit('owner', ...['a','b','c'].map(grade => ({

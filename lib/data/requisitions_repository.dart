@@ -16,6 +16,7 @@ import '../models/purchase_receiving.dart';
 import '../models/pickup_inspection.dart';
 import '../models/fermentation_batch.dart';
 import '../models/inspection.dart';
+import '../models/purchase_evidence.dart';
 import '../models/wet_pickup_inspection.dart';
 
 import '../models/firestore_enums.dart';
@@ -1014,6 +1015,73 @@ class RequisitionsRepository {
         ..update(assignmentRef, {'wetPickupInspectionId': inspectionRef.id})
         ..update(supplierRef, plan.supplierSummary)
         ..set(logRef, plan.activityLog);
+    });
+  }
+
+  DocumentReference<Map<String, dynamic>> _purchaseEvidence(
+    String requisitionId,
+    String assignmentId,
+    PurchaseEvidenceKind kind,
+    String? receiptId,
+  ) =>
+      assignments(requisitionId)
+          .doc(assignmentId)
+          .collection('purchaseEvidence')
+          .doc(kind.documentId(receiptId));
+
+  Future<({String? signer, Uint8List image})?> loadPurchaseEvidence(
+    String requisitionId,
+    String assignmentId,
+    PurchaseEvidenceKind kind, {
+    String? receiptId,
+  }) async {
+    final doc = await _purchaseEvidence(
+      requisitionId,
+      assignmentId,
+      kind,
+      receiptId,
+    ).get();
+    final data = doc.data();
+    return data == null
+        ? null
+        : (
+            signer: data['signer'] as String?,
+            image: base64Decode(data['dataBase64'] as String),
+          );
+  }
+
+  Future<void> recordPurchaseEvidence(
+    String requisitionId,
+    RequisitionAssignment assignment,
+    AppUser actor,
+    PurchaseEvidenceKind kind,
+    Uint8List image, {
+    String? signer,
+    String? receiptId,
+  }) async {
+    final name = signer?.trim();
+    if (kind == PurchaseEvidenceKind.receipt
+        ? receiptId == null
+        : (name == null || name.isEmpty || name.length > 120)) {
+      throw ArgumentError('Select a receipt or enter the signer’s name.');
+    }
+    final error = Scan.payloadError([image], name ?? '', '');
+    if (error != null) throw ArgumentError(error);
+    final ref = _purchaseEvidence(
+      requisitionId,
+      assignment.id,
+      kind,
+      receiptId,
+    );
+    await ref.set({
+      'kind': kind.name,
+      'recordedBy': actor.uid,
+      'recordedAt': FieldValue.serverTimestamp(),
+      'dataBase64': base64Encode(image),
+      if (kind != PurchaseEvidenceKind.receipt) 'signer': name,
+      if (kind == PurchaseEvidenceKind.receipt) 'receiptId': receiptId,
+      if (kind == PurchaseEvidenceKind.wetSupplierConfirmation)
+        'inspectionId': assignment.wetPickupInspectionId,
     });
   }
 

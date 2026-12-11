@@ -15,10 +15,12 @@ import '../../../data/requisitions_repository.dart';
 import '../../../models/assignment_receipt.dart';
 import '../../../models/firestore_enums.dart';
 import '../../../models/inventory_item.dart';
+import '../../../models/purchase_evidence.dart';
 import '../../../models/requisition_assignment.dart';
 import '../requisition_providers.dart';
 import '../requisition_values.dart';
 import 'pickup_inspections_panel.dart';
+import 'purchase_evidence_button.dart';
 import 'supplier_quotes_panel.dart';
 import 'wet_pickup_inspections_panel.dart';
 
@@ -573,6 +575,25 @@ class _AssignmentState extends ConsumerState<RequisitionAssignmentScreen> {
                         Text(
                           'Acknowledgment receipt: ${a.acknowledgmentReceiptNo}',
                         ),
+                      if (a.amountIssued != null)
+                        PurchaseEvidenceButton(
+                          requisitionId: widget.id,
+                          assignment: a,
+                          kind: PurchaseEvidenceKind.cashRelease,
+                        ),
+                      if (a.acknowledgmentReceiptNo != null &&
+                          supplier?.isRegular == true)
+                        PurchaseEvidenceButton(
+                          requisitionId: widget.id,
+                          assignment: a,
+                          kind: PurchaseEvidenceKind.supplierAcknowledgment,
+                        ),
+                      if (a.wetPickupInspectionId != null)
+                        PurchaseEvidenceButton(
+                          requisitionId: widget.id,
+                          assignment: a,
+                          kind: PurchaseEvidenceKind.wetSupplierConfirmation,
+                        ),
                       if (a.issuedAt != null)
                         Text('Issued: ${dateLabel(a.issuedAt!.toDate())}'),
                       AppSpacing.gap,
@@ -613,6 +634,12 @@ class _AssignmentState extends ConsumerState<RequisitionAssignmentScreen> {
                               requisitionId: widget.id,
                               assignmentId: a.id,
                               receipt: line,
+                            ),
+                            PurchaseEvidenceButton(
+                              requisitionId: widget.id,
+                              assignment: a,
+                              kind: PurchaseEvidenceKind.receipt,
+                              receiptId: line.id,
                             ),
                             AppSpacing.smallGap,
                           ],

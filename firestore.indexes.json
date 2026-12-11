@@ -127,6 +127,11 @@
       "collectionGroup": "evidence",
       "fieldPath": "dataBase64",
       "indexes": []
+    },
+    {
+      "collectionGroup": "purchaseEvidence",
+      "fieldPath": "dataBase64",
+      "indexes": []
     }
   ]
 }

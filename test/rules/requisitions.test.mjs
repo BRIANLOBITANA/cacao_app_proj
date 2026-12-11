@@ -114,6 +114,17 @@ test('wet pickup links the purchase, validates pod math and grade, and writes th
     ];
   }
   const firstWrites = save(firstId,assignment);
+  function payment(grams, receiptId = 'wet-'+firstId) {
+    const total = grams * 20;
+    return [
+      write(assignment,{receiptIds:[receiptId],receiptTotalCentavos:total},true),
+      write(assignment+'/receipts/'+receiptId,{...wet,quantity:grams,unitPrice:20000,
+        receiptNo:'OR-WET-PAY',pickupInspectionId:firstId}),
+      assignmentLog(rid,'before-receipt',buyer,'record_receipts','receipts_1',
+        {receiptNo:'OR-WET-PAY',lineCount:1,receiptTotalCentavos:total}),
+    ];
+  }
+  await check(commit(buyer.token,...payment(8000)),403);
   for (const missing of firstWrites.keys()) {
     await check(commit(buyer.token,...firstWrites.filter((_,index)=>index !== missing)),403);
   }
@@ -128,6 +139,10 @@ test('wet pickup links the purchase, validates pod math and grade, and writes th
     await check(commit(buyer.token,...save(firstId,assignment,{patch})),403);
   }
   await check(commit(buyer.token,...firstWrites));
+  await check(commit(buyer.token,...payment(8001)),403);
+  await check(commit(buyer.token,...payment(8000,'another-receipt')),403);
+  await check(commit(buyer.token,...payment(8000)));
+  await check(commit(buyer.token,...payment(8000)),403);
   await check(commit(buyer.token,...save(code+'-wet-duplicate',assignment)),403);
   await check(commit(buyer.token,write(firstPath,{extractedBeanWeightG:9000},true)),403);
   await check(commit('owner', ...['a','b','c'].map(grade => ({

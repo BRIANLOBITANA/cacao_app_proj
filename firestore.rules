@@ -821,6 +821,16 @@ service cloud.firestore {
               && data.quantity == (inspection.acceptedThroughG < assignment.agreedQuantityG
                 ? inspection.acceptedThroughG : assignment.agreedQuantityG);
           }
+          function validPaidWetWeight(data, assignment) {
+            let inspection = get(inspectionPath(data.pickupInspectionId)).data;
+            return assignment.get('receiptIds', []).size() == 0
+              && data.pickupInspectionId == assignment.wetPickupInspectionId
+              && receiptId == 'wet-' + data.pickupInspectionId
+              && inspection.stage == 'pickup' && inspection.beanType == 'wet'
+              && inspection.requisitionId == id && inspection.assignmentId == assignmentId
+              && inspection.supplierId == assignment.supplierId && !('receiptId' in inspection)
+              && data.quantity == inspection.extractedBeanWeightG;
+          }
           function validQuoteReceipt(data, assignment) {
             return isDryAssignment(assignment)
               ? isDriedBeans(data.itemId) && assignment.dryItemId == data.itemId
@@ -830,8 +840,9 @@ service cloud.firestore {
                 && data.pickupInspectionId == assignment.latestPickupInspectionId
                 && getAfter(assignmentPath(assignmentId)).data.dryPaymentInspectionId == data.pickupInspectionId
                 && validPaidDryWeight(data, assignment)
-              : !data.keys().hasAny(['quoteId','pickupInspectionId']) &&
-                (data.get('kind', '') == 'wetBeans' || !isDriedBeans(data.itemId));
+              : !('quoteId' in data) &&
+                (data.get('kind', '') == 'wetBeans' ? validPaidWetWeight(data, assignment)
+                  : !('pickupInspectionId' in data) && !isDriedBeans(data.itemId));
           }
           allow read: if isStaff();
           allow create: if isStaff() && validReceipt(request.resource.data)

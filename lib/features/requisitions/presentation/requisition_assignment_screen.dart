@@ -171,6 +171,7 @@ class _AssignmentState extends ConsumerState<RequisitionAssignmentScreen> {
   Future<void> addReceipt(
     RequisitionAssignment assignment,
     List<InventoryItem> items,
+    int? wetWeight,
   ) async {
     if (busy || !receiptForm.currentState!.validate()) return;
     final actor = ref.read(staffProvider).value;
@@ -190,7 +191,9 @@ class _AssignmentState extends ConsumerState<RequisitionAssignmentScreen> {
           receiptNo: receiptNo.text.trim(),
           itemId: wet ? wetBeansItemId : item!.id,
           itemName: wet ? wetBeansName : item!.name,
-          quantity: wet || item?.unit == InventoryUnit.g
+          quantity: wet
+              ? wetWeight!
+              : item?.unit == InventoryUnit.g
               ? parseKgToGrams(entry.quantity.text)!
               : int.parse(entry.quantity.text.trim()),
           unitPrice: parseCentavos(entry.price.text)!,
@@ -209,6 +212,7 @@ class _AssignmentState extends ConsumerState<RequisitionAssignmentScreen> {
             receiptNo: receiptNo.text,
             lines: lines,
             actor: actor,
+            pickupInspectionId: assignment.wetPickupInspectionId,
           );
     } catch (error) {
       appMessage('Receipt could not be saved: $error');
@@ -382,6 +386,22 @@ class _AssignmentState extends ConsumerState<RequisitionAssignmentScreen> {
                         )
                         .toList() ??
                     const <AssignmentReceipt>[];
+                final wetInspectionId = a.wetPickupInspectionId;
+                final wetPickup = wetInspectionId == null
+                    ? null
+                    : ref
+                          .watch(pickupInspectionsProvider(key))
+                          .value
+                          ?.where(
+                            (inspection) => inspection.id == wetInspectionId,
+                          )
+                          .firstOrNull
+                          ?.wetPickup;
+                final wetWeight =
+                    wetPickup?.receiptId == null &&
+                        a.receiptIds?.isEmpty == true
+                    ? wetPickup?.weights.extractedBeanWeightG
+                    : null;
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -817,9 +837,38 @@ class _AssignmentState extends ConsumerState<RequisitionAssignmentScreen> {
                                         : null,
                                   ),
                                   AppSpacing.smallGap,
-                                  AppFormField(
-                                    label:
-                                        entries[i].itemId == wetBeansItemId ||
+                                  if (entries[i].itemId == wetBeansItemId)
+                                    Text(
+                                      wetWeight == null
+                                          ? 'Wet-bean payment requires pickup QA and an open first receipt.'
+                                          : 'Payable extracted beans ${formatKg(wetWeight)} kg',
+                                    )
+                                  else
+                                    AppFormField(
+                                      label:
+                                          entries[i].itemId == wetBeansItemId ||
+                                              data.items
+                                                      .where(
+                                                        (item) =>
+                                                            item.id ==
+                                                            entries[i].itemId,
+                                                      )
+                                                      .firstOrNull
+                                                      ?.unit ==
+                                                  InventoryUnit.g
+                                          ? 'Purchased weight (kg)'
+                                          : 'Purchased quantity (pieces)',
+                                      requiredField: true,
+                                      controller: entries[i].quantity,
+                                      keyboardType:
+                                          const TextInputType.numberWithOptions(
+                                            decimal: true,
+                                          ),
+                                      onChanged: (_) => setState(() {}),
+                                      validator: (v) {
+                                        final weight =
+                                            entries[i].itemId ==
+                                                wetBeansItemId ||
                                             data.items
                                                     .where(
                                                       (item) =>
@@ -828,46 +877,27 @@ class _AssignmentState extends ConsumerState<RequisitionAssignmentScreen> {
                                                     )
                                                     .firstOrNull
                                                     ?.unit ==
-                                                InventoryUnit.g
-                                        ? 'Purchased weight (kg)'
-                                        : 'Purchased quantity (pieces)',
-                                    requiredField: true,
-                                    controller: entries[i].quantity,
-                                    keyboardType:
-                                        const TextInputType.numberWithOptions(
-                                          decimal: true,
-                                        ),
-                                    onChanged: (_) => setState(() {}),
-                                    validator: (v) {
-                                      final weight =
-                                          entries[i].itemId == wetBeansItemId ||
-                                          data.items
-                                                  .where(
-                                                    (item) =>
-                                                        item.id ==
-                                                        entries[i].itemId,
-                                                  )
-                                                  .firstOrNull
-                                                  ?.unit ==
-                                              InventoryUnit.g;
-                                      return (weight
-                                                      ? parseKgToGrams(v)
-                                                      : int.tryParse(
-                                                              (v ?? '').trim(),
-                                                            ) ??
-                                                            0) ==
-                                                  null ||
-                                              (weight
-                                                      ? parseKgToGrams(v) ?? 0
-                                                      : int.tryParse(
-                                                              (v ?? '').trim(),
-                                                            ) ??
-                                                            0) <=
-                                                  0
-                                          ? 'Enter a positive ${weight ? 'weight in kg' : 'whole quantity'}.'
-                                          : null;
-                                    },
-                                  ),
+                                                InventoryUnit.g;
+                                        return (weight
+                                                        ? parseKgToGrams(v)
+                                                        : int.tryParse(
+                                                                (v ?? '')
+                                                                    .trim(),
+                                                              ) ??
+                                                              0) ==
+                                                    null ||
+                                                (weight
+                                                        ? parseKgToGrams(v) ?? 0
+                                                        : int.tryParse(
+                                                                (v ?? '')
+                                                                    .trim(),
+                                                              ) ??
+                                                              0) <=
+                                                    0
+                                            ? 'Enter a positive ${weight ? 'weight in kg' : 'whole quantity'}.'
+                                            : null;
+                                      },
+                                    ),
                                   AppSpacing.smallGap,
                                   AppFormField(
                                     label:
@@ -910,7 +940,10 @@ class _AssignmentState extends ConsumerState<RequisitionAssignmentScreen> {
                                             entries[i].itemId ==
                                                 wetBeansItemId ||
                                             item?.unit == InventoryUnit.g;
-                                        final quantity = weight
+                                        final quantity =
+                                            entries[i].itemId == wetBeansItemId
+                                            ? wetWeight
+                                            : weight
                                             ? parseKgToGrams(
                                                 entries[i].quantity.text,
                                               )
@@ -945,7 +978,11 @@ class _AssignmentState extends ConsumerState<RequisitionAssignmentScreen> {
                                   'New receipt total: ${amountPesos(entries.fold(BigInt.zero, (sum, entry) {
                                     final item = data.items.where((candidate) => candidate.id == entry.itemId).firstOrNull;
                                     final weight = entry.itemId == wetBeansItemId || item?.unit == InventoryUnit.g;
-                                    final quantity = weight ? parseKgToGrams(entry.quantity.text) : int.tryParse(entry.quantity.text);
+                                    final quantity = entry.itemId == wetBeansItemId
+                                        ? wetWeight
+                                        : weight
+                                        ? parseKgToGrams(entry.quantity.text)
+                                        : int.tryParse(entry.quantity.text);
                                     final price = parseCentavos(entry.price.text);
                                     return quantity == null || quantity <= 0 || price == null ? sum : sum + pricedAmount(quantity, price, weight ? 'kg' : 'pcs');
                                   }))}',
@@ -961,7 +998,18 @@ class _AssignmentState extends ConsumerState<RequisitionAssignmentScreen> {
                                   label: const Text('Add line'),
                                 ),
                                 ElevatedButton(
-                                  onPressed: () => addReceipt(a, data.items),
+                                  onPressed:
+                                      entries.any(
+                                            (entry) =>
+                                                entry.itemId == wetBeansItemId,
+                                          ) &&
+                                          wetWeight == null
+                                      ? null
+                                      : () => addReceipt(
+                                          a,
+                                          data.items,
+                                          wetWeight,
+                                        ),
                                   child: const Text('Record receipt'),
                                 ),
                               ],

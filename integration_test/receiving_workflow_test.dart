@@ -2,6 +2,7 @@ import 'package:cacao_app_prototype/data/inventory_repository.dart';
 import 'package:cacao_app_prototype/data/quality_repository.dart';
 import 'package:cacao_app_prototype/data/requisitions_repository.dart';
 import 'package:cacao_app_prototype/data/users_repository.dart';
+import 'package:cacao_app_prototype/models/assignment_receipt.dart';
 import 'package:cacao_app_prototype/models/wet_pickup_inspection.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -229,6 +230,81 @@ void main() {
       expect(
         (await inventory.getFermentationBatch(wetId))!.fermentedRack,
         'F-01',
+      );
+
+      const paymentAssignmentId = 'wet-payment';
+      await seed({
+        '$headerPath/items/wet-payment-line': {
+          'itemId': str('wet_cacao_beans_purchase'),
+          'itemName': str('Wet cacao beans'),
+          'quantityRequested': integer(5000),
+          'estimatedUnitPrice': integer(12000),
+          'pricingUnit': str('kg'),
+          'kind': str('wetBeans'),
+        },
+        '$headerPath/assignments/$paymentAssignmentId': {
+          'consolidatorId': str('example'),
+          'consolidatorName': str('Example consolidator'),
+          'supplierId': str(supplierId),
+          'supplierName': str('Example receiving supplier'),
+          'assignedAt': timestamp,
+          'status': str('issued'),
+          'receiptIds': {
+            'arrayValue': {'values': []},
+          },
+        },
+      });
+      final purchase = (await repo.getAssignment(
+        headerId,
+        paymentAssignmentId,
+      ))!;
+      await repo.recordWetPickupInspection(
+        headerId,
+        purchase,
+        actor,
+        weights,
+        wetLineId: 'wet-payment-line',
+      );
+      final inspectedPurchase = (await repo.getAssignment(
+        headerId,
+        paymentAssignmentId,
+      ))!;
+      final qaId = inspectedPurchase.wetPickupInspectionId!;
+      Future<void> pay(int grams) => repo.addReceipts(
+        headerId,
+        inspectedPurchase,
+        actor: actor,
+        receiptNo: 'OR-WET-PAY',
+        pickupInspectionId: qaId,
+        lines: [
+          AssignmentReceipt(
+            id: '',
+            receiptNo: 'OR-WET-PAY',
+            itemId: 'wet_cacao_beans_purchase',
+            itemName: 'Wet cacao beans',
+            quantity: grams,
+            unitPrice: 12000,
+            pricingUnit: 'kg',
+            kind: 'wetBeans',
+          ),
+        ],
+      );
+      await expectLater(pay(5000), throwsStateError);
+      await pay(8000);
+      await expectLater(pay(8000), throwsStateError);
+      final paidReceipt = (await repo.getReceipt(
+        headerId,
+        paymentAssignmentId,
+        'wet-$qaId',
+      ))!;
+      expect(paidReceipt.pickupInspectionId, qaId);
+      expect(paidReceipt.quantity, 8000);
+      expect(
+        (await repo.getAssignment(
+          headerId,
+          paymentAssignmentId,
+        ))?.receiptTotalCentavos,
+        96000,
       );
     },
   );

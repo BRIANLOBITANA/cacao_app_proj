@@ -1298,6 +1298,30 @@ class RequisitionsRepository {
       }
       await _verifyDryPaymentWeights(payment);
     }
+    final wetLines = lines.where((line) => line.isWetBeans).toList();
+    if (wetLines.isNotEmpty) {
+      final inspection = pickupInspectionId == null
+          ? null
+          : await QualityRepository(_firestore)
+                .getInspection(pickupInspectionId);
+      final pickup = inspection?.wetPickup;
+      final line = wetLines.first;
+      if (prior.isNotEmpty ||
+          wetLines.length != 1 ||
+          pickupInspectionId != current.wetPickupInspectionId ||
+          inspection?.supplierId != current.supplierId ||
+          pickup == null ||
+          pickup.requisitionId != requisitionId ||
+          pickup.assignmentId != current.id ||
+          pickup.receiptId != null ||
+          line.itemId != wetBeansItemId ||
+          line.pricingUnit != 'kg' ||
+          line.quantity != pickup.weights.extractedBeanWeightG) {
+        throw StateError(
+          'Record wet-bean pickup QA first and use its extracted weight on the first receipt.',
+        );
+      }
+    }
     final oldTotal = receiptTotal(prior);
     final newTotal = oldTotal + receiptTotal(lines);
     if (newTotal > BigInt.from(maxCashCentavos)) {
@@ -1310,10 +1334,9 @@ class RequisitionsRepository {
     final batch = _firestore.batch();
     final ids = <String>[...prior.map((line) => line.id)];
     for (final line in lines) {
-      final ref = receipts(
-        requisitionId,
-        assignment.id,
-      ).doc(current.agreedQuoteId);
+      final ref = receipts(requisitionId, assignment.id).doc(
+        line.isWetBeans ? 'wet-$pickupInspectionId' : current.agreedQuoteId,
+      );
       ids.add(ref.id);
       batch.set(
         ref,
@@ -1327,7 +1350,9 @@ class RequisitionsRepository {
           pricingUnit: line.pricingUnit,
           kind: line.kind,
           quoteId: current.agreedQuoteId,
-          pickupInspectionId: current.isDryPurchase ? pickupInspectionId : null,
+          pickupInspectionId: current.isDryPurchase || line.isWetBeans
+              ? pickupInspectionId
+              : null,
         ),
       );
     }

@@ -9,9 +9,9 @@ Preconditions for this set. Signed in, catalog item BEAN-75 exists. Actor is pro
 | Case | Set | Input or action | Expected result |
 | --- | --- | --- | --- |
 | F01-V01 | Valid | low-stock trigger, pouch item | Draft saved with selected trigger and line |
-| F01-V02 | Valid | weekly trigger, 12 kg beans | Draft saved with selected trigger and line |
-| F01-V03 | Valid | lean-season trigger, 30 kg beans | Draft saved with selected trigger and line |
-| F01-V04 | Valid | urgent trigger, 5 kg stickers | Draft saved with selected trigger and line |
+| F01-V02 | Valid | Open the current weekly reminder and request 12 kg beans | An officer saves one linked weekly draft. Staff can open it from the reminder. |
+| F01-V03 | Valid | Open a lean-season shortfall alert and request 30 kg beans | An officer saves one linked stockpile draft. The detail shows the alert and shortfall. |
+| F01-V04 | Valid | Open Urgent request and request 5 packs of stickers | The form preselects the urgent trigger and saves that value with the line. |
 | F01-V05 | Valid | urgent trigger, two item lines | Draft saved with selected trigger and line |
 | F01-I01 | Invalid | no trigger | Select a trigger; no operational write |
 | F01-I02 | Invalid | zero item lines | Add at least one line; no operational write |
@@ -23,6 +23,16 @@ Preconditions for this set. Signed in, catalog item BEAN-75 exists. Actor is pro
 | F01-E03 | Edge | notes 250 characters | Save draft when the configured notes limit accepts 250 characters |
 | F01-E04 | Edge | item name with apostrophe | Save the apostrophe unchanged |
 | F01-E05 | Edge | retry same draft ID | Existing draft remains a single record after retry |
+
+### Automatic purchasing reminders
+
+| Input or action | Expected result |
+| --- | --- |
+| Admin saves a lean forecast with 10 kg demand and 8 kg supply | After refresh, one active alert shows a 2 kg shortfall. Acknowledge and then resolve to record the actor and time for each action. |
+| Season is normal, demand is met, or an officer tries to change the demand | Neither forecast scenario yields a stockpile alert. The officer cannot change planning demand. |
+| Sign in on or after Monday 9 a.m. Manila time | The app shows one reminder for the current week. The reminders and stockpile alerts create no requisition until an officer explicitly saves a draft. |
+| Two officers open the same reminder and try to save drafts | Firestore accepts the first linked draft. The reminder retains the first requisition ID and the other save fails atomically. |
+| Refresh again or retry after reconnecting | The same forecast month and purchase week retain their existing alert and reminder IDs. |
 
 ## F02 Form output and manager decision
 
@@ -52,7 +62,7 @@ Use an approved request with a consolidator and supplier. Sign in as a procureme
 
 | Case | Set | Input or action | Expected result |
 | --- | --- | --- | --- |
-| F03-V01 | Valid | regular farmer with acknowledgment A-01 | Cash, receipt and returned change reconcile to zero |
+| F03-V01 | Valid | Regular farmer with acknowledgment A-01 and signed acknowledgment image | Save the acknowledgment number on cash release and reopen the signed image from the assignment. Cash, receipt and returned change reconcile to zero. |
 | F03-V02 | Valid | non-regular seller without acknowledgment | Cash, receipt and returned change reconcile to zero |
 | F03-V03 | Valid | ₱1,000 issued, ₱850 in saved receipts, ₱150 returned | Cash difference is ₱0 |
 | F03-V04 | Valid | two receipt lines and exact change | Cash, receipt and returned change reconcile to zero |
@@ -66,11 +76,13 @@ Use an approved request with a consolidator and supplier. Sign in as a procureme
 | F03-E02 | Edge | one-cent unit price | Record ₱0.01 unit price |
 | F03-E03 | Edge | same receipt number across two lines | Keep two receipt lines under the same receipt number |
 | F03-E04 | Edge | mark purchasing done with cash issued and zero saved receipt lines | Purchasing stays open. Save a receipt line and retry. |
-| F03-E05 | Edge | 249 receipt lines | Reject line 249 because the batch limit is 248 |
+| F03-E05 | Edge | Four general receipt lines in one save | Save up to three lines per operation. Use a second save for the remaining line. |
+
+For a regular supplier, copy the advance message, contact the named recipient, and record the method and contact name. The record and activity entry retain the contact name, method, recorder, and server timestamp. Reject blank names, repeated entries, and writes without the paired activity record. Cash release and receipt images can be reopened from their assignment or receipt.
 
 ## F04 Wet purchase
 
-Preconditions for this set. Regular farmer Maya Test Farm and wet assignment exist. Actor is consolidator.
+Preconditions for this set. Regular farmer Maya Test Farm and a wet assignment exist. A staff member records the pickup and the consolidator attribution.
 
 | Case | Set | Input or action | Expected result |
 | --- | --- | --- | --- |
@@ -83,12 +95,14 @@ Preconditions for this set. Regular farmer Maya Test Farm and wet assignment exi
 | F04-I02 | Invalid | Hidden defects exceed initially good pod weight | Reject the inspection. |
 | F04-I03 | Invalid | Zero extracted beans | Reject the inspection. Extracted bean weight must be positive and fit within the remaining good pods. |
 | F04-I04 | Invalid | Blank or anonymous supplier | Require a named supplier on the assignment to attribute the grade to a farmer. |
-| F04-I05 | Invalid | payment before weights | Pending clarification. Record weights first; no operational write |
+| F04-I05 | Invalid | Payment before QA, or quantity differs from the extracted weight | Reject the receipt. The first wet receipt uses the extracted weight from the linked pickup inspection. |
 | F04-E01 | Edge | Zero hidden defects | Retain zero hidden-defect weight. |
 | F04-E02 | Edge | All pods defective | Reject the inspection because no positive bean weight fits within the remaining good pods. |
 | F04-E03 | Edge | 0.001 kg beans | Record exactly 1 g if adjusted good pod weight is at least 1 g. |
 | F04-E04 | Edge | Duplicate pickup on the same assignment | Reject a second inspection and keep the original record. |
 | F04-E05 | Edge | Weight precision | Store integer grams. Accept up to three decimal places in kilograms. |
+
+For F04-V03, enter ₱120/kg and save the receipt for the inspected 8 kg. It totals ₱960 and rejects a second payment. Capture Maya's signed confirmation against the same inspection, attach the receipt image, and reopen both. Copy the pickup summary and log how and to whom the weights were shared.
 
 ## Dried-bean quote checks
 
@@ -100,25 +114,25 @@ Use an approved requisition for 20 kg of dried cacao and an active consolidator.
 | Decline Santiago with a reason, then request from Mendoza | Both quotes remain visible with their respective statuses |
 | Agree 18 kg at ₱100/kg using reference Q-27 | The assignment records Mendoza and the agreed quote terms |
 | Try to agree with a blank reference or an unapproved seller | The quote stays requested and the assignment has no agreement |
-| Issue cash, then open the receipt form | The form starts at 18 kg and ₱100/kg |
-| Save a receipt for 17 kg at the agreed price | The receipt links to Q-27's quote record and totals ₱1,700 |
+| Issue cash, then open the receipt form before QA | Payment stays unavailable until accepted weight is recorded |
+| Complete QA with 17 kg accepted and save a receipt | The receipt links to Q-27 and the pickup inspection, uses ₱100/kg, and totals ₱1,700 |
 | Attempt to save a receipt above 18 kg or at a different price | The receipt is rejected |
 
 ## F05 Dried purchase
 
-Preconditions for this set. Approved seller Shop A and dried assignment exist. Actor is consolidator.
+Preconditions for this set. Approved seller Shop A and a dried assignment exist. A staff member records the pickup and consolidator attribution.
 
 | Case | Set | Input or action | Expected result |
 | --- | --- | --- | --- |
 | F05-V01 | Valid | 20 kg quoted and accepted at pickup | Record 20 kg accepted and zero rejected with an accepted outcome. The seller’s inspection history and pooled defect rate update. |
 | F05-V02 | Valid | 20 kg offered, 1 kg rejected | Record 19 kg accepted and 1 kg rejected with a partially accepted outcome. Mold, insect, and foreign matter weights may sum to at most 1 kg. Moisture is recorded separately. |
 | F05-V03 | Valid | Replacement passes re-inspection | Record the replacement as accepted and link it to the original pickup. Both inspections remain visible in purchase and seller history. |
-| F05-V04 | Valid | seller B chosen after quote declined | Pending clarification. Accepted weight alone is paid; seller defect history updated |
+| F05-V04 | Valid | Approved seller B chosen after seller A's quote is declined | The assignment uses seller B's agreed quote. Accepted weight alone is paid and B's quality history updates. |
 | F05-V05 | Valid | Receipt for 19 kg accepted | Pay for 19 kg at the agreed price per kg. The receipt links to the verified inspection chain and its total is used for cash reconciliation. |
-| F05-I01 | Invalid | unapproved seller | Pending clarification. Seller is not approved; no operational write |
+| F05-I01 | Invalid | Unapproved seller | Reject the dry assignment or quote. |
 | F05-I02 | Invalid | Payment before QA | Reject the receipt until a pickup inspection is available. |
-| F05-I03 | Invalid | negative quoted price | Pending clarification. Quote must be nonnegative; no operational write |
-| F05-I04 | Invalid | Receipt includes rejected beans | Reject quantities above the payable accepted weight. |
+| F05-I03 | Invalid | Negative quoted price | Reject the quote. |
+| F05-I04 | Invalid | Receipt includes rejected beans | Reject quantities that differ from the verified payable accepted weight. |
 | F05-I05 | Invalid | Replacement without re-inspection | Reject payment while a replacement request is open. |
 | F05-E01 | Edge | Zero rejected weight | Record the entire inspected lot as accepted. A replacement request requires rejected weight. |
 | F05-E02 | Edge | All beans rejected | Close without a receipt or payment. Return the advance at cash reconciliation. |
@@ -141,12 +155,12 @@ Preconditions for this set. Wet purchase P-W01 and box B-02 exist. Actor is logb
 | F06-I02 | Invalid | blank box | Enter fermentation box; no operational write |
 | F06-I03 | Invalid | blank supplier | Enter supplier; no operational write |
 | F06-I04 | Invalid | unknown purchase line | Purchase line not found; no operational write |
-| F06-I05 | Invalid | duplicate receiving | Delivery already recorded; no operational write |
+| F06-I05 | Invalid | Same delivery ID reused with a different box, duration, or weight | Reject the conflicting delivery and retain the original batch and event. |
 | F06-E01 | Edge | 0.001 kg shortage | Show 0.001 kg shortage |
 | F06-E02 | Edge | 0.001 kg excess | Show “Weights match” and no discrepancy |
 | F06-E03 | Edge | same purchase and receipt weight | Record full 120-character box reference |
 | F06-E04 | Edge | late-night arrival | Reject 121-character reference with validation error |
-| F06-E05 | Edge | offline retry | Retry must leave one batch and one variance record |
+| F06-E05 | Edge | Disconnect with a paid wet receipt cached, queue a delivery, reconnect, then replay the same delivery | One signed variance event and one linked fermentation batch persist. |
 
 ## F07 Dried receiving
 
@@ -162,13 +176,13 @@ Preconditions for this set. A purchased receipt for a catalog dried-bean item ex
 | F07-I01 | Invalid | zero received weight | Received weight must be positive; no operational write |
 | F07-I02 | Invalid | blank rack | Enter storage rack; no operational write |
 | F07-I03 | Invalid | unknown seller | Seller not found; no operational write |
-| F07-I04 | Invalid | duplicate receipt receiving | Delivery already recorded; no operational write |
+| F07-I04 | Invalid | Same delivery ID reused with a different rack or quantity | Reject the conflicting delivery and retain the original lot, inventory movement, and event. |
 | F07-I05 | Invalid | wet receipt sent to dry rack | Select a dried-bean receipt; no operational write |
 | F07-E01 | Edge | 0.001 kg variance | Show 0.001 kg variance |
 | F07-E02 | Edge | exact weight | Record no discrepancy for exact match |
 | F07-E03 | Edge | rack label 120 characters | Accept 120-character rack label |
 | F07-E04 | Edge | rack label 121 characters | Reject 121-character rack label |
-| F07-E05 | Edge | offline retry | Retry must leave one receiving record |
+| F07-E05 | Edge | Disconnect with a dried receipt and item cached, then reconnect and replay the same delivery | One arrival, one storage lot, and one stock movement persist. |
 
 ## F08 Fermentation completion
 
@@ -191,6 +205,57 @@ Preconditions for this set. Wet batch B-W01 is fermenting. Actor is logbook keep
 | F08-E03 | Edge | notification permission denied | Display in-app due state when Android permission is declined |
 | F08-E04 | Edge | same batch retried | Reject duplicate completion and stock posting |
 | F08-E05 | Edge | legacy batch without code | Read old batch without a code using fallback display |
+
+## Final Infinix verification
+
+The automated suite covers offline requisition numbering and sync, manager review, dry seller quotes, dry QA and payment, wet QA and payment, signed-evidence and notice records, wet and dry receiving, and fermentation completion. The test project is `demo-cacao-req`. Keep the Infinix unlocked and its screen awake during the run. The Flutter runner installs and removes the debug test APK.
+
+In a PowerShell terminal, start fresh local emulators with the current rules.
+
+```powershell
+Set-Location -LiteralPath 'C:\src\cacao_app_proj'
+$env:JAVA_HOME = 'C:\Program Files\Android\Android Studio\jbr'
+$env:Path = (Join-Path $env:JAVA_HOME 'bin') + ';' + $env:Path
+$testConfigDir = Join-Path $env:TEMP ('cacao-infinix-' + [guid]::NewGuid().ToString('N'))
+New-Item -Path $testConfigDir -ItemType Directory | Out-Null
+Copy-Item -LiteralPath 'firestore.rules','firestore.indexes.json' -Destination $testConfigDir
+$config = Get-Content -Raw -LiteralPath 'firebase.json' | ConvertFrom-Json
+$config.emulators.auth.port = 29399
+$config.emulators.firestore.port = 28082
+$config.emulators | Add-Member -NotePropertyName hub -NotePropertyValue @{port=29402}
+$config.emulators | Add-Member -NotePropertyName logging -NotePropertyValue @{port=29502}
+$configPath = Join-Path $testConfigDir 'firebase.json'
+$config | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $configPath
+$firebase = Join-Path $env:LOCALAPPDATA 'npm-cache\_npx\7750544ccf494d8b\node_modules\firebase-tools\lib\bin\firebase.js'
+node $firebase --non-interactive --config $configPath emulators:start --only auth,firestore --project demo-cacao-req
+```
+
+In another PowerShell terminal, use the complete Flutter checkout and the connected Infinix.
+
+```powershell
+Set-Location -LiteralPath 'C:\src\cacao_app_proj'
+$env:JAVA_HOME = 'C:\Program Files\Android\Android Studio\jbr'
+$env:ANDROID_HOME = 'C:\Android\Sdk'
+$env:ANDROID_SDK_ROOT = $env:ANDROID_HOME
+$env:GRADLE_USER_HOME = Join-Path $env:TEMP 'cacao-pickup-gradle'
+$adb = Join-Path $env:ANDROID_HOME 'platform-tools\adb.exe'
+$device = '124322552Q101357'
+& $adb -s $device reverse tcp:28082 tcp:28082
+& $adb -s $device reverse tcp:29399 tcp:29399
+& 'C:\src\flutter\bin\flutter.bat' test --no-pub --reporter expanded -d $device `
+  --dart-define=EMULATOR_HOST=127.0.0.1 --dart-define=AUTH_EMULATOR_PORT=29399 `
+  --dart-define=FIRESTORE_EMULATOR_PORT=28082 integration_test
+& $adb -s $device reverse --remove tcp:28082
+& $adb -s $device reverse --remove tcp:29399
+```
+
+### Manual checks pending
+
+- Capture and reopen real signed cash-release and supplier confirmation images and a receipt photo on the Infinix.
+- Observe physical supplier contact using the copied message and verify the recorded recipient and method.
+- Confirm a fermentation due notification with Android notification permission enabled, then verify the in-app due state when permission is declined.
+- Open a current weekly reminder and a lean-season alert on the device, save a linked draft, and see the review queue as a manager.
+- Repeat dried receiving with cached data across a network interruption and verify that the original storage lot and movement count remain unchanged.
 
 ## F09 Inventory catalog
 

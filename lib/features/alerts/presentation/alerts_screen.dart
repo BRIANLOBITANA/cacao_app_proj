@@ -11,6 +11,8 @@ import '../../../core/widgets/app_feedback.dart';
 import '../../../models/app_alert.dart';
 import '../../../models/firestore_enums.dart';
 import '../../requisitions/presentation/requisition_form_screen.dart';
+import '../../requisitions/presentation/requisition_list_screen.dart';
+import '../../requisitions/requisition_providers.dart' show listProvider;
 
 typedef AlertNavigationHandler = Future<void> Function(
   BuildContext context,
@@ -83,7 +85,7 @@ class AlertsView extends ConsumerWidget {
     final alertsAsync = ref.watch(visibleAlertsProvider);
     final unreadCount = ref.watch(unreadAlertsCountProvider);
 
-    return alertsAsync.when(
+    final alertsView = alertsAsync.when(
       loading: () => const AppAsyncState('Loading alerts…', loading: true),
       error: (error, _) => AppAsyncState(
         'Could not load alerts. $error',
@@ -188,6 +190,28 @@ class AlertsView extends ConsumerWidget {
         );
       },
     );
+    if (staff.role != UserRole.manager && staff.role != UserRole.admin) {
+      return alertsView;
+    }
+    final reviewQueue = ref.watch(listProvider(RequisitionStatus.submitted));
+    return Column(
+      children: [
+        if (reviewQueue.value?.isNotEmpty == true)
+          ListTile(
+            leading: const Icon(Icons.assignment_late_outlined),
+            title: const Text('Requisitions awaiting your review'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => const RequisitionListScreen(
+                  initialStatus: RequisitionStatus.submitted,
+                ),
+              ),
+            ),
+          ),
+        Expanded(child: alertsView),
+      ],
+    );
   }
 }
 
@@ -218,26 +242,11 @@ class _AlertCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final (icon, iconColor) = switch (alert.type) {
-      AlertType.requisition => (
-        Icons.receipt_long_outlined,
-        AppColors.primary,
-      ),
-      AlertType.lowStock => (
-        Icons.inventory_2_outlined,
-        AppColors.alert,
-      ),
-      AlertType.fermentation => (
-        Icons.science_outlined,
-        AppColors.warning,
-      ),
-      AlertType.quality => (
-        Icons.verified_outlined,
-        AppColors.alert,
-      ),
-      AlertType.system => (
-        Icons.info_outline_rounded,
-        AppColors.accentDark,
-      ),
+      AlertType.requisition => (Icons.receipt_long_outlined, AppColors.primary),
+      AlertType.lowStock => (Icons.inventory_2_outlined, AppColors.alert),
+      AlertType.fermentation => (Icons.science_outlined, AppColors.warning),
+      AlertType.quality => (Icons.verified_outlined, AppColors.alert),
+      AlertType.system => (Icons.info_outline_rounded, AppColors.accentDark),
     };
 
     final unread = !alert.isRead;
@@ -302,8 +311,9 @@ class _AlertCard extends StatelessWidget {
                             alert.title,
                             style: TextStyle(
                               fontSize: 14,
-                              fontWeight:
-                                  unread ? FontWeight.w700 : FontWeight.w500,
+                              fontWeight: unread
+                                  ? FontWeight.w700
+                                  : FontWeight.w500,
                               color: unread
                                   ? AppColors.textPrimary
                                   : AppColors.textSecondary,

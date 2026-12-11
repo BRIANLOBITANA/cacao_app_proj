@@ -111,6 +111,7 @@ class _ReceivingDetailState extends ConsumerState<ReceivingDetailScreen> {
   final _box = TextEditingController();
   final _rack = TextEditingController();
   String? _receivingId;
+  String? _batchCode;
   int _days = 6;
   String? _batchId;
   int _queuedQuantity = 0;
@@ -135,12 +136,14 @@ class _ReceivingDetailState extends ConsumerState<ReceivingDetailScreen> {
         ? parseKgToGrams(_quantity.text)!
         : int.parse(_quantity.text.trim());
     final repo = ref.read(requisitionsProvider);
-    final startedAt = DateTime.now();
+    final inventory = ref.read(inventoryProvider);
     final notifications = ref.read(fermentationNotificationsProvider);
     String? code;
     try {
       code = entry.receipt.isWetBeans
-          ? await ref.read(batchCodesProvider).next(startedAt: startedAt)
+          ? _batchCode ??= await ref
+                .read(batchCodesProvider)
+                .next(startedAt: DateTime.now())
           : null;
     } catch (error) {
       appMessage('Could not prepare a fermentation batch: $error');
@@ -167,12 +170,14 @@ class _ReceivingDetailState extends ConsumerState<ReceivingDetailScreen> {
     unawaited(
       operation
           .then((batchId) async {
-            if (batchId != null && code != null) {
+            if (batchId != null) {
               try {
+                final batch = await inventory.getFermentationBatch(batchId);
+                if (batch == null) throw StateError('Batch could not be read.');
                 await notifications.schedule(
                   batchId,
-                  code,
-                  startedAt.add(Duration(days: _days)),
+                  batch.displayCode,
+                  batch.endsAt.toDate(),
                 );
               } catch (error) {
                 appMessage(

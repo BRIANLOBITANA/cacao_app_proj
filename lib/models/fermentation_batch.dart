@@ -22,6 +22,7 @@ class FermentationBatch {
     this.completedAt,
     this.stockMovementId,
     this.batchCode,
+    this.legacyReceiving = false,
     this.isDemo = false,
   });
 
@@ -43,6 +44,7 @@ class FermentationBatch {
   final Timestamp? completedAt;
   final String? stockMovementId;
   final String? batchCode;
+  final bool legacyReceiving;
   final bool isDemo;
 
   String get displayCode {
@@ -87,6 +89,7 @@ class FermentationBatch {
       completedAt: data['completedAt'] as Timestamp?,
       stockMovementId: data['stockMovementId'] as String?,
       batchCode: data['batchCode'] as String?,
+      legacyReceiving: data['legacyReceiving'] == true,
       isDemo: data['isDemo'] as bool? ?? false,
     );
   }
@@ -109,6 +112,7 @@ class FermentationBatch {
     'completedAt': completedAt,
     'stockMovementId': stockMovementId,
     if (batchCode != null) 'batchCode': batchCode,
+    if (legacyReceiving) 'legacyReceiving': true,
     if (isDemo) 'isDemo': true,
   };
 }

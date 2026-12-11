@@ -28,6 +28,11 @@ import 'package:cacao_app_prototype/models/supplier.dart';
 import 'package:cacao_app_prototype/models/supplier_quote.dart';
 
 const host = String.fromEnvironment('EMULATOR_HOST', defaultValue: '10.0.2.2');
+const authPort = int.fromEnvironment('AUTH_EMULATOR_PORT', defaultValue: 9099);
+const firestorePort = int.fromEnvironment(
+  'FIRESTORE_EMULATOR_PORT',
+  defaultValue: 8080,
+);
 const project = 'demo-cacao-req';
 
 Future<void> seed(Map<String, Map<String, dynamic>> docs) async {
@@ -35,7 +40,7 @@ Future<void> seed(Map<String, Map<String, dynamic>> docs) async {
   const root = 'projects/$project/databases/(default)/documents';
   try {
     final req = await client.postUrl(
-      Uri.parse('http://$host:8080/v1/$root:commit'),
+      Uri.parse('http://$host:$firestorePort/v1/$root:commit'),
     );
     req.headers.contentType = ContentType.json;
     req.headers.set('Authorization', 'Bearer owner');
@@ -75,9 +80,9 @@ void main() {
         ),
       );
       final auth = FirebaseAuth.instanceFor(app: app);
-      await auth.useAuthEmulator(host, 9099, automaticHostMapping: false);
+      await auth.useAuthEmulator(host, authPort, automaticHostMapping: false);
       final db = FirebaseFirestore.instanceFor(app: app);
-      db.useFirestoreEmulator(host, 8080, automaticHostMapping: false);
+      db.useFirestoreEmulator(host, firestorePort, automaticHostMapping: false);
       final stamp = DateTime.now().microsecondsSinceEpoch.toString();
       final email = 'officer-$stamp@example.test';
       final user = (await auth.createUserWithEmailAndPassword(

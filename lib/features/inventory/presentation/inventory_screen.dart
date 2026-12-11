@@ -1192,7 +1192,7 @@ class _StartBatchScreenState extends ConsumerState<StartBatchScreen> {
       padding: const EdgeInsets.all(16),
       children: [
         const Text(
-          'For a requisition purchase, start the batch here, then record its delivery under the purchase receipt and select this batch.',
+          'For a wet-bean requisition purchase, record the delivery in Receiving. It creates the fermentation batch from the receipt.',
         ),
         InventoryQuantityField(
           controller: weight,

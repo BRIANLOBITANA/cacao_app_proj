@@ -1,8 +1,12 @@
+import 'dart:typed_data';
+
 import 'package:cacao_app_prototype/data/inventory_repository.dart';
 import 'package:cacao_app_prototype/data/quality_repository.dart';
 import 'package:cacao_app_prototype/data/requisitions_repository.dart';
 import 'package:cacao_app_prototype/data/users_repository.dart';
 import 'package:cacao_app_prototype/models/assignment_receipt.dart';
+import 'package:cacao_app_prototype/models/purchase_evidence.dart';
+import 'package:cacao_app_prototype/models/supplier_notice.dart';
 import 'package:cacao_app_prototype/models/wet_pickup_inspection.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -10,7 +14,8 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
-import 'requisition_workflow_test.dart' show host, integer, project, seed, str;
+import 'requisition_workflow_test.dart'
+    show authPort, firestorePort, host, integer, project, seed, str;
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
@@ -28,9 +33,9 @@ void main() {
         ),
       );
       final auth = FirebaseAuth.instanceFor(app: app);
-      await auth.useAuthEmulator(host, 9099, automaticHostMapping: false);
+      await auth.useAuthEmulator(host, authPort, automaticHostMapping: false);
       final db = FirebaseFirestore.instanceFor(app: app);
-      db.useFirestoreEmulator(host, 8080, automaticHostMapping: false);
+      db.useFirestoreEmulator(host, firestorePort, automaticHostMapping: false);
       final suffix = DateTime.now().microsecondsSinceEpoch.toString();
       final email = 'receiving-$suffix@example.test';
       final user = (await auth.createUserWithEmailAndPassword(
@@ -305,6 +310,109 @@ void main() {
           paymentAssignmentId,
         ))?.receiptTotalCentavos,
         96000,
+      );
+      final evidence = Uint8List.fromList([255, 216, 255, 217]);
+      await repo.recordPurchaseEvidence(
+        headerId,
+        inspectedPurchase,
+        actor,
+        PurchaseEvidenceKind.wetSupplierConfirmation,
+        evidence,
+        signer: 'Example Receiving Supplier',
+      );
+      expect(
+        (await repo.loadPurchaseEvidence(
+          headerId,
+          paymentAssignmentId,
+          PurchaseEvidenceKind.wetSupplierConfirmation,
+        ))?.signer,
+        'Example Receiving Supplier',
+      );
+      await repo.recordPurchaseEvidence(
+        headerId,
+        inspectedPurchase,
+        actor,
+        PurchaseEvidenceKind.receipt,
+        evidence,
+        receiptId: paidReceipt.id,
+      );
+      await repo.recordSupplierNotice(
+        headerId,
+        inspectedPurchase,
+        actor,
+        SupplierNoticeKind.wetPickupCopy,
+        SupplierContactMethod.call,
+        'Example Receiving Supplier',
+      );
+      expect(
+        (await repo.loadSupplierNotice(
+          headerId,
+          paymentAssignmentId,
+          SupplierNoticeKind.wetPickupCopy,
+        ))?.method,
+        SupplierContactMethod.call,
+      );
+
+      final paidReceivingId = 'paid-wet-$suffix';
+      Future<String?> deliverPaidWet({String box = 'B-04'}) =>
+          repo.recordReceiving(
+            header: header,
+            assignment: inspectedPurchase,
+            receipt: paidReceipt,
+            receivingId: paidReceivingId,
+            quantity: 8000,
+            note: '',
+            actor: actor,
+            boxNumber: box,
+            durationHours: 144,
+            batchCode: 'FB-261211-A2',
+          );
+      final eventPath =
+          '$headerPath/assignments/$paymentAssignmentId/receipts/${paidReceipt.id}/receivings';
+      await db.disableNetwork();
+      final pending = db
+          .collection(eventPath)
+          .snapshots(includeMetadataChanges: true)
+          .firstWhere(
+            (snapshot) => snapshot.docs.any(
+              (doc) =>
+                  doc.id == paidReceivingId && doc.metadata.hasPendingWrites,
+            ),
+          );
+      final delivery = deliverPaidWet();
+      try {
+        await Future.any([
+          pending.timeout(const Duration(seconds: 20)).then((_) {}),
+          delivery.then(
+            (_) => throw StateError('Offline delivery did not queue.'),
+          ),
+        ]);
+      } finally {
+        await db.enableNetwork();
+      }
+      expect(await delivery, paidReceivingId);
+      expect(await deliverPaidWet(), paidReceivingId);
+      await expectLater(deliverPaidWet(box: 'B-05'), throwsStateError);
+      expect(
+        (await db.collection(eventPath).get()).docs.single.id,
+        paidReceivingId,
+      );
+      final paidBatch = (await inventory.getFermentationBatch(
+        paidReceivingId,
+      ))!;
+      expect(paidBatch.purchaseWeightG, 8000);
+      expect(paidBatch.varianceG, 0);
+      await inventory.completeBatch(
+        batchId: paidReceivingId,
+        source: paidBatch,
+        destination: (await inventory.getInventoryItem(fermentedItem))!,
+        userId: user.uid,
+        finalWeightG: 6300,
+        fermentedRack: 'F-02',
+      );
+      expect(
+        (await inventory.getFermentationBatch(paidReceivingId))?.fermentedRack,
+        'F-02',
       );
     },
   );

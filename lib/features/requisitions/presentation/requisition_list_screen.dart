@@ -15,13 +15,15 @@ import 'requisition_form_screen.dart';
 import 'purchasing_reminders_screen.dart';
 
 class RequisitionListScreen extends ConsumerStatefulWidget {
-  const RequisitionListScreen({super.key});
+  const RequisitionListScreen({super.key, this.initialStatus});
+
+  final RequisitionStatus? initialStatus;
   @override
   ConsumerState<RequisitionListScreen> createState() => _ListState();
 }
 
 class _ListState extends ConsumerState<RequisitionListScreen> {
-  RequisitionStatus? status;
+  late RequisitionStatus? status = widget.initialStatus;
   @override
   Widget build(BuildContext context) {
     final actor = ref.watch(staffProvider).value;

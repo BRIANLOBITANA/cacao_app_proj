@@ -37,7 +37,6 @@ service cloud.firestore {
     function isAuthenticated() { return request.auth != null; }
     function isOwner(userId) { return isAuthenticated() && request.auth.uid == userId; }
     function uidUnchanged() { return isAuthenticated(); }
-    function uidNotModified() { return isAuthenticated(); }
 
     function itemPath(id) {
       return /databases/$(database)/documents/inventoryItems/$(id);
@@ -145,8 +144,9 @@ service cloud.firestore {
     }
     function validBatch(data) {
       return data.keys().hasAll(['userId', 'wetWeightG', 'startedAt', 'durationHours', 'endsAt', 'status'])
-        && data.keys().hasOnly(['userId', 'wetWeightG', 'startedAt', 'durationHours', 'endsAt', 'status', 'finalWeightG', 'completedAt', 'stockMovementId', 'supplier', 'purchaseRef', 'receiptPath', 'boxNumber', 'purchaseWeightG', 'varianceG', 'batchCode', 'fermentedRack', 'isDemo'])
+        && data.keys().hasOnly(['userId', 'wetWeightG', 'startedAt', 'durationHours', 'endsAt', 'status', 'finalWeightG', 'completedAt', 'stockMovementId', 'supplier', 'purchaseRef', 'receiptPath', 'boxNumber', 'purchaseWeightG', 'varianceG', 'batchCode', 'fermentedRack', 'isDemo', 'legacyReceiving'])
         && data.get('isDemo', false) is bool
+        && (!('legacyReceiving' in data) || data.legacyReceiving == true)
         && (!('batchCode' in data) || (data.batchCode is string && data.batchCode.matches('^FB-[0-9]{6}-[A-Z][1-9][0-9]*$')))
         && data.userId is string && data.userId.size() > 0 && data.userId.size() <= 128
         && data.wetWeightG is int && data.wetWeightG > 0
@@ -1104,24 +1104,27 @@ service cloud.firestore {
     }
 
     match /inventoryItems/{id} {
+      function validStockChange(before, after) {
+        let path = movementPath(after.lastMovementId);
+        let movement = getAfter(path).data;
+        let delta = after.quantityOnHand - before.quantityOnHand;
+        return after.lastMovementId is string
+          && after.quantityOnHand is int && after.quantityOnHand >= 0
+          && !exists(path) && movement.itemId == id
+          && (movement.get('purchaseTotal', null) is int
+            ? movement.purchaseTotal == delta
+            : movement.quantity == delta * (movement.type == 'in' ? 1 : -1));
+      }
       allow read: if isStaff();
       allow delete: if isAdmin() && resource.data.get('isDemo', false) == true;
       allow create: if isAdmin() && uidUnchanged() && validItem(request.resource.data)
         && id.matches('^[A-Za-z0-9_-]{1,60}$') && request.resource.data.quantityOnHand == 0
         && !('lastMovementId' in request.resource.data);
-      allow update: if isStaff() && validItem(request.resource.data) && uidNotModified()
-        && (isAdmin() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reorderLevel'])
+      allow update: if isStaff()
+        && (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reorderLevel'])
+            && isAdmin() && validItem(request.resource.data)
           || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['quantityOnHand', 'lastMovementId'])
-            && request.resource.data.lastMovementId is string
-            && !exists(movementPath(request.resource.data.lastMovementId))
-            && existsAfter(movementPath(request.resource.data.lastMovementId))
-            && getAfter(movementPath(request.resource.data.lastMovementId)).data.itemId == id
-            && (getAfter(movementPath(request.resource.data.lastMovementId)).data.get('purchaseTotal', null) is int
-              ? getAfter(movementPath(request.resource.data.lastMovementId)).data.purchaseTotal ==
-                  request.resource.data.quantityOnHand - resource.data.quantityOnHand
-              : getAfter(movementPath(request.resource.data.lastMovementId)).data.quantity ==
-                  (request.resource.data.quantityOnHand - resource.data.quantityOnHand) *
-                     (getAfter(movementPath(request.resource.data.lastMovementId)).data.type == 'in' ? 1 : -1))));
+            && validStockChange(resource.data, request.resource.data)));
     }
     match /fermentationBatches/{id} {
       function validReceiptLink(path) {
@@ -1134,9 +1137,21 @@ service cloud.firestore {
           && getAfter(receiving).data.fermentationBatchId == id
           && !exists(receiving);
       }
+      // The movement create rule checks the finished weight, batch code,
+      // destination item and stock delta. Only completion fields may change here.
+      function validCompletion(before, after) {
+        let path = movementPath(after.stockMovementId);
+        return after.diff(before).affectedKeys().hasOnly([
+            'status','finalWeightG','completedAt','stockMovementId','fermentedRack'])
+          && receivingLabel(after.fermentedRack)
+          && after.finalWeightG is int && after.finalWeightG > 0
+          && after.completedAt is timestamp && after.stockMovementId is string
+          && !exists(path) && getAfter(path).data.fermentationBatchId == id;
+      }
       allow read: if isStaff();
       allow delete: if isAdmin() && resource.data.get('isDemo', false) == true;
       allow create: if isStaff() && validBatch(request.resource.data)
+        && !('legacyReceiving' in request.resource.data)
         && (!('supplier' in request.resource.data) || (('purchaseWeightG' in request.resource.data)
           ? validReceiving(request.resource.data)
           : receivingLabel(request.resource.data.supplier) && receivingLabel(request.resource.data.purchaseRef) && receivingLabel(request.resource.data.boxNumber)))
@@ -1144,28 +1159,14 @@ service cloud.firestore {
         && isOwner(request.resource.data.userId) && request.resource.data.status == 'fermenting'
         && request.resource.data.finalWeightG == null && request.resource.data.stockMovementId == null
         && (!('receiptPath' in request.resource.data) || validReceiptLink(request.resource.data.receiptPath));
-      allow update: if isStaff() && validBatch(request.resource.data)
-        && resource.data.status == 'fermenting'
-        && request.resource.data.status == 'fermenting'
+      allow update: if resource.data.status == 'fermenting'
+        && request.resource.data.status == 'fermenting' && isStaff()
         && !('receiptPath' in resource.data)
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['receiptPath'])
         && request.resource.data.receiptPath is string
-        && validReceiptLink(request.resource.data.receiptPath);
-      allow update: if isStaff() && validBatch(request.resource.data)
-        && resource.data.status == 'fermenting' && request.resource.data.status == 'done'
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'finalWeightG', 'completedAt', 'stockMovementId', 'fermentedRack'])
-        && receivingLabel(request.resource.data.fermentedRack)
-        && request.resource.data.finalWeightG is int && request.resource.data.finalWeightG > 0
-        && request.resource.data.completedAt is timestamp
-        && request.resource.data.stockMovementId is string
-        && !exists(movementPath(request.resource.data.stockMovementId))
-        && existsAfter(movementPath(request.resource.data.stockMovementId))
-        && getAfter(movementPath(request.resource.data.stockMovementId)).data.userId == request.auth.uid
-        && getAfter(movementPath(request.resource.data.stockMovementId)).data.type == 'in'
-        && getAfter(movementPath(request.resource.data.stockMovementId)).data.reason == 'Fermentation batch ' + id
-        && getAfter(movementPath(request.resource.data.stockMovementId)).data.fermentationBatchId == id
-        && getAfter(movementPath(request.resource.data.stockMovementId)).data.get('batchCode', null) == resource.data.get('batchCode', null)
-        && getAfter(movementPath(request.resource.data.stockMovementId)).data.quantity == request.resource.data.finalWeightG;
+        && validBatch(request.resource.data) && validReceiptLink(request.resource.data.receiptPath);
+      allow update: if resource.data.status == 'fermenting' && request.resource.data.status == 'done'
+        && isStaff() && validCompletion(resource.data, request.resource.data);
     }
     match /stockCounts/{id} {
       allow read: if isStaff();
@@ -1210,6 +1211,26 @@ service cloud.firestore {
       allow create: if isStaff() && validStorageBatch(request.resource.data);
     }
     match /stockMovements/{movementId} {
+      function validFermentationCredit(data) {
+        let batchId = data.fermentationBatchId;
+        let path = /databases/$(database)/documents/fermentationBatches/$(batchId);
+        let after = getAfter(path).data;
+        return data.type == 'in' && data.reason == 'Fermentation batch ' + batchId
+          && !data.keys().hasAny(['stockCountId','productionRunId','dryingRunId','reversalOf'])
+          && get(path).data.status == 'fermenting' && after.status == 'done'
+          && after.stockMovementId == movementId && after.finalWeightG == data.quantity
+          && after.get('batchCode', null) == data.get('batchCode', null);
+      }
+      function matchesStockBalance(data, fermentation) {
+        let path = itemPath(data.itemId);
+        let before = get(path).data;
+        let after = getAfter(path).data;
+        return before.name == data.itemName && after.lastMovementId == movementId
+          && after.quantityOnHand == before.quantityOnHand
+            + (data.type == 'in' ? data.quantity : -data.quantity)
+          && (!fermentation || (before.category == 'bean'
+            && before.variant == 'fermented' && before.unit == 'g'));
+      }
       function validPurchaseMovement(data) {
         let segments = data.receiptPath.split('/');
         let assignmentPath = /databases/$(database)/documents/requisitions/$(segments[1])/assignments/$(segments[3]);
@@ -1229,51 +1250,46 @@ service cloud.firestore {
           && data.type == 'in' && data.userId == request.auth.uid
           && data.itemId == receipt.itemId && data.itemName == receipt.itemName
           && data.quantity is int && data.quantity > 0
-          && !('purchaseTotal' in data)
+          && !data.keys().hasAny(['purchaseTotal','fermentationBatchId'])
           && getAfter(itemPath(data.itemId)).data.lastMovementId == movementId
           && getAfter(itemPath(data.itemId)).data.quantityOnHand ==
             get(itemPath(data.itemId)).data.quantityOnHand + data.quantity
           && data.reason is string && data.createdAt is timestamp;
       }
+      function validStockReversal(data) {
+        let original = get(movementPath(data.reversalOf)).data;
+        return movementId == 'undo_' + data.reversalOf
+          && !original.keys().hasAny(['reversalOf','receiptPath','fermentationBatchId'])
+          && original.userId == request.auth.uid && data.reason == 'Undo of movement'
+          && original.itemId == data.itemId && original.quantity == data.quantity
+          && original.type != data.type;
+      }
+      function validInventoryWorkflow(data) {
+        return (data.get('stockCountId', null) == null && data.get('productionRunId', null) == null
+            && data.get('dryingRunId', null) == null && data.reason != 'Stock count adjustment'
+            && !data.reason.matches('^Production run .*') && !data.reason.matches('^Drying run .*')
+            && (data.get('reversalOf', null) == null || validStockReversal(data)))
+          || (data.get('stockCountId', null) is string
+            && !data.keys().hasAny(['productionRunId','dryingRunId','reversalOf'])
+            && validCountMovement(data, movementId))
+          || (data.get('productionRunId', null) is string
+            && !data.keys().hasAny(['stockCountId','dryingRunId','reversalOf'])
+            && validProductionMovement(data, movementId))
+          || (data.get('dryingRunId', null) is string
+            && !data.keys().hasAny(['stockCountId','productionRunId','reversalOf'])
+            && validDryingMovement(data, movementId));
+      }
+      function validStockMovement(data) {
+        let fermentation = 'fermentationBatchId' in data;
+        return data.get('receiptPath', null) != null
+          ? validPurchaseMovement(data)
+          : validMovement(data) && !('purchaseTotal' in data)
+            && (fermentation ? validFermentationCredit(data) : validInventoryWorkflow(data))
+            && matchesStockBalance(data, fermentation);
+      }
       allow read: if isStaff();
       allow delete: if isAdmin() && resource.data.get('isDemo', false) == true;
-      allow create: if isStaff() && (
-        (request.resource.data.get('receiptPath', null) == null
-          && validMovement(request.resource.data)
-          && ((request.resource.data.get('stockCountId', null) == null
-                && request.resource.data.get('productionRunId', null) == null
-                && request.resource.data.get('dryingRunId', null) == null
-                && request.resource.data.reason != 'Stock count adjustment'
-                && !request.resource.data.reason.matches('^Production run .*')
-                && !request.resource.data.reason.matches('^Drying run .*')
-                && (request.resource.data.get('reversalOf', null) == null ||
-            (movementId == 'undo_' + request.resource.data.reversalOf
-              && exists(movementPath(request.resource.data.reversalOf))
-              && !('reversalOf' in get(movementPath(request.resource.data.reversalOf)).data)
-              && !('receiptPath' in get(movementPath(request.resource.data.reversalOf)).data)
-              && !('fermentationBatchId' in get(movementPath(request.resource.data.reversalOf)).data)
-              && get(movementPath(request.resource.data.reversalOf)).data.userId == request.auth.uid
-              && request.resource.data.reason == 'Undo of movement'
-              && get(movementPath(request.resource.data.reversalOf)).data.itemId == request.resource.data.itemId
-              && get(movementPath(request.resource.data.reversalOf)).data.quantity == request.resource.data.quantity
-              && get(movementPath(request.resource.data.reversalOf)).data.type != request.resource.data.type)))
-              || (request.resource.data.get('stockCountId', null) is string
-                && !('productionRunId' in request.resource.data) && !('dryingRunId' in request.resource.data)
-                && !('reversalOf' in request.resource.data) && validCountMovement(request.resource.data, movementId))
-              || (request.resource.data.get('productionRunId', null) is string
-                && !('stockCountId' in request.resource.data) && !('dryingRunId' in request.resource.data)
-                && !('reversalOf' in request.resource.data) && validProductionMovement(request.resource.data, movementId))
-              || (request.resource.data.get('dryingRunId', null) is string
-                && !('stockCountId' in request.resource.data) && !('productionRunId' in request.resource.data)
-                && !('reversalOf' in request.resource.data) && validDryingMovement(request.resource.data, movementId)))
-          && !('purchaseTotal' in request.resource.data)
-          && exists(itemPath(request.resource.data.itemId))
-          && get(itemPath(request.resource.data.itemId)).data.name == request.resource.data.itemName
-          && getAfter(itemPath(request.resource.data.itemId)).data.lastMovementId == movementId
-          && getAfter(itemPath(request.resource.data.itemId)).data.quantityOnHand ==
-            get(itemPath(request.resource.data.itemId)).data.quantityOnHand +
-              (request.resource.data.type == 'in' ? request.resource.data.quantity : -request.resource.data.quantity))
-        || validPurchaseMovement(request.resource.data));
+      allow create: if isStaff() && validStockMovement(request.resource.data);
     }
 
     function validActivityLog(data) {

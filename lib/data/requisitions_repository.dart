@@ -1793,6 +1793,17 @@ class RequisitionsRepository {
 
   String newReceivingId() => requisitions.doc().id;
 
+  // These two absence checks are enforced again in the atomic server write.
+  // A device can queue a delivery for a cached receipt without caching every guard.
+  Future<T?> _receivingGuard<T>(Future<T?> read) async {
+    try {
+      return await read;
+    } on FirebaseException catch (error) {
+      if (error.code != 'unavailable') rethrow;
+      return null;
+    }
+  }
+
   Future<String?> recordReceiving({
     required Requisition header,
     required RequisitionAssignment assignment,
@@ -1827,15 +1838,32 @@ class RequisitionsRepository {
     ).doc(receivingId);
     final current = await receiptRef.get();
     final saved = current.data();
-    final previous = (await receivingRef.get()).data();
+    final previous = (await _receivingGuard(receivingRef.get()))?.data();
     if (previous != null) {
-      if (previous.quantity == quantity &&
-          previous.recordedBy == actor.uid &&
-          previous.note == note.trim() &&
-          previous.storageLocation == storageLocation?.trim()) {
-        return previous.fermentationBatchId;
+      if (previous.quantity != quantity ||
+          previous.recordedBy != actor.uid ||
+          previous.note != note.trim() ||
+          previous.storageLocation != storageLocation?.trim()) {
+        throw StateError('This delivery reference has already been used.');
       }
-      throw StateError('This delivery reference has already been used.');
+      if (previous.beanType != 'wet') {
+        if (previous.fermentationBatchId != fermentationBatchId) {
+          throw StateError('This delivery reference has already been used.');
+        }
+        return null;
+      }
+      final previousBatchId = previous.fermentationBatchId;
+      final previousBatch = previousBatchId == null
+          ? null
+          : await inventory.getFermentationBatch(previousBatchId);
+      if (previousBatch == null ||
+          fermentationBatchId != null ||
+          previousBatch.boxNumber != boxNumber?.trim() ||
+          previousBatch.durationHours != durationHours ||
+          previousBatch.batchCode != batchCode) {
+        throw StateError('This delivery reference has already been used.');
+      }
+      return previousBatchId;
     }
     if (saved == null ||
         saved.itemId != receipt.itemId ||
@@ -1881,8 +1909,8 @@ class RequisitionsRepository {
             assignment.supplierName.trim().isEmpty)) {
       throw ArgumentError('A supplier is required for bean deliveries.');
     }
-    final legacy = await inventory.getStockMovement(
-      'purchase_${assignment.id}_${receipt.id}',
+    final legacy = await _receivingGuard(
+      inventory.getStockMovement('purchase_${assignment.id}_${receipt.id}'),
     );
     if (legacy != null) {
       throw StateError('This legacy purchase was already added to stock.');

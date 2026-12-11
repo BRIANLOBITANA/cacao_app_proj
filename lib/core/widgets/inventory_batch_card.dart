@@ -61,6 +61,8 @@ class InventoryBatchCard extends StatelessWidget {
               Text('Receipt ${batch.purchaseRef ?? '—'}'),
             ],
             if (batch.fermentedRack case final rack?) Text('Rack: $rack'),
+            if (batch.legacyReceiving)
+              const Text('Some original receiving details are unavailable.'),
             if (batch.purchaseWeightG != null && batch.varianceG != null) ...[
               Text(
                 'Expected delivery weight ${(batch.purchaseWeightG! / 1000).toStringAsFixed(3)} kg',

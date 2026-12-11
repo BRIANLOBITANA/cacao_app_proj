@@ -1,10 +1,12 @@
 import 'dart:async';
 
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:firebase_core/firebase_core.dart' show FirebaseException;
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/app_spacing.dart';
+import '../../../core/widgets/record_ui.dart';
+import '../../../core/theme/app_colors.dart';
 import '../../../core/staff_session.dart';
 import '../../../core/weights.dart';
 import '../../../core/widgets/app_async_state.dart';
@@ -21,6 +23,11 @@ import '../../../models/firestore_enums.dart';
 final _receivingItemProvider = FutureProvider.autoDispose.family(
   (ref, String id) => ref.watch(inventoryProvider).getInventoryItem(id),
 );
+final _discrepancyReceiptProvider = FutureProvider.autoDispose
+    .family<
+      DocumentSnapshot<Map<String, dynamic>>,
+      DocumentReference<Map<String, dynamic>>
+    >((ref, receipt) => receipt.get());
 
 class ReceivingScreen extends ConsumerWidget {
   const ReceivingScreen({super.key});
@@ -31,12 +38,13 @@ class ReceivingScreen extends ConsumerWidget {
     final queue = ref.watch(receivingQueueProvider);
     return Scaffold(
       appBar: AppBar(
+        actionsIconTheme: const IconThemeData(color: AppColors.onAppBar),
         title: const Text('Receiving'),
         actions: [
           if (staff != null)
             IconButton(
               icon: const Icon(Icons.assignment_late_outlined),
-              tooltip: 'Open delivery discrepancies',
+              tooltip: 'Delivery discrepancies',
               onPressed: () => Navigator.of(context).push(
                 MaterialPageRoute<void>(
                   builder: (_) => const _DiscrepancyScreen(),
@@ -62,41 +70,126 @@ class ReceivingScreen extends ConsumerWidget {
                   await ref.read(receivingQueueProvider.future);
                 },
                 child: ListView(
-                  padding: AppSpacing.page,
+                  padding: recordPagePadding,
                   children: [
                     const Text(
                       'Choose a purchased item when it physically arrives. Accepted quantities will update stock.',
                     ),
-                    AppSpacing.smallGap,
+                    const SizedBox(height: 24),
                     if (lines.isEmpty)
-                      const Text(
-                        'No purchase receipt lines are waiting for delivery.',
+                      const EmptyState(
+                        message: 'No deliveries expected',
+                        detail: 'New purchases will appear here when delivery is due.',
                       ),
-                    for (final entry in lines)
-                      Card(
-                        child: ListTile(
-                          title: Text(entry.receipt.itemName),
-                          subtitle: Text(
-                            '${entry.header.requisitionNo} · ${entry.assignment.supplierName}\n'
-                            'Purchased ${quantityLabel(entry.receipt.quantity, entry.receipt.pricingUnit)} · Delivered ${quantityLabel(entry.receipt.receivedQuantity, entry.receipt.pricingUnit)} · Remaining ${quantityLabel(entry.receipt.remainingQuantity, entry.receipt.pricingUnit)}',
-                          ),
-                          trailing: const Icon(Icons.chevron_right),
-                          onTap: () async {
-                            await Navigator.of(context).push(
-                              MaterialPageRoute(
-                                builder: (_) => ReceivingDetailScreen(entry),
-                              ),
-                            );
-                            ref.invalidate(receivingQueueProvider);
-                          },
+                    for (final entry in lines) ...[
+                      RecordCard(
+                        title: entry.receipt.itemName,
+                        trailing: const Icon(
+                          Icons.chevron_right,
+                          color: AppColors.textSecondary,
                         ),
+                        subtitle: Row(
+                          children: [
+                            const Icon(
+                              Icons.person_outline,
+                              size: 16,
+                              color: AppColors.textSecondary,
+                            ),
+                            const SizedBox(width: 5),
+                            Expanded(
+                              child: Text(
+                                entry.assignment.supplierName,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ],
+                        ),
+                        code: entry.header.requisitionNo,
+                        body: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            RecordProgress(
+                              label:
+                                  '${quantityLabel(entry.receipt.receivedQuantity, entry.receipt.pricingUnit)} of ${quantityLabel(entry.receipt.quantity, entry.receipt.pricingUnit)} delivered',
+                              value: entry.receipt.quantity <= 0
+                                  ? 0
+                                  : entry.receipt.receivedQuantity /
+                                        entry.receipt.quantity,
+                            ),
+                            const SizedBox(height: 14),
+                            Row(
+                              children: [
+                                _MiniStat(
+                                  'Purchased',
+                                  quantityLabel(
+                                    entry.receipt.quantity,
+                                    entry.receipt.pricingUnit,
+                                  ),
+                                ),
+                                _MiniStat(
+                                  'Delivered',
+                                  quantityLabel(
+                                    entry.receipt.receivedQuantity,
+                                    entry.receipt.pricingUnit,
+                                  ),
+                                ),
+                                _MiniStat(
+                                  'Remaining',
+                                  quantityLabel(
+                                    entry.receipt.remainingQuantity,
+                                    entry.receipt.pricingUnit,
+                                  ),
+                                  strong: true,
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                        onTap: () async {
+                          await Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => ReceivingDetailScreen(entry),
+                            ),
+                          );
+                          ref.invalidate(receivingQueueProvider);
+                        },
                       ),
+                      recordGap,
+                    ],
                   ],
                 ),
               ),
             ),
     );
   }
+}
+
+class _MiniStat extends StatelessWidget {
+  const _MiniStat(this.label, this.value, {this.strong = false});
+  final String label, value;
+  final bool strong;
+  @override
+  Widget build(BuildContext context) => Expanded(
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: const TextStyle(color: AppColors.textSecondary, fontSize: 11),
+        ),
+        const SizedBox(height: 3),
+        Text(
+          value,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            color: strong ? AppColors.primary : AppColors.textPrimary,
+            fontWeight: strong ? FontWeight.w800 : FontWeight.w600,
+          ),
+        ),
+      ],
+    ),
+  );
 }
 
 class ReceivingDetailScreen extends ConsumerStatefulWidget {
@@ -421,7 +514,7 @@ class _ReceivingDetailState extends ConsumerState<ReceivingDetailScreen> {
                       ],
                     ),
                     Text(
-                      'Expected finish: ${DateTime.now().add(Duration(days: _days)).toLocal().toString().substring(0, 16)}',
+                      'Expected finish: ${displayDateTime(DateTime.now().add(Duration(days: _days)).toLocal())}',
                     ),
                   ] else if (isDry)
                     TextFormField(
@@ -498,7 +591,7 @@ class _ReceivingDetailState extends ConsumerState<ReceivingDetailScreen> {
                   ListTile(
                     contentPadding: EdgeInsets.zero,
                     title: Text(
-                      '${quantityLabel(event.quantity, event.beanType == null ? receipt.pricingUnit : 'kg')} · ${event.receivedAt.toDate().toLocal()}',
+                      '${quantityLabel(event.quantity, event.beanType == null ? receipt.pricingUnit : 'kg')} · ${displayDateTime(event.receivedAt.toDate().toLocal())}',
                     ),
                     subtitle: Text(
                       [
@@ -618,55 +711,59 @@ class _DiscrepancyScreenState extends ConsumerState<_DiscrepancyScreen> {
           return const AppAsyncState('Loading discrepancies…', loading: true);
         }
         if (docs.isEmpty) {
-          return const AppAsyncState('No open delivery discrepancies.');
+          return const EmptyState(
+            message: 'No discrepancies',
+            detail: 'All deliveries match their expected quantities.',
+            icon: Icons.check_circle_outline,
+          );
         }
         return ListView.builder(
+          padding: recordPagePadding,
           itemCount: docs.length,
           itemBuilder: (context, index) {
             final doc = docs[index];
             final event = PurchaseReceiving.fromFirestore(doc);
             final reference = doc.reference.parent.parent?.id ?? doc.id;
-            return ListTile(
-              title: Text(_varianceLabel(event)),
-              subtitle: Text(
-                [
-                  'Receipt $reference',
-                  if (event.storageLocation != null)
-                    'Rack ${event.storageLocation}',
-                  if (event.note.isNotEmpty) event.note,
-                ].join(' · '),
-              ),
-              trailing: TextButton(
-                onPressed: _saving.contains(doc.reference.path)
-                    ? null
-                    : () async {
-                        final actor = ref.read(staffProvider).value;
-                        if (actor == null) return;
-                        setState(() => _saving.add(doc.reference.path));
-                        try {
-                          await ref
-                              .read(requisitionsProvider)
-                              .resolveReceivingDiscrepancy(
-                                receiving: doc.reference,
-                                actor: actor,
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: _DiscrepancyCard(
+                event: event,
+                reference: reference,
+                receiptReference: doc.reference.parent.parent,
+                action: TextButton(
+                  onPressed: _saving.contains(doc.reference.path)
+                      ? null
+                      : () async {
+                          final actor = ref.read(staffProvider).value;
+                          if (actor == null) return;
+                          setState(() => _saving.add(doc.reference.path));
+                          try {
+                            await ref
+                                .read(requisitionsProvider)
+                                .resolveReceivingDiscrepancy(
+                                  receiving: doc.reference,
+                                  actor: actor,
+                                );
+                          } catch (error) {
+                            debugPrint(
+                              'Resolving delivery discrepancy failed: $error',
+                            );
+                            appMessage(
+                              error is FirebaseException &&
+                                      error.code == 'permission-denied'
+                                  ? "You don't have access to resolve this discrepancy."
+                                  : 'Could not resolve discrepancy. Please try again.',
+                            );
+                          } finally {
+                            if (mounted) {
+                              setState(
+                                () => _saving.remove(doc.reference.path),
                               );
-                        } catch (error) {
-                          debugPrint(
-                            'Resolving delivery discrepancy failed: $error',
-                          );
-                          appMessage(
-                            error is FirebaseException &&
-                                    error.code == 'permission-denied'
-                                ? "You don't have access to resolve this discrepancy."
-                                : 'Could not resolve discrepancy. Please try again.',
-                          );
-                        } finally {
-                          if (mounted) {
-                            setState(() => _saving.remove(doc.reference.path));
+                            }
                           }
-                        }
-                      },
-                child: const Text('Resolve'),
+                        },
+                  child: const Text('Resolve'),
+                ),
               ),
             );
           },
@@ -674,6 +771,58 @@ class _DiscrepancyScreenState extends ConsumerState<_DiscrepancyScreen> {
       },
     ),
   );
+}
+
+class _DiscrepancyCard extends ConsumerWidget {
+  const _DiscrepancyCard({
+    required this.event,
+    required this.reference,
+    required this.receiptReference,
+    required this.action,
+  });
+  final PurchaseReceiving event;
+  final String reference;
+  final DocumentReference<Map<String, dynamic>>? receiptReference;
+  final Widget action;
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final receipt = receiptReference == null
+        ? null
+        : ref.watch(_discrepancyReceiptProvider(receiptReference!));
+    final name =
+        receipt?.value?.data()?['itemName'] as String? ??
+        (event.beanType == 'wet'
+            ? 'Wet cacao beans'
+            : event.beanType == 'dry'
+            ? 'Dried cacao beans'
+            : 'Delivery item');
+    return RecordCard(
+      title: name,
+      status: const StatusChip(status: RecordStatus.open),
+      code: 'Receipt $reference',
+      subtitle: Text(_varianceLabel(event)),
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Expected ${event.purchaseWeightG == null ? '—' : '${formatKg(event.purchaseWeightG!)} kg'}  ·  Delivered ${formatKg(event.quantity)} kg',
+            style: const TextStyle(color: AppColors.textPrimary),
+          ),
+          if (event.storageLocation != null)
+            Text(
+              'Rack ${event.storageLocation}',
+              style: const TextStyle(color: AppColors.textSecondary),
+            ),
+          if (event.note.isNotEmpty)
+            Text(
+              event.note,
+              style: const TextStyle(color: AppColors.textSecondary),
+            ),
+          Align(alignment: Alignment.centerRight, child: action),
+        ],
+      ),
+    );
+  }
 }
 
 class DryStorageScreen extends ConsumerStatefulWidget {

@@ -69,7 +69,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Open delivery discrepancies'));
+      await tester.tap(find.byTooltip('Delivery discrepancies'));
       await tester.pumpAndSettle();
       expect(find.text("Couldn't load discrepancies"), findsOneWidget);
       expect(find.textContaining('PRIVATE TECHNICAL ERROR'), findsNothing);
@@ -86,7 +86,7 @@ void main() {
       await tester.tap(find.text('Retry'));
       await tester.pumpAndSettle();
       expect(repository.calls, 2);
-      expect(find.text('No open delivery discrepancies.'), findsOneWidget);
+      expect(find.text('No discrepancies'), findsOneWidget);
     });
   }
 
@@ -113,8 +113,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Receiving'), findsOneWidget);
     expect(find.text('Cacao beans'), findsOneWidget);
-    expect(find.textContaining('REQ-TEST · Farm Supplier'), findsOneWidget);
-    expect(find.textContaining('Remaining 7'), findsOneWidget);
+    expect(find.text('REQ-TEST'), findsOneWidget);
+    expect(find.text('7 g'), findsOneWidget);
   });
 
   testWidgets('Receiving requires a staff session', (tester) async {

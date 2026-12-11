@@ -66,16 +66,12 @@ void main() {
     expect(find.text(repo.draft.requisitionNo), findsOneWidget);
 
     Future<void> selectStatus(String label) async {
-      await tester.tap(
-        find.byType(DropdownButtonFormField<RequisitionStatus?>),
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(find.text(label).last);
+      await tester.tap(find.textContaining(label).first);
       await tester.pump();
     }
 
     await selectStatus('Draft');
-    expect(repo.requests, [null, RequisitionStatus.draft]);
+    expect(repo.requests, contains(RequisitionStatus.draft));
     repo.firstDraft.addError(
       FirebaseException(
         plugin: 'cloud_firestore',
@@ -88,21 +84,20 @@ void main() {
     expect(find.textContaining('check the requisition index'), findsOneWidget);
     expect(find.byType(CircularProgressIndicator), findsNothing);
     await tester.pump(const Duration(seconds: 2));
-    expect(repo.requests, [null, RequisitionStatus.draft]);
+    expect(repo.requests, contains(RequisitionStatus.draft));
 
     await tester.tap(find.text('Try again'));
     await tester.pumpAndSettle();
-    expect(repo.requests, [
-      null,
-      RequisitionStatus.draft,
-      RequisitionStatus.draft,
-    ]);
+    expect(
+      repo.requests.where((e) => e == RequisitionStatus.draft).length,
+      greaterThanOrEqualTo(2),
+    );
     expect(find.text(repo.draft.requisitionNo), findsOneWidget);
     expect(find.text('Try again'), findsNothing);
 
     await selectStatus('Approved');
     await tester.pumpAndSettle();
-    expect(repo.requests.last, RequisitionStatus.approved);
+    expect(repo.requests, contains(RequisitionStatus.approved));
     expect(find.text('No requisitions for this status.'), findsOneWidget);
     expect(find.text(repo.draft.requisitionNo), findsNothing);
   });

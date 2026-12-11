@@ -1,15 +1,14 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../../core/app_spacing.dart';
+import '../../../core/widgets/record_ui.dart';
+import '../../../core/theme/app_colors.dart';
+import 'record_helpers.dart';
 import '../../../core/staff_session.dart';
 import '../../../core/widgets/app_async_state.dart';
-import '../../../core/widgets/app_feedback.dart';
-import '../../../core/widgets/app_list_row.dart';
-import '../../../core/widgets/status_badge.dart';
+import '../../../core/widgets/status_badge.dart' show statusLabel;
 import '../../../models/firestore_enums.dart';
 import '../requisition_providers.dart';
-import '../requisition_values.dart';
 import 'requisition_detail_screen.dart';
 import 'requisition_form_screen.dart';
 import 'purchasing_reminders_screen.dart';
@@ -43,6 +42,7 @@ class _ListState extends ConsumerState<RequisitionListScreen> {
     );
     return Scaffold(
       appBar: AppBar(
+        actionsIconTheme: const IconThemeData(color: AppColors.onAppBar),
         title: const Text('Requisitions'),
         actions: [
           IconButton(
@@ -59,37 +59,33 @@ class _ListState extends ConsumerState<RequisitionListScreen> {
       ),
       body: SafeArea(
         child: Padding(
-          padding: AppSpacing.page,
+          padding: recordPagePadding,
           child: Column(
             children: [
               const Text(
                 'Create a request, send it for review, then follow its progress here.',
               ),
-              AppSpacing.smallGap,
-              DropdownButtonFormField<RequisitionStatus?>(
-                initialValue: status,
-                isExpanded: true,
-                decoration: const InputDecoration(labelText: 'Status'),
-                hint: const Text('All statuses'),
-                items: [
-                  const DropdownMenuItem(
-                    value: null,
-                    child: Text('All statuses'),
-                  ),
+              const SizedBox(height: 16),
+              RecordFilterStrip(
+                choices: [
+                  (null, 'All'),
                   for (final value in RequisitionStatus.values)
-                    DropdownMenuItem(
-                      value: value,
-                      child: Text(statusLabel(value)),
+                    (
+                      value,
+                      value == RequisitionStatus.denied
+                          ? 'Rejected'
+                          : statusLabel(value),
                     ),
                 ],
-                onChanged: (value) => setState(() => status = value),
+                selected: status,
+                onSelected: (value) => setState(() => status = value),
               ),
               if (ready?.hasError == true)
                 AppAsyncState(
                   'Connect once to register this device for offline numbering.',
                   retry: () => ref.invalidate(deviceReadyProvider),
                 ),
-              AppSpacing.smallGap,
+              const SizedBox(height: 16),
               Expanded(
                 child: rows.when(
                   skipLoadingOnRefresh: false,
@@ -104,30 +100,27 @@ class _ListState extends ConsumerState<RequisitionListScreen> {
                     retry: () => ref.invalidate(listProvider(status)),
                   ),
                   data: (entries) => entries.isEmpty
-                      ? const AppAsyncState('No requisitions for this status.')
+                      ? EmptyState(
+                          message: 'No requisitions for this status.',
+                          actionLabel: canCreate ? 'New requisition' : null,
+                          onAction: canCreate && ready?.hasValue == true
+                              ? () => create()
+                              : null,
+                        )
                       : ListView.separated(
                           itemCount: entries.length,
-                          separatorBuilder: (_, _) => AppSpacing.smallGap,
-                          itemBuilder: (_, i) {
+                          separatorBuilder: (_, _) => recordGap,
+                          itemBuilder: (context, i) {
                             final entry = entries[i];
-                            final req = entry.requisition;
-                            return AppListRow(
-                              title: req.requisitionNo,
-                              subtitle:
-                                  '${dateLabel(req.createdAt.toDate())} · ${req.preparedByName}',
-                              footer: Wrap(
-                                spacing: AppSpacing.small,
-                                crossAxisAlignment: WrapCrossAlignment.center,
-                                children: [
-                                  StatusBadge.requisition(req.status),
-                                  if (entry.pending) const PendingSyncIcon(),
-                                ],
-                              ),
+                            return RequisitionRecord(
+                              entry: entry,
+                              purchasing: false,
                               onTap: () => Navigator.push(
                                 context,
                                 MaterialPageRoute(
-                                  builder: (_) =>
-                                      RequisitionDetailScreen(req.id),
+                                  builder: (_) => RequisitionDetailScreen(
+                                    entry.requisition.id,
+                                  ),
                                 ),
                               ),
                             );
@@ -135,25 +128,25 @@ class _ListState extends ConsumerState<RequisitionListScreen> {
                         ),
                 ),
               ),
-              if (canCreate)
-                Wrap(
-                  spacing: AppSpacing.small,
-                  children: [
-                    ElevatedButton.icon(
-                      icon: const Icon(Icons.add),
-                      label: const Text('Create requisition'),
-                      onPressed: ready?.hasValue == true ? create : null,
-                    ),
-                    OutlinedButton(
-                      onPressed: ready?.hasValue == true
-                          ? () => create(
-                              trigger: RequisitionTriggerType.urgentRequest,
-                            )
-                          : null,
-                      child: const Text('Urgent request'),
-                    ),
-                  ],
+              if (canCreate) ...[
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton.icon(
+                    icon: const Icon(Icons.add),
+                    label: const Text('New requisition'),
+                    onPressed: ready?.hasValue == true ? () => create() : null,
+                  ),
                 ),
+                TextButton(
+                  onPressed: ready?.hasValue == true
+                      ? () => create(
+                          trigger: RequisitionTriggerType.urgentRequest,
+                        )
+                      : null,
+                  child: const Text('Urgent request'),
+                ),
+              ],
             ],
           ),
         ),

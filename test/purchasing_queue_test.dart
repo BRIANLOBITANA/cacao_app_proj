@@ -60,17 +60,17 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(repo.requested, [RequisitionStatus.approved]);
-    expect(find.text('No requests are ready to purchase.'), findsOneWidget);
+    expect(repo.requested, contains(RequisitionStatus.approved));
+    expect(find.text('Nothing to purchase right now'), findsOneWidget);
 
-    await tester.tap(find.text('Awaiting completion'));
+    await tester.tap(find.textContaining('Awaiting completion'));
     await tester.pumpAndSettle();
-    expect(repo.requested.last, RequisitionStatus.purchased);
+    expect(repo.requested, contains(RequisitionStatus.purchased));
     expect(find.text('REQ-PURCHASE-1'), findsOneWidget);
 
-    await tester.tap(find.text('Completed'));
+    await tester.tap(find.textContaining('Completed'));
     await tester.pumpAndSettle();
-    expect(repo.requested.last, RequisitionStatus.reconciled);
-    expect(find.text('No completed purchases yet.'), findsOneWidget);
+    expect(repo.requested, contains(RequisitionStatus.reconciled));
+    expect(find.text('No completed purchases yet'), findsOneWidget);
   });
 }

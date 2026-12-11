@@ -1,15 +1,12 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../../core/app_spacing.dart';
+import '../../../core/widgets/record_ui.dart';
+import 'record_helpers.dart';
 import '../../../core/staff_session.dart';
 import '../../../core/widgets/app_async_state.dart';
-import '../../../core/widgets/app_feedback.dart';
-import '../../../core/widgets/app_list_row.dart';
-import '../../../core/widgets/status_badge.dart';
 import '../../../models/firestore_enums.dart';
 import '../requisition_providers.dart';
-import '../requisition_values.dart';
 import 'requisition_purchasing_screen.dart';
 
 class PurchasingQueueScreen extends ConsumerStatefulWidget {
@@ -34,32 +31,22 @@ class _PurchasingQueueState extends ConsumerState<PurchasingQueueScreen> {
       appBar: AppBar(title: const Text('Purchasing')),
       body: SafeArea(
         child: Padding(
-          padding: AppSpacing.page,
+          padding: recordPagePadding,
           child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const Text('Choose a request to continue its purchase.'),
-              AppSpacing.smallGap,
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: [
-                    for (final choice in const [
-                      (RequisitionStatus.approved, 'To purchase'),
-                      (RequisitionStatus.purchased, 'Awaiting completion'),
-                      (RequisitionStatus.reconciled, 'Completed'),
-                    ]) ...[
-                      ChoiceChip(
-                        label: Text(choice.$2),
-                        selected: status == choice.$1,
-                        onSelected: (_) => setState(() => status = choice.$1),
-                      ),
-                      AppSpacing.smallGap,
-                    ],
-                  ],
-                ),
+              const SizedBox(height: 16),
+              RecordFilterStrip(
+                choices: const [
+                  (RequisitionStatus.approved, 'To purchase'),
+                  (RequisitionStatus.purchased, 'Awaiting completion'),
+                  (RequisitionStatus.reconciled, 'Completed'),
+                ],
+                selected: status,
+                onSelected: (value) => setState(() => status = value!),
               ),
-              AppSpacing.smallGap,
+              const SizedBox(height: 16),
               Expanded(
                 child: rows.when(
                   skipLoadingOnRefresh: false,
@@ -72,34 +59,29 @@ class _PurchasingQueueState extends ConsumerState<PurchasingQueueScreen> {
                     retry: () => ref.invalidate(listProvider(status)),
                   ),
                   data: (entries) => entries.isEmpty
-                      ? AppAsyncState(switch (status) {
-                          RequisitionStatus.approved =>
-                            'No requests are ready to purchase.',
-                          RequisitionStatus.purchased => 'No purchases are awaiting delivery or cash settlement.',
-                          _ => 'No completed purchases yet.',
-                        })
+                      ? EmptyState(
+                          message: switch (status) {
+                            RequisitionStatus.approved =>
+                              'Nothing to purchase right now',
+                            RequisitionStatus.purchased =>
+                              'No purchases are awaiting delivery',
+                            _ => 'No completed purchases yet',
+                          },
+                        )
                       : ListView.separated(
                           itemCount: entries.length,
-                          separatorBuilder: (_, _) => AppSpacing.smallGap,
+                          separatorBuilder: (_, _) => recordGap,
                           itemBuilder: (context, index) {
                             final entry = entries[index];
-                            final request = entry.requisition;
-                            return AppListRow(
-                              title: request.requisitionNo,
-                              subtitle:
-                                  '${dateLabel(request.createdAt.toDate())} · ${request.preparedByName}',
-                              footer: Wrap(
-                                spacing: AppSpacing.small,
-                                children: [
-                                  StatusBadge.requisition(request.status),
-                                  if (entry.pending) const PendingSyncIcon(),
-                                ],
-                              ),
+                            return RequisitionRecord(
+                              entry: entry,
+                              purchasing: true,
                               onTap: () => Navigator.push(
                                 context,
                                 MaterialPageRoute(
-                                  builder: (_) =>
-                                      RequisitionPurchasingScreen(request.id),
+                                  builder: (_) => RequisitionPurchasingScreen(
+                                    entry.requisition.id,
+                                  ),
                                 ),
                               ),
                             );

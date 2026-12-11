@@ -271,4 +271,60 @@ class ForecastingRepository {
           .limit(limit)
           .snapshots()
           .map((snapshot) => snapshot.docs.map((doc) => doc.data()).toList());
+
+  Future<void> setPlanningDemand(
+    String month,
+    int demandG,
+    SeasonType season,
+  ) async {
+    if (!RegExp(r'^[1-9][0-9]{3}-(0[1-9]|1[0-2])$').hasMatch(month) ||
+        demandG <= 0) {
+      throw ArgumentError('Choose a forecast month and a positive demand.');
+    }
+    await forecasts.doc(month).update({
+      'expectedDemandG': demandG,
+      'seasonType': season.wireValue,
+    });
+  }
+
+  Future<void> refreshStockpileAlerts(DateTime manilaTime) async {
+    final month =
+        '${manilaTime.year}-${manilaTime.month.toString().padLeft(2, '0')}';
+    final candidates = await forecasts
+        .where('seasonType', isEqualTo: SeasonType.lean.wireValue)
+        .get();
+    for (final candidate in candidates.docs) {
+      if (candidate.id.compareTo(month) < 0 ||
+          candidate.data().shortfallG <= 0) {
+        continue;
+      }
+      final alert = _firestore.collection('stockpileAlerts').doc(candidate.id);
+      await _firestore.runTransaction((transaction) async {
+        if ((await transaction.get(alert)).exists) return;
+        final forecast = (await transaction.get(candidate.reference)).data();
+        if (forecast == null || forecast.shortfallG <= 0) return;
+        transaction.set(alert, {
+          'message': 'Lean-season supply shortfall for ${candidate.id}',
+          'shortfallG': forecast.shortfallG,
+          'status': StockpileAlertStatus.active.wireValue,
+          'createdAt': FieldValue.serverTimestamp(),
+        });
+      });
+    }
+  }
+
+  Future<void> updateStockpileAlert(StockpileAlert alert, String staffId) =>
+      stockpileAlerts.doc(alert.forecastId).update(switch (alert.status) {
+        StockpileAlertStatus.active => {
+          'status': StockpileAlertStatus.acknowledged.wireValue,
+          'acknowledgedBy': staffId,
+          'acknowledgedAt': FieldValue.serverTimestamp(),
+        },
+        StockpileAlertStatus.acknowledged => {
+          'status': StockpileAlertStatus.resolved.wireValue,
+          'resolvedBy': staffId,
+          'resolvedAt': FieldValue.serverTimestamp(),
+        },
+        StockpileAlertStatus.resolved => throw StateError('Alert is resolved.'),
+      });
 }

@@ -22,6 +22,18 @@ class RequisitionAssignment {
     this.reconciledByName,
     this.reconciledRecordedBy,
     this.reconciledAt,
+    this.receiptTotalCentavos,
+    this.cashDifferenceCentavos,
+    this.cashOverrideBy,
+    this.cashOverrideReason,
+    this.dryLineId,
+    this.dryItemId,
+    this.agreedQuoteId,
+    this.agreedPricePerKg,
+    this.agreedQuantityG,
+    this.latestPickupInspectionId,
+    this.dryPaymentInspectionId,
+    this.wetPickupInspectionId,
   });
 
   final String id;
@@ -42,6 +54,30 @@ class RequisitionAssignment {
   final String? reconciledByName;
   final String? reconciledRecordedBy;
   final Timestamp? reconciledAt;
+  final int? receiptTotalCentavos;
+  final int? cashDifferenceCentavos;
+  final String? cashOverrideBy;
+  final String? cashOverrideReason;
+  final String? dryLineId;
+  final String? dryItemId;
+  final String? agreedQuoteId;
+  final int? agreedPricePerKg;
+  final int? agreedQuantityG;
+  final String? latestPickupInspectionId;
+  final String? dryPaymentInspectionId;
+  final String? wetPickupInspectionId;
+
+  bool get isDryPurchase => dryItemId != null;
+  bool get closedWithoutDryPurchase =>
+      isDryPurchase &&
+      dryPaymentInspectionId != null &&
+      receiptIds?.isEmpty == true &&
+      receiptTotalCentavos == 0;
+  bool get canRecordPickupInspection =>
+      isDryPurchase &&
+      agreedQuoteId != null &&
+      dryPaymentInspectionId == null &&
+      status != AssignmentStatus.reconciled;
 
   factory RequisitionAssignment.fromFirestore(
     DocumentSnapshot<Map<String, dynamic>> snapshot, [
@@ -68,6 +104,18 @@ class RequisitionAssignment {
       reconciledByName: data['reconciledByName'] as String?,
       reconciledRecordedBy: data['reconciledRecordedBy'] as String?,
       reconciledAt: data['reconciledAt'] as Timestamp?,
+      receiptTotalCentavos: data['receiptTotalCentavos'] as int?,
+      cashDifferenceCentavos: data['cashDifferenceCentavos'] as int?,
+      cashOverrideBy: data['cashOverrideBy'] as String?,
+      cashOverrideReason: data['cashOverrideReason'] as String?,
+      dryLineId: data['dryLineId'] as String?,
+      dryItemId: data['dryItemId'] as String?,
+      agreedQuoteId: data['agreedQuoteId'] as String?,
+      agreedPricePerKg: data['agreedPricePerKg'] as int?,
+      agreedQuantityG: data['agreedQuantityG'] as int?,
+      latestPickupInspectionId: data['latestPickupInspectionId'] as String?,
+      dryPaymentInspectionId: data['dryPaymentInspectionId'] as String?,
+      wetPickupInspectionId: data['wetPickupInspectionId'] as String?,
     );
   }
 
@@ -90,5 +138,22 @@ class RequisitionAssignment {
     'reconciledByName': reconciledByName,
     'reconciledRecordedBy': reconciledRecordedBy,
     'reconciledAt': reconciledAt,
+    if (receiptTotalCentavos != null)
+      'receiptTotalCentavos': receiptTotalCentavos,
+    if (cashDifferenceCentavos != null)
+      'cashDifferenceCentavos': cashDifferenceCentavos,
+    if (cashOverrideBy != null) 'cashOverrideBy': cashOverrideBy,
+    if (cashOverrideReason != null) 'cashOverrideReason': cashOverrideReason,
+    if (dryLineId != null) 'dryLineId': dryLineId,
+    if (dryItemId != null) 'dryItemId': dryItemId,
+    if (agreedQuoteId != null) 'agreedQuoteId': agreedQuoteId,
+    if (agreedPricePerKg != null) 'agreedPricePerKg': agreedPricePerKg,
+    if (agreedQuantityG != null) 'agreedQuantityG': agreedQuantityG,
+    if (latestPickupInspectionId != null)
+      'latestPickupInspectionId': latestPickupInspectionId,
+    if (dryPaymentInspectionId != null)
+      'dryPaymentInspectionId': dryPaymentInspectionId,
+    if (wetPickupInspectionId != null)
+      'wetPickupInspectionId': wetPickupInspectionId,
   };
 }

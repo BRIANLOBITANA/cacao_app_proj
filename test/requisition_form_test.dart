@@ -79,6 +79,51 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('dried stock stays a separate kilogram purchase option', (
+    tester,
+  ) async {
+    const dried = InventoryItem(
+      id: 'dried',
+      name: 'Dried cacao beans',
+      category: InventoryCategory.bean,
+      variant: InventoryVariant.dried,
+      unit: InventoryUnit.g,
+      quantityOnHand: 2000,
+      reorderLevel: 1000,
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          staffProvider.overrideWith((_) => Stream.value(officer)),
+          catalogProvider.overrideWith(
+            (_) async => (items: [dried], cached: false),
+          ),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.lightTheme,
+          home: const RequisitionFormScreen(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Inventory item *'));
+    await tester.pumpAndSettle();
+    expect(find.text('Wet cacao beans'), findsOneWidget);
+    await tester.tap(find.text('Dried cacao beans'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Quantity (kg) *'),
+      '2.5',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Estimated price per kg *'),
+      '120',
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Estimated total: ₱300.00'), findsOneWidget);
+    expect(find.text('Wet cacao beans'), findsNothing);
+  });
+
   testWidgets('low-stock alert opens a draft with the affected item selected', (
     tester,
   ) async {

@@ -8,6 +8,7 @@ import '../../data/forecasting_repository.dart';
 import '../../data/requisitions_repository.dart';
 import '../../data/suppliers_repository.dart';
 import '../../models/firestore_enums.dart';
+import '../../models/inspection.dart';
 import '../../models/requisition_assignment.dart';
 import '../../models/assignment_receipt.dart';
 import '../../models/requisition_review.dart';
@@ -59,6 +60,12 @@ final scanProvider = FutureProvider.autoDispose.family<Scan?, String>(
 final requisitionsProvider = Provider(
   (ref) => RequisitionsRepository(ref.watch(firestoreProvider)),
 );
+final pickupInspectionsProvider = StreamProvider.autoDispose
+    .family<List<Inspection>, ({String id, String assignmentId})>(
+      (ref, key) => ref
+          .watch(requisitionsProvider)
+          .watchPickupInspections(key.id, key.assignmentId),
+    );
 final receivingQueueProvider =
     FutureProvider.autoDispose<List<ReceivingQueueEntry>>(
       (ref) => ref.watch(requisitionsProvider).loadReceivingQueue(),

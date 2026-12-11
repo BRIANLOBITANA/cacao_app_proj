@@ -1,6 +1,30 @@
 {
   "indexes": [
     {
+      "collectionGroup": "suppliers",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "isApproved", "order": "ASCENDING" },
+        { "fieldPath": "name", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "receivings",
+      "queryScope": "COLLECTION_GROUP",
+      "fields": [
+        { "fieldPath": "discrepancyStatus", "order": "ASCENDING" },
+        { "fieldPath": "receivedAt", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "storageBatches",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "storageLocation", "order": "ASCENDING" },
+        { "fieldPath": "receivedAt", "order": "DESCENDING" }
+      ]
+    },
+    {
       "collectionGroup": "fermentationBatches",
       "queryScope": "COLLECTION",
       "fields": [
@@ -39,6 +63,14 @@
       "queryScope": "COLLECTION",
       "fields": [
         { "fieldPath": "supplierId", "order": "ASCENDING" },
+        { "fieldPath": "inspectedAt", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "inspections",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "assignmentId", "order": "ASCENDING" },
         { "fieldPath": "inspectedAt", "order": "DESCENDING" }
       ]
     },
@@ -88,6 +120,16 @@
   "fieldOverrides": [
     {
       "collectionGroup": "scans",
+      "fieldPath": "dataBase64",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "evidence",
+      "fieldPath": "dataBase64",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "purchaseEvidence",
       "fieldPath": "dataBase64",
       "indexes": []
     }

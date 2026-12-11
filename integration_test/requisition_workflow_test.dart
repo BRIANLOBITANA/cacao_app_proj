@@ -14,16 +14,25 @@ import 'package:cacao_app_prototype/main.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:cacao_app_prototype/data/requisitions_repository.dart';
 import 'package:cacao_app_prototype/data/inventory_repository.dart';
+import 'package:cacao_app_prototype/data/quality_repository.dart';
 import 'package:cacao_app_prototype/data/users_repository.dart';
 import 'package:cacao_app_prototype/features/requisitions/requisition_number.dart';
 import 'package:cacao_app_prototype/features/requisitions/scan_capture_service.dart';
 import 'package:cacao_app_prototype/models/firestore_enums.dart';
 import 'package:cacao_app_prototype/models/requisition_item.dart';
+import 'package:cacao_app_prototype/models/requisition_assignment.dart';
 import 'package:cacao_app_prototype/models/assignment_receipt.dart';
+import 'package:cacao_app_prototype/models/pickup_inspection.dart';
 import 'package:cacao_app_prototype/models/consolidator.dart';
 import 'package:cacao_app_prototype/models/supplier.dart';
+import 'package:cacao_app_prototype/models/supplier_quote.dart';
 
 const host = String.fromEnvironment('EMULATOR_HOST', defaultValue: '10.0.2.2');
+const authPort = int.fromEnvironment('AUTH_EMULATOR_PORT', defaultValue: 9099);
+const firestorePort = int.fromEnvironment(
+  'FIRESTORE_EMULATOR_PORT',
+  defaultValue: 8080,
+);
 const project = 'demo-cacao-req';
 
 Future<void> seed(Map<String, Map<String, dynamic>> docs) async {
@@ -31,7 +40,7 @@ Future<void> seed(Map<String, Map<String, dynamic>> docs) async {
   const root = 'projects/$project/databases/(default)/documents';
   try {
     final req = await client.postUrl(
-      Uri.parse('http://$host:8080/v1/$root:commit'),
+      Uri.parse('http://$host:$firestorePort/v1/$root:commit'),
     );
     req.headers.contentType = ContentType.json;
     req.headers.set('Authorization', 'Bearer owner');
@@ -71,9 +80,9 @@ void main() {
         ),
       );
       final auth = FirebaseAuth.instanceFor(app: app);
-      await auth.useAuthEmulator(host, 9099, automaticHostMapping: false);
+      await auth.useAuthEmulator(host, authPort, automaticHostMapping: false);
       final db = FirebaseFirestore.instanceFor(app: app);
-      db.useFirestoreEmulator(host, 8080, automaticHostMapping: false);
+      db.useFirestoreEmulator(host, firestorePort, automaticHostMapping: false);
       final stamp = DateTime.now().microsecondsSinceEpoch.toString();
       final email = 'officer-$stamp@example.test';
       final user = (await auth.createUserWithEmailAndPassword(
@@ -149,6 +158,7 @@ void main() {
       final number = await reopened.next();
       expect(number.split('-')[1], initial.first.split('-')[1]);
       expect(number.endsWith('-0006'), isTrue);
+      final quoteNumber = await reopened.next();
       await reopened.close();
       final lines = List.generate(
         53,
@@ -237,10 +247,25 @@ void main() {
       final compressed = await ScanCaptureService.compressPage(source.path);
       expect(compressed.length, lessThanOrEqualTo(400000));
       expect(compressed.take(2), [255, 216]);
+      final managerEmail = 'manager-$stamp@example.test';
+      final managerUser = (await auth.createUserWithEmailAndPassword(
+        email: managerEmail,
+        password: 'local-test-123',
+      )).user!;
+      await seed({
+        'users/${managerUser.uid}': {
+          'role': str('manager'),
+          'name': str('Paper manager'),
+          'email': str(managerEmail),
+          'username': str('manager'),
+          'createdAt': time,
+        },
+      });
+      final manager = (await users.getUser(managerUser.uid))!;
       await db.disableNetwork();
       final approved = repo.recordDecision(
         confirmed.requisition,
-        actor,
+        manager,
         decision: ReviewDecision.approved,
         reviewerName: 'Paper manager',
         decidedAt: DateTime.now(),
@@ -255,6 +280,10 @@ void main() {
       expect(localApproval!.pending, isTrue);
       await db.enableNetwork();
       await approved;
+      await auth.signInWithEmailAndPassword(
+        email: email,
+        password: 'local-test-123',
+      );
       final review = await repo.getReview(number, 'round-4');
       expect(review?.scanIds.length, 2);
       final firstPage = await repo.getScan(review!.scanIds.first);
@@ -305,6 +334,7 @@ void main() {
       final receiptWrite = repo.addReceipts(
         number,
         issued!,
+        actor: actor,
         receiptNo: 'OR-ANDROID',
         lines: const [
           AssignmentReceipt(
@@ -436,16 +466,281 @@ void main() {
         ),
         throwsStateError,
       );
-      final competing = repo.recordDecision(
-        confirmed.requisition,
+      expect(
+        () => repo.recordDecision(
+          confirmed.requisition,
+          actor,
+          decision: ReviewDecision.returnedForRevision,
+          reviewerName: 'Officer',
+          decidedAt: DateTime.now(),
+          remarks: 'Needs changes',
+          pages: [],
+        ),
+        throwsStateError,
+      );
+      const dryLine = RequisitionItem(
+        id: 'dry-line',
+        itemId: 'android-dried',
+        itemName: 'Dried cacao beans',
+        quantityRequested: 20000,
+        estimatedUnitPrice: 10000,
+        pricingUnit: 'kg',
+        kind: 'dryBeans',
+      );
+      final drySeller = Supplier(
+        id: 'android-dry-seller-$stamp',
+        name: 'Santiago Cacao Farm',
+        isRegular: false,
+        isApproved: true,
+      );
+      await seed({
+        'inventoryItems/${dryLine.itemId}': {
+          'name': str(dryLine.itemName),
+          'category': str('bean'),
+          'variant': str('dried'),
+          'unit': str('g'),
+          'quantityOnHand': integer(2000),
+          'reorderLevel': integer(1000),
+        },
+        'suppliers/${drySeller.id}': {
+          'name': str(drySeller.name),
+          'isRegular': {'booleanValue': false},
+          'isApproved': {'booleanValue': true},
+        },
+      });
+      await repo.createDraft(
+        number: quoteNumber,
+        actor: actor,
+        trigger: RequisitionTriggerType.urgentRequest,
+        notes: '',
+        lines: [dryLine],
+      );
+      await repo.submit(
+        await repo.loadComplete((await repo.getRequisition(quoteNumber))!),
         actor,
-        decision: ReviewDecision.denied,
-        reviewerName: 'Other manager',
+      );
+      await auth.signInWithEmailAndPassword(
+        email: managerEmail,
+        password: 'local-test-123',
+      );
+      await repo.recordDecision(
+        (await repo.getRequisition(quoteNumber))!,
+        manager,
+        decision: ReviewDecision.approved,
+        reviewerName: 'Paper manager',
         decidedAt: DateTime.now(),
         remarks: '',
-        pages: [],
+        pages: [compressed],
       );
-      await expectLater(competing, throwsA(isA<FirebaseException>()));
+      await auth.signInWithEmailAndPassword(
+        email: email,
+        password: 'local-test-123',
+      );
+      await repo.assign(
+        (await repo.getRequisition(quoteNumber))!,
+        actor,
+        consolidator,
+        drySeller,
+        dryLine: dryLine,
+      );
+      final dryAssignment = (await repo.loadAssignments(
+        (await repo.getRequisition(quoteNumber))!,
+      )).single;
+      await repo.requestQuote(
+        quoteNumber,
+        dryAssignment,
+        drySeller,
+        actor,
+        quantityG: 20000,
+        notes: 'Requested a price for twenty kilograms',
+      );
+      final requestedQuote =
+          (await repo
+                  .watchQuotes(quoteNumber, dryAssignment.id)
+                  .firstWhere((quotes) => quotes.isNotEmpty))
+              .single;
+      expect(requestedQuote.status, QuoteStatus.requested);
+      await repo.agreeQuote(
+        quoteNumber,
+        dryAssignment,
+        requestedQuote,
+        quantityG: 18000,
+        pricePerKg: 10000,
+        agreementReference: 'Signed Q-27',
+      );
+      final selectedAssignment = (await repo.getAssignment(
+        quoteNumber,
+        dryAssignment.id,
+      ))!;
+      expect(selectedAssignment.agreedQuoteId, requestedQuote.id);
+      await repo.issueCash(
+        quoteNumber,
+        selectedAssignment,
+        drySeller,
+        actor,
+        amountIssued: 180000,
+        issuedByName: 'Paper cashier',
+      );
+      final pickupAssignment = (await repo.getAssignment(
+        quoteNumber,
+        dryAssignment.id,
+      ))!;
+      Future<void> recordDryReceipt(
+        RequisitionAssignment assignment,
+        int grams, {
+        String? inspectionId,
+      }) => repo.addReceipts(
+        quoteNumber,
+        assignment,
+        actor: actor,
+        pickupInspectionId: inspectionId,
+        receiptNo: 'OR-27',
+        lines: [
+          AssignmentReceipt(
+            id: '',
+            receiptNo: 'OR-27',
+            itemId: dryLine.itemId,
+            itemName: dryLine.itemName,
+            quantity: grams,
+            unitPrice: 10000,
+            pricingUnit: 'kg',
+          ),
+        ],
+      );
+      await expectLater(
+        recordDryReceipt(pickupAssignment, 18000),
+        throwsStateError,
+      );
+      final pickup = PickupInspectionResult(
+        totalWeightG: 18000,
+        rejectedWeightG: 1000,
+        moldWeightG: 500,
+        insectWeightG: 300,
+        foreignMatterWeightG: 200,
+        moistureIssue: true,
+        replacementRequired: true,
+        supplierSignatureName: 'Pickup seller',
+        signatureJpeg: compressed,
+      );
+      await repo.recordPickupInspection(
+        quoteNumber,
+        pickupAssignment,
+        actor,
+        pickup,
+      );
+      await expectLater(
+        repo.recordPickupInspection(
+          quoteNumber,
+          pickupAssignment,
+          actor,
+          pickup,
+        ),
+        throwsStateError,
+      );
+      final inspectionAssignment = (await repo.getAssignment(
+        quoteNumber,
+        dryAssignment.id,
+      ))!;
+      final originalPickup =
+          (await repo
+                  .watchPickupInspections(quoteNumber, dryAssignment.id)
+                  .firstWhere((entries) => entries.isNotEmpty))
+              .single;
+      expect(inspectionAssignment.latestPickupInspectionId, originalPickup.id);
+      expect(originalPickup.pickup?.quoteId, requestedQuote.id);
+      expect(originalPickup.pickup?.result.moldWeightG, 500);
+      expect(originalPickup.pickup?.result.insectWeightG, 300);
+      expect(originalPickup.pickup?.result.foreignMatterWeightG, 200);
+      expect(originalPickup.pickup?.result.moistureIssue, isTrue);
+      expect(originalPickup.pickup?.result.acceptedWeightG, 17000);
+      expect(
+        originalPickup.pickup?.result.outcome,
+        PickupOutcome.partiallyAccepted,
+      );
+      expect(originalPickup.defectRateBps, 555);
+      expect(
+        await repo.loadPickupAcknowledgment(originalPickup.id),
+        compressed,
+      );
+      expect(originalPickup.receiptPath, isNull);
+
+      await expectLater(
+        recordDryReceipt(
+          inspectionAssignment,
+          17000,
+          inspectionId: originalPickup.id,
+        ),
+        throwsStateError,
+      );
+
+      await repo.recordPickupInspection(
+        quoteNumber,
+        (await repo.getAssignment(quoteNumber, dryAssignment.id))!,
+        actor,
+        const PickupInspectionResult(totalWeightG: 500, rejectedWeightG: 0),
+      );
+      final history = await repo
+          .watchPickupInspections(quoteNumber, dryAssignment.id)
+          .firstWhere((entries) => entries.length == 2);
+      expect(history, hasLength(2));
+      expect(history.first.pickup?.reinspectionOf, originalPickup.id);
+      expect(history.first.pickup?.previousInspectionId, originalPickup.id);
+      expect(history.first.pickup?.receiptId, isNull);
+      expect(history.first.pickup?.result.outcome, PickupOutcome.accepted);
+      final samples = await QualityRepository(db).recentSamples(drySeller.id);
+      expect(samples, hasLength(2));
+      final sellerData =
+          (await db.collection('suppliers').doc(drySeller.id).get()).data()!;
+      expect(sellerData['defectRateBps'], 540);
+      expect(sellerData['lastQualityWriteId'], history.first.id);
+      final pickupLog = await db
+          .collection('activityLogs')
+          .doc('pickup_${originalPickup.id}')
+          .get();
+      expect(pickupLog.data()?['newValues']['quoteId'], requestedQuote.id);
+
+      final readyToPay = (await repo.getAssignment(
+        quoteNumber,
+        dryAssignment.id,
+      ))!;
+      await expectLater(
+        recordDryReceipt(readyToPay, 18000, inspectionId: history.first.id),
+        throwsStateError,
+      );
+      await recordDryReceipt(readyToPay, 17500, inspectionId: history.first.id);
+      await expectLater(
+        recordDryReceipt(readyToPay, 17500, inspectionId: history.first.id),
+        throwsStateError,
+      );
+      final dryReceipt = await repo.getReceipt(
+        quoteNumber,
+        dryAssignment.id,
+        requestedQuote.id,
+      );
+      expect(dryReceipt?.quoteId, requestedQuote.id);
+      expect(dryReceipt?.quantity, 17500);
+      expect(dryReceipt?.unitPrice, 10000);
+      expect(dryReceipt?.pickupInspectionId, history.first.id);
+      final paid = (await repo.getAssignment(quoteNumber, dryAssignment.id))!;
+      expect(paid.receiptTotalCentavos, 175000);
+      await repo.markPurchased(
+        (await repo.getRequisition(quoteNumber))!,
+        actor,
+      );
+      await repo.reconcile(
+        (await repo.getRequisition(quoteNumber))!,
+        paid,
+        actor,
+        amountReturned: 5000,
+        reconciledByName: 'Paper cashier',
+      );
+      expect(
+        (await repo.getAssignment(
+          quoteNumber,
+          dryAssignment.id,
+        ))?.cashDifferenceCentavos,
+        0,
+      );
       await dir.delete(recursive: true);
 
       // Exercise the same session gate and dashboard route used on a staff device.

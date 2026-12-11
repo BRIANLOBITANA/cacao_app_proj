@@ -72,8 +72,13 @@ class QualityRepository {
       .map((snapshot) => snapshot.docs.map((doc) => doc.data()).toList());
 
   /// Newest inspections with their pending-sync flag.
-  Stream<List<InspectionEntry>> watchRecentInspectionEntries({int limit = 10}) =>
-      inspections
+  Stream<List<InspectionEntry>> watchRecentInspectionEntries({
+    int limit = 10,
+    String? supplierId,
+  }) =>
+      (supplierId == null
+              ? inspections
+              : inspections.where('supplierId', isEqualTo: supplierId))
           .orderBy('inspectedAt', descending: true)
           .limit(limit)
           .snapshots(includeMetadataChanges: true)
@@ -90,16 +95,19 @@ class QualityRepository {
 
   /// Grade cutoffs from the `settings` documents. A missing, unreadable or
   /// non-numeric setting falls back to its default (0.05, 0.10, 0.15).
-  Future<GradeCutoffs> loadGradeCutoffs() async {
+  Future<GradeCutoffs> loadGradeCutoffs({Transaction? transaction}) async {
+    double? numericValue(Map<String, dynamic>? data) {
+      final value = data?['value'];
+      return value is num ? value.toDouble() : null;
+    }
+
     Future<double?> read(SettingKey key) async {
+      final ref = _firestore.collection('settings').doc(key.wireValue);
+      if (transaction != null) {
+        return numericValue((await transaction.get(ref)).data());
+      }
       try {
-        final snapshot = await _firestore
-            .collection('settings')
-            .doc(key.wireValue)
-            .get()
-            .timeout(serverWait);
-        final value = snapshot.data()?['value'];
-        return value is num ? value.toDouble() : null;
+        return numericValue((await ref.get().timeout(serverWait)).data());
       } catch (_) {
         return null;
       }
@@ -123,32 +131,38 @@ class QualityRepository {
   Future<List<InspectionSample>> recentSamples(
     String supplierId, {
     int limit = recentInspectionCount,
+    bool serverOnly = false,
   }) async {
     final query = inspections
         .where('supplierId', isEqualTo: supplierId)
         .orderBy('inspectedAt', descending: true)
         .limit(limit);
     QuerySnapshot<Inspection> snapshot;
-    try {
-      snapshot = await query.get().timeout(serverWait);
-    } on TimeoutException {
-      snapshot = await query.get(const GetOptions(source: Source.cache));
-    } on FirebaseException catch (error) {
-      if (error.code != 'unavailable') rethrow;
-      snapshot = await query.get(const GetOptions(source: Source.cache));
+    if (serverOnly) {
+      snapshot = await query.get(const GetOptions(source: Source.server));
+    } else {
+      try {
+        snapshot = await query.get().timeout(serverWait);
+      } on TimeoutException {
+        snapshot = await query.get(const GetOptions(source: Source.cache));
+      } on FirebaseException catch (error) {
+        if (error.code != 'unavailable') rethrow;
+        snapshot = await query.get(const GetOptions(source: Source.cache));
+      }
     }
     return [
       for (final doc in snapshot.docs)
-        InspectionSample(
-          inspectedAt: doc.data().inspectedAt.toDate(),
-          totalWeightG: doc.data().totalWeightG,
-          defectiveWeightG: doc.data().defectiveWeightG,
-        ),
+        if (!serverOnly || !doc.metadata.hasPendingWrites)
+          InspectionSample(
+            inspectedAt: doc.data().inspectedAt.toDate(),
+            totalWeightG: doc.data().totalWeightG,
+            defectiveWeightG: doc.data().defectiveWeightG,
+          ),
     ];
   }
 
   /// Records an inspection in ONE batch: the inspection, the supplier's
-  /// `currentGrade` (only that field, via `update`) and an activity log.
+  /// quality summary and an activity log.
   ///
   /// Works offline: the batch is queued by the Firestore SDK. When the server
   /// does not answer within [serverWait] the result has `pendingSync: true`
@@ -183,9 +197,10 @@ class QualityRepository {
 
     final batch = _firestore.batch()
       ..set(inspectionRef, plan.inspection)
-      ..update(_firestore.collection('suppliers').doc(supplier.id), {
-        'currentGrade': plan.supplierGrade.wireValue,
-      })
+      ..update(
+        _firestore.collection('suppliers').doc(supplier.id),
+        plan.supplierSummary,
+      )
       ..set(logRef, plan.activityLog);
 
     if (plan.inspection.grade == SupplierGrade.c ||

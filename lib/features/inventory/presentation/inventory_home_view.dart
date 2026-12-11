@@ -12,6 +12,7 @@ import '../../../models/firestore_enums.dart';
 import '../../../models/inventory_item.dart';
 import '../../../models/stock_movement.dart';
 import '../../requisitions/presentation/requisition_form_screen.dart';
+import '../../receiving/presentation/receiving_screen.dart';
 import 'inventory_screen.dart';
 import 'inventory_workflows_screen.dart';
 
@@ -84,7 +85,7 @@ class _InventoryHomeViewState extends ConsumerState<InventoryHomeView>
             for (final batch in batches)
               ListTile(
                 title: Text(batch.displayCode),
-                subtitle: const Text('Move to sun drying'),
+                subtitle: const Text('Complete into fermented rack'),
                 onTap: () {
                   Navigator.pop(sheet);
                   _sheet(CompleteBatchScreen(batch: batch));
@@ -611,7 +612,7 @@ class _InventoryHomeViewState extends ConsumerState<InventoryHomeView>
                     FilledButton(
                       onPressed: () =>
                           _sheet(CompleteBatchScreen(batch: batch)),
-                      child: const Text('Move to sun drying'),
+                      child: const Text('Complete into fermented rack'),
                     ),
                 ],
               ),
@@ -828,6 +829,11 @@ class _InventoryHomeViewState extends ConsumerState<InventoryHomeView>
                     ),
                 ],
               ),
+              if (widget.catalog == null)
+                TextButton(
+                  onPressed: () => open(context, const DryStorageScreen()),
+                  child: const Text('Dried bean storage'),
+                ),
               if (movements.isEmpty) const Text('No stock history yet.'),
               for (var index = 0; index < entries.length; index++) ...[
                 if (index == 0 ||

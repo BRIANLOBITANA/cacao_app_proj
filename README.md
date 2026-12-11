@@ -28,8 +28,9 @@ Home links to Manage Inventory, Requisitions, Purchasing, Receiving, Supplier Qu
 | Person | Responsibilities in the app |
 | --- | --- |
 | Procurement officer | Creates and edits requisition drafts, submits them and marks approved requisitions purchased. Can start a draft from a low-stock alert. |
-| Administrator | Invites officers and resends setup emails, maintains consolidator and cashier names, adds catalog items, changes reorder levels and overrides saved forecasts. |
-| Both staff roles | View operational records, record a named manager's decision, work on purchase assignments and deliveries, maintain stock, record inspections and harvests, and manage their own profile and alert preferences. |
+| Manager | Reviews submitted requisitions and can authorize a cash difference with a reason. |
+| Administrator | Has the same review and cash override permissions as a manager. Invites officers, maintains directories and catalog items, and manages application settings. |
+| All staff | View operational records, work on purchase assignments and deliveries, maintain stock, record inspections and harvests, and manage their own profile and alert preferences. |
 | Named participants | Suppliers, consolidators and cashiers are directory records. A review stores the manager's name and the signed-in recorder's UID separately. |
 
 Staff can edit their display name, co-op, phone and avatar, change their password or request a reset. The inbox supports filters, related-record navigation and read status. Preferences cover requisitions, low stock, fermentation and quality. System alerts always pass the preference filter. Activity history supports filtering and paging. The rules allow staff to read their own events and events tied to an existing requisition. [Profile](lib/features/profile/presentation/profile_screen.dart) · [Alerts](lib/features/alerts/presentation/alerts_screen.dart) · [Activity](lib/features/activity/presentation/activity_screen.dart)
@@ -39,9 +40,9 @@ Staff can edit their display name, co-op, phone and avatar, change their passwor
 | Stage | Staff action and resulting record |
 | --- | --- |
 | 1. File | An officer selects a low-stock, urgent, lean-season stockpile or weekly trigger, adds items, quantities and estimated prices, then saves a numbered draft and submits it. The detail view can print or save/share the requisition PDF. |
-| 2. Review | Staff record the manager's name, decision, decision date and remarks. Approval requires at least one signed JPEG page. Staff can capture or import pages, review the saved scans, and return a denied request to draft or cancel it. |
-| 3. Purchase | Staff assign an approved request to a consolidator and supplier, record a cash advance, cashier and acknowledgment receipt number, then enter purchased lines with actual quantities and prices. The receipt form offers wet cacao beans and non-bean catalog items. An officer marks purchasing done. |
-| 4. Reconcile cash | Each assignment records receipt lines, returned cash and the reconciling cashier. The app calculates the difference as advance minus receipt total minus returned cash. Reconciling the last open assignment closes the requisition financially. |
+| 2. Review | A manager or admin approves, returns for revision, or cancels a submitted request. Approval requires a signed JPEG and a reviewer other than the preparer. Returns and cancellations require a reason. |
+| 3. Purchase | Staff assign an approved request, record the cash advance and cashier, and enter purchased lines with actual quantities and prices. Cash issuance and receipt entry are logged. An officer can mark purchasing done once an issued assignment has at least one receipt line. |
+| 4. Reconcile cash | The difference is issued cash minus saved receipt total minus returned cash. It must be zero unless a manager or admin records a reason. The assignment stores the signed difference and the authorizing account. Reconciling the last open assignment closes the requisition financially. |
 | 5. Receive goods | Receiving lists outstanding lines on purchased or reconciled requests. Staff compare purchased, delivered and remaining quantities and record each arrival. Ordinary catalog deliveries post the accepted quantity to stock at this step. Previously posted legacy purchases are excluded to prevent a second stock entry. |
 | 6. Receive wet beans | Staff select a box and a 5-, 6- or 7-day duration. Each wet delivery opens a fermentation batch linked to its receipt. The receipt tracks partial deliveries and excess weight. After an arrival, staff can close a short delivery with an explanation. Fermented stock is posted when the batch is completed. |
 
@@ -65,7 +66,7 @@ Balances are tracked per catalog item. The movement history provides traceabilit
 
 **Supplier Quality.** Staff maintain regular and non-regular supplier contacts and record inspected and defective weights. The inspection grade uses the delivery's defect fraction. The supplier grade pools the five most recent inspections by inspection date, dividing their total defective weight by their total inspected weight. The default cutoffs are A below 5%, B from 5% to under 10%, C from 10% to under 15%, and D from 15%. Configured grading settings override the defaults. An inspection, the supplier's updated grade and an activity entry are saved together. [Grading logic](lib/core/grading.dart) · [Quality repository](lib/data/quality_repository.dart)
 
-**Harvest Outlook.** Staff enter a combined monthly harvest total in kilograms. For each of the next three calendar months, the calculator sums observations by historical month, then averages totals for that calendar month across prior years. It excludes the current, incomplete month. A recorded zero contributes to the average, missing history yields no estimate, and one matching year is flagged as low confidence. Staff can save eligible months. An administrator can override a saved prediction, and recalculation preserves the manual value. The model also supports expected demand, actual supply and season. The app can read stored stockpile alerts. The forecast save operation writes the monthly forecast only. [Calculator](lib/features/forecast/domain/harvest_forecast_calculator.dart) · [Outlook screen](lib/features/forecast/presentation/forecast_screen.dart) · [Forecast repository](lib/data/forecasting_repository.dart)
+**Harvest Outlook.** Staff enter a combined monthly harvest total in kilograms. For each of the next three calendar months, the calculator sums observations by historical month, then averages totals for that calendar month across prior years. It excludes the current, incomplete month. A recorded zero contributes to the average, missing history yields no estimate, and one matching year is flagged as low confidence. Staff can save eligible months. An administrator can override a saved prediction and set purchasing demand and season. Recalculation preserves manual predictions. During a staff session, a lean forecast below planned demand raises a stockpile alert in Purchasing reminders. [Calculator](lib/features/forecast/domain/harvest_forecast_calculator.dart) · [Outlook screen](lib/features/forecast/presentation/forecast_screen.dart) · [Forecast repository](lib/data/forecasting_repository.dart)
 
 **Standalone prototypes.** The process-entry and telemetry screens demonstrate local form feedback and sample sensor readings. Neither screen is registered in app navigation. Operational fermentation, drying and production use the inventory workflows above. [Prototype notes](docs/process-and-telemetry-prototypes.md)
 
@@ -96,7 +97,7 @@ Flutter and Material provide the UI, Riverpod supplies state and dependencies, a
 | [RequisitionsRepository](lib/data/requisitions_repository.dart) | Device-code claims, numbered requests, decisions and scans, assignments, receipts, cash reconciliation and physical deliveries. |
 | [SuppliersRepository](lib/data/suppliers_repository.dart) | Supplier and assignment directory reads, including walk-in supplier setup and consolidator and cashier lookups. |
 | [QualityRepository](lib/data/quality_repository.dart) | Inspection history, grading cutoffs and inspection saves. |
-| [ForecastingRepository](lib/data/forecasting_repository.dart) | Harvest observations, full server history, calculated baselines, manual predictions and stockpile alert reads. |
+| [ForecastingRepository](lib/data/forecasting_repository.dart) | Harvest observations, full server history, calculated baselines, manual predictions, demand planning and stockpile alerts. |
 | [AlertsRepository](lib/data/alerts_repository.dart) | Per-user inbox, read status, alert creation and due-fermentation checks. |
 | [ActivityLogService](lib/data/activity_log_service.dart) | Appends actor, target, description and timestamp to an operation's batch or transaction. |
 
@@ -184,7 +185,7 @@ Enum values are serialized as the strings below. `SettingKey` values are documen
 
 | Enum | Wire values |
 | --- | --- |
-| `UserRole` | `admin`, `procurement_officer` |
+| `UserRole` | `admin`, `manager`, `procurement_officer` |
 | `SettingKey` | `alert_coverage_threshold`, `forecast_horizon_months`, `grade_a_max_defect`, `grade_b_max_defect`, `grade_c_max_defect` |
 | `InventoryCategory` | `bean`, `tablea`, `packaging` |
 | `InventoryVariant` | `dried`, `fermented`, `fermented_tablea`, `regular_tablea`, `pouch`, `sticker` |
@@ -194,7 +195,7 @@ Enum values are serialized as the strings below. `SettingKey` values are documen
 | `DryingStatus` | `drying`, `done` |
 | `RequisitionTriggerType` | `low_stock_alert`, `urgent_request`, `lean_season_stockpile`, `weekly_schedule` |
 | `RequisitionStatus` | `draft`, `submitted`, `approved`, `denied`, `cancelled`, `purchased`, `reconciled` |
-| `ReviewDecision` | `approved`, `denied` |
+| `ReviewDecision` | `approved`, `returned_for_revision`, `cancelled`, `denied` (legacy) |
 | `AssignmentStatus` | `assigned`, `issued`, `reconciled` |
 | `SupplierGrade` | `A`, `B`, `C`, `D` |
 | `ForecastSource` | `calculated`, `manual` |
@@ -217,7 +218,7 @@ flutter test
 | [Auth and Firestore rule suites](test/rules/) | Requisition transitions, inventory writes, staff profile changes, alerts and activity access. | Run with the Firebase CLI, Node.js and Auth/Firestore emulators. Use a fresh emulator session per suite to isolate fixtures. See the example below. |
 | [Forecast rules](test/firestore/forecast_rules.test.cjs) | Forecast creation, recalculation and role restrictions on overrides. | Uses project `demo-cacao-forecast`. The suite requires `firebase` and `@firebase/rules-unit-testing` on Node's module path. |
 | [Example-data test](test/replace_demo_with_examples.test.mjs) | Replacement and preservation of example records in the Firestore emulator. | Run with `node --test test/replace_demo_with_examples.test.mjs` inside a fresh Firestore emulator session for `demo-cacao-req`. |
-| [Android integration tests](integration_test/) | SQLite batch numbering across restarts and a requisition workflow against Firebase emulators. | On an Android emulator, run either file with `flutter test integration_test/FILE_NAME.dart -d ANDROID_DEVICE_ID`. The requisition test also needs Auth and Firestore running for `demo-cacao-req`. |
+| [Android integration tests](integration_test/) | Offline numbering, requisition and dry purchasing flows, wet purchasing, receiving, and fermentation completion. | Run `flutter test integration_test -d ANDROID_DEVICE_ID` with Auth and Firestore emulators for `demo-cacao-req`. See the [Infinix PowerShell setup](docs/TEST_DATA.md#final-infinix-verification) for a physical device. |
 
 For example, this runs the requisition rules suite against isolated emulator data. Auth uses port 9099 and Firestore uses 8080. The Android requisition integration test reaches the host at `10.0.2.2` by default and accepts an `EMULATOR_HOST` Dart define. [Emulator configuration](firebase.json)
 
@@ -228,6 +229,6 @@ firebase emulators:exec --only auth,firestore --project demo-cacao-req "node --t
 ## Project guides and example data
 
 - **Firebase access and configuration.** Project access, Android configuration, staff sign-in prerequisites and rules deployment are documented in the [collaborator setup guide](FIREBASE_SETUP.md).
-- **Feature history and scenarios.** The feature audit records the implementation at the time of that review. Its test-data companion lists scenarios and expected results. Purchasing, receiving and onboarding have evolved since that snapshot. [Feature audit](docs/FEATURE_AUDIT.md) · [Test scenarios](docs/TEST_DATA.md)
+- **Feature history and scenarios.** The feature audit records the implementation and the latest local verification. Its test-data companion lists scenarios, expected results, and pending manual checks. [Feature audit](docs/FEATURE_AUDIT.md) · [Test scenarios](docs/TEST_DATA.md)
 - **Workflow notes.** The project includes guides for [stock movements](docs/manual-stock-movements.md), [scanning and reports](docs/inventory-scan-and-reports.md), [drying](docs/drying-runs.md), [supplier quality](docs/supplier-contacts-and-quality.md), [harvest forecasting](docs/harvest-history-and-forecast.md), [staff profiles](docs/staff-access-and-profile.md), [alerts](docs/alerts-inbox-and-preferences.md) and [activity history](docs/activity-history.md).
 - **Example-data maintenance.** One tool previews replacement of demo records and requires the preview digest to apply it. A separate reset tool replaces business records while preserving staff accounts and profiles. The Android cleanup script clears local Firestore cache, numbering and review drafts. These are maintenance operations on existing data, independent of app setup and testing. [Demo replacement](tool/replace_demo_with_examples.mjs) · [Business-data reset](tool/reset_with_examples.mjs) · [Android local cleanup](scripts/clear_example_local_data.ps1)

@@ -70,6 +70,24 @@ class SuppliersRepository {
     return snapshot.data();
   }
 
+  Future<void> setSellerApproval({
+    required Supplier supplier,
+    required bool approved,
+    required String note,
+    required String actorId,
+  }) {
+    final reason = note.trim();
+    if (supplier.id == walkInId || reason.isEmpty || reason.length > 500) {
+      throw ArgumentError('Select a supplier and give a reason of up to 500 characters.');
+    }
+    return suppliers.doc(supplier.id).update({
+      'isApproved': approved,
+      'approvedBy': actorId,
+      'approvedAt': FieldValue.serverTimestamp(),
+      'approvalNote': reason,
+    });
+  }
+
   Stream<List<Supplier>> watchSuppliers({int limit = 50}) => suppliers
       .orderBy('name')
       .limit(limit)

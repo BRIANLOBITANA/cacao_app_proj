@@ -16,6 +16,7 @@ class Requisition {
     this.assignmentIds,
     this.openAssignmentCount = 0,
     this.lastAssignmentId,
+    this.triggerSourceId,
     this.revision = 0,
   });
 
@@ -31,6 +32,7 @@ class Requisition {
   final List<String>? assignmentIds;
   final int openAssignmentCount;
   final String? lastAssignmentId;
+  final String? triggerSourceId;
   final int revision;
 
   factory Requisition.fromFirestore(
@@ -53,6 +55,7 @@ class Requisition {
       assignmentIds: (data['assignmentIds'] as List?)?.cast<String>(),
       openAssignmentCount: data['openAssignmentCount'] as int? ?? 0,
       lastAssignmentId: data['lastAssignmentId'] as String?,
+      triggerSourceId: data['triggerSourceId'] as String?,
       revision: data['revision'] as int? ?? 0,
     );
   }
@@ -69,6 +72,7 @@ class Requisition {
     if (assignmentIds != null) 'assignmentIds': assignmentIds,
     if (assignmentIds != null) 'openAssignmentCount': openAssignmentCount,
     if (lastAssignmentId != null) 'lastAssignmentId': lastAssignmentId,
+    if (triggerSourceId != null) 'triggerSourceId': triggerSourceId,
     if (revision != 0) 'revision': revision,
   };
 }

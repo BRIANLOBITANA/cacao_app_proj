@@ -15,9 +15,16 @@ import '../../../data/requisitions_repository.dart';
 import '../../../models/assignment_receipt.dart';
 import '../../../models/firestore_enums.dart';
 import '../../../models/inventory_item.dart';
+import '../../../models/purchase_evidence.dart';
+import '../../../models/supplier_notice.dart';
 import '../../../models/requisition_assignment.dart';
 import '../requisition_providers.dart';
 import '../requisition_values.dart';
+import 'pickup_inspections_panel.dart';
+import 'purchase_evidence_button.dart';
+import 'supplier_quotes_panel.dart';
+import 'supplier_notice_button.dart';
+import 'wet_pickup_inspections_panel.dart';
 
 class RequisitionAssignmentScreen extends ConsumerStatefulWidget {
   const RequisitionAssignmentScreen(this.id, this.assignmentId, {super.key});
@@ -93,6 +100,7 @@ class _AssignmentState extends ConsumerState<RequisitionAssignmentScreen> {
       final item = catalog
           .where((candidate) => candidate.id == line.itemId)
           .firstOrNull;
+      if (line.kind == 'dryBeans' || item?.isDriedBeans == true) continue;
       final wet = line.isWetBeans || item?.category == InventoryCategory.bean;
       if (!wet && item == null) continue;
       final weight = wet || item?.unit == InventoryUnit.g;
@@ -167,8 +175,11 @@ class _AssignmentState extends ConsumerState<RequisitionAssignmentScreen> {
   Future<void> addReceipt(
     RequisitionAssignment assignment,
     List<InventoryItem> items,
+    int? wetWeight,
   ) async {
     if (busy || !receiptForm.currentState!.validate()) return;
+    final actor = ref.read(staffProvider).value;
+    if (actor == null) return;
     final itemById = {for (final item in items) item.id: item};
     final lines = <AssignmentReceipt>[];
     for (final entry in entries) {
@@ -184,7 +195,9 @@ class _AssignmentState extends ConsumerState<RequisitionAssignmentScreen> {
           receiptNo: receiptNo.text.trim(),
           itemId: wet ? wetBeansItemId : item!.id,
           itemName: wet ? wetBeansName : item!.name,
-          quantity: wet || item?.unit == InventoryUnit.g
+          quantity: wet
+              ? wetWeight!
+              : item?.unit == InventoryUnit.g
               ? parseKgToGrams(entry.quantity.text)!
               : int.parse(entry.quantity.text.trim()),
           unitPrice: parseCentavos(entry.price.text)!,
@@ -202,6 +215,8 @@ class _AssignmentState extends ConsumerState<RequisitionAssignmentScreen> {
             assignment,
             receiptNo: receiptNo.text,
             lines: lines,
+            actor: actor,
+            pickupInspectionId: assignment.wetPickupInspectionId,
           );
     } catch (error) {
       appMessage('Receipt could not be saved: $error');
@@ -252,17 +267,26 @@ class _AssignmentState extends ConsumerState<RequisitionAssignmentScreen> {
       lines,
       returned,
     );
-    final message = difference == BigInt.zero
-        ? 'This settles cash. Record physical deliveries separately.'
-        : 'Difference: ${signedAmountPesos(difference)}. The cash does not balance. Record physical deliveries separately. Continue anyway?';
-    if (!await confirmAction(
-          context,
-          'Reconcile assignment?',
-          message,
-          'Reconcile',
-        ) ||
-        !mounted) {
-      return;
+    String? reason;
+    if (difference == BigInt.zero) {
+      if (!await confirmAction(
+            context,
+            'Reconcile assignment?',
+            'This settles cash. Record physical deliveries separately.',
+            'Reconcile',
+          ) ||
+          !mounted) {
+        return;
+      }
+    } else {
+      if (!actor.role.canReviewRequisitions) {
+        appMessage(
+          'Cash does not balance. Ask a manager or admin to review it.',
+        );
+        return;
+      }
+      reason = await _askForCashOverride(difference);
+      if (reason == null || !mounted) return;
     }
     queued(
       ref
@@ -273,8 +297,48 @@ class _AssignmentState extends ConsumerState<RequisitionAssignmentScreen> {
             actor,
             amountReturned: returned,
             reconciledByName: cashier.name,
+            overrideReason: reason,
           ),
       'Reconciliation',
+    );
+  }
+
+  Future<String?> _askForCashOverride(BigInt difference) {
+    final overrideForm = GlobalKey<FormState>();
+    var reason = '';
+    return showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Authorize cash difference'),
+        content: Form(
+          key: overrideForm,
+          child: TextFormField(
+            decoration: InputDecoration(
+              labelText: 'Reason',
+              helperText: 'Difference: ${signedAmountPesos(difference)}',
+            ),
+            maxLength: 500,
+            maxLines: 3,
+            onChanged: (value) => reason = value.trim(),
+            validator: (_) =>
+                reason.isEmpty ? 'Enter the override reason.' : null,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () {
+              if (overrideForm.currentState?.validate() == true) {
+                Navigator.pop(context, reason);
+              }
+            },
+            child: const Text('Authorize and reconcile'),
+          ),
+        ],
+      ),
     );
   }
 
@@ -311,6 +375,37 @@ class _AssignmentState extends ConsumerState<RequisitionAssignmentScreen> {
                 final canReceipt =
                     a.status == AssignmentStatus.issued &&
                     header?.status != RequisitionStatus.reconciled;
+                final wetLine = requested?.lines
+                    .where(
+                      (line) =>
+                          line.isWetBeans && line.itemId == wetBeansItemId,
+                    )
+                    .firstOrNull;
+                final wetReceipts =
+                    receipts.value
+                        ?.where(
+                          (receipt) =>
+                              receipt.isWetBeans &&
+                              receipt.itemId == wetBeansItemId,
+                        )
+                        .toList() ??
+                    const <AssignmentReceipt>[];
+                final wetInspectionId = a.wetPickupInspectionId;
+                final wetPickup = wetInspectionId == null
+                    ? null
+                    : ref
+                          .watch(pickupInspectionsProvider(key))
+                          .value
+                          ?.where(
+                            (inspection) => inspection.id == wetInspectionId,
+                          )
+                          .firstOrNull
+                          ?.wetPickup;
+                final wetWeight =
+                    wetPickup?.receiptId == null &&
+                        a.receiptIds?.isEmpty == true
+                    ? wetPickup?.weights.extractedBeanWeightG
+                    : null;
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -329,18 +424,63 @@ class _AssignmentState extends ConsumerState<RequisitionAssignmentScreen> {
                       ],
                     ),
                     AppSpacing.gap,
+                    if (a.isDryPurchase)
+                      SupplierQuotesPanel(
+                        requisitionId: widget.id,
+                        assignment: a,
+                        requestedQuantityG: requested?.lines
+                            .where((line) => line.id == a.dryLineId)
+                            .firstOrNull
+                            ?.quantityRequested,
+                      ),
+                    if (a.isDryPurchase && a.agreedQuoteId != null) ...[
+                      PickupInspectionsPanel(
+                        requisitionId: widget.id,
+                        assignment: a,
+                      ),
+                      DryQuoteReceiptForm(
+                        requisitionId: widget.id,
+                        assignment: a,
+                        canRecord: canReceipt,
+                      ),
+                      AppSpacing.gap,
+                    ],
+                    if (!a.isDryPurchase &&
+                        (a.wetPickupInspectionId != null ||
+                            wetLine != null ||
+                            wetReceipts.isNotEmpty))
+                      WetPickupInspectionsPanel(
+                        requisitionId: widget.id,
+                        assignment: a,
+                        wetLineId: wetLine?.id,
+                        wetReceipts: wetReceipts,
+                        canRecord:
+                            header?.status == RequisitionStatus.approved ||
+                            header?.status == RequisitionStatus.purchased,
+                      ),
                     Text(switch (a.status) {
                       AssignmentStatus.assigned =>
-                        'Next: record the cash advance for this buyer.',
+                        a.isDryPurchase && a.agreedQuoteId == null
+                            ? 'Next: agree a quote before issuing cash.'
+                            : a.isDryPurchase && supplier?.isApproved == false
+                            ? 'Seller approval is required before issuing cash.'
+                            : 'Next: record the cash advance for this buyer.',
                       AssignmentStatus.issued =>
-                        header?.status == RequisitionStatus.purchased
+                        a.closedWithoutDryPurchase
+                            ? 'Return the cash advance at reconciliation.'
+                            : a.isDryPurchase && a.receiptIds?.isEmpty == true
+                            ? 'Complete pickup inspection and record the dried-bean payment.'
+                            : header?.status == RequisitionStatus.purchased
                             ? 'Next: check delivery in Receiving, then settle the cash below.'
                             : 'Next: record the purchase receipt. Deliveries are entered in Receiving.',
                       AssignmentStatus.reconciled =>
                         'This assignment is settled.',
                     }),
                     AppSpacing.gap,
-                    if (a.status == AssignmentStatus.assigned) ...[
+                    if (a.status == AssignmentStatus.assigned &&
+                        (!a.isDryPurchase ||
+                            (a.agreedQuoteId != null &&
+                                supplier?.isApproved == true))) ...[
                       Text(
                         'Record cash advance',
                         style: Theme.of(context).textTheme.titleMedium,
@@ -437,6 +577,46 @@ class _AssignmentState extends ConsumerState<RequisitionAssignmentScreen> {
                         Text(
                           'Acknowledgment receipt: ${a.acknowledgmentReceiptNo}',
                         ),
+                      if (a.amountIssued != null)
+                        PurchaseEvidenceButton(
+                          requisitionId: widget.id,
+                          assignment: a,
+                          kind: PurchaseEvidenceKind.cashRelease,
+                        ),
+                      if (a.acknowledgmentReceiptNo != null &&
+                          supplier?.isRegular == true)
+                        PurchaseEvidenceButton(
+                          requisitionId: widget.id,
+                          assignment: a,
+                          kind: PurchaseEvidenceKind.supplierAcknowledgment,
+                        ),
+                      if (a.amountIssued != null && supplier?.isRegular == true)
+                        SupplierNoticeButton(
+                          requisitionId: widget.id,
+                          assignment: a,
+                          kind: SupplierNoticeKind.cashAdvance,
+                          phone: supplier?.phone,
+                          message:
+                              '${a.consolidatorName} has a cash advance for purchase ${widget.id} from ${a.supplierName}.',
+                        ),
+                      if (wetPickup?.weights case final weights?)
+                        SupplierNoticeButton(
+                          requisitionId: widget.id,
+                          assignment: a,
+                          kind: SupplierNoticeKind.wetPickupCopy,
+                          phone: supplier?.phone,
+                          message:
+                              'Wet pickup ${widget.id}. Initially good pods ${formatKg(weights.goodPodWeightG)} kg. '
+                              'Initially defective pods ${formatKg(weights.defectivePodWeightG)} kg. '
+                              'Hidden defects ${formatKg(weights.hiddenDefectWeightG)} kg. '
+                              'Extracted beans ${formatKg(weights.extractedBeanWeightG)} kg.',
+                        ),
+                      if (a.wetPickupInspectionId != null)
+                        PurchaseEvidenceButton(
+                          requisitionId: widget.id,
+                          assignment: a,
+                          kind: PurchaseEvidenceKind.wetSupplierConfirmation,
+                        ),
                       if (a.issuedAt != null)
                         Text('Issued: ${dateLabel(a.issuedAt!.toDate())}'),
                       AppSpacing.gap,
@@ -462,7 +642,11 @@ class _AssignmentState extends ConsumerState<RequisitionAssignmentScreen> {
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           if (lines.isEmpty)
-                            const AppAsyncState('No receipt lines yet.'),
+                            AppAsyncState(
+                              a.closedWithoutDryPurchase
+                                  ? 'No purchase recorded. Return the cash advance at reconciliation.'
+                                  : 'No receipt lines yet.',
+                            ),
                           for (final line in lines) ...[
                             AppListRow(
                               title: line.itemName,
@@ -473,6 +657,12 @@ class _AssignmentState extends ConsumerState<RequisitionAssignmentScreen> {
                               requisitionId: widget.id,
                               assignmentId: a.id,
                               receipt: line,
+                            ),
+                            PurchaseEvidenceButton(
+                              requisitionId: widget.id,
+                              assignment: a,
+                              kind: PurchaseEvidenceKind.receipt,
+                              receiptId: line.id,
                             ),
                             AppSpacing.smallGap,
                           ],
@@ -485,15 +675,18 @@ class _AssignmentState extends ConsumerState<RequisitionAssignmentScreen> {
                               'Cash returned: ${pesos(a.amountReturned ?? 0)} by ${a.reconciledByName ?? 'Unknown'}',
                             ),
                             Text(
-                              'Difference: ${signedAmountPesos(cashDifference(a.amountIssued ?? 0, lines, a.amountReturned ?? 0))}',
+                              'Difference: ${signedAmountPesos(a.cashDifferenceCentavos == null ? cashDifference(a.amountIssued ?? 0, lines, a.amountReturned ?? 0) : BigInt.from(a.cashDifferenceCentavos!))}',
                             ),
+                            if (a.cashOverrideReason case final reason?)
+                              Text('Override by ${a.cashOverrideBy}: $reason'),
                             if (a.reconciledAt != null)
                               Text(
                                 'Settled: ${dateLabel(a.reconciledAt!.toDate())}',
                               ),
                           ] else if (header?.status ==
                                   RequisitionStatus.purchased &&
-                              lines.isNotEmpty) ...[
+                              (lines.isNotEmpty ||
+                                  a.closedWithoutDryPurchase)) ...[
                             Text(
                               'Reconcile',
                               style: Theme.of(context).textTheme.titleMedium,
@@ -599,7 +792,7 @@ class _AssignmentState extends ConsumerState<RequisitionAssignmentScreen> {
                         ],
                       ),
                     ),
-                    if (canReceipt) ...[
+                    if (canReceipt && !a.isDryPurchase) ...[
                       AppSpacing.gap,
                       Text(
                         'Record purchase receipt',
@@ -694,9 +887,38 @@ class _AssignmentState extends ConsumerState<RequisitionAssignmentScreen> {
                                         : null,
                                   ),
                                   AppSpacing.smallGap,
-                                  AppFormField(
-                                    label:
-                                        entries[i].itemId == wetBeansItemId ||
+                                  if (entries[i].itemId == wetBeansItemId)
+                                    Text(
+                                      wetWeight == null
+                                          ? 'Wet-bean payment requires pickup QA and an open first receipt.'
+                                          : 'Payable extracted beans ${formatKg(wetWeight)} kg',
+                                    )
+                                  else
+                                    AppFormField(
+                                      label:
+                                          entries[i].itemId == wetBeansItemId ||
+                                              data.items
+                                                      .where(
+                                                        (item) =>
+                                                            item.id ==
+                                                            entries[i].itemId,
+                                                      )
+                                                      .firstOrNull
+                                                      ?.unit ==
+                                                  InventoryUnit.g
+                                          ? 'Purchased weight (kg)'
+                                          : 'Purchased quantity (pieces)',
+                                      requiredField: true,
+                                      controller: entries[i].quantity,
+                                      keyboardType:
+                                          const TextInputType.numberWithOptions(
+                                            decimal: true,
+                                          ),
+                                      onChanged: (_) => setState(() {}),
+                                      validator: (v) {
+                                        final weight =
+                                            entries[i].itemId ==
+                                                wetBeansItemId ||
                                             data.items
                                                     .where(
                                                       (item) =>
@@ -705,46 +927,27 @@ class _AssignmentState extends ConsumerState<RequisitionAssignmentScreen> {
                                                     )
                                                     .firstOrNull
                                                     ?.unit ==
-                                                InventoryUnit.g
-                                        ? 'Purchased weight (kg)'
-                                        : 'Purchased quantity (pieces)',
-                                    requiredField: true,
-                                    controller: entries[i].quantity,
-                                    keyboardType:
-                                        const TextInputType.numberWithOptions(
-                                          decimal: true,
-                                        ),
-                                    onChanged: (_) => setState(() {}),
-                                    validator: (v) {
-                                      final weight =
-                                          entries[i].itemId == wetBeansItemId ||
-                                          data.items
-                                                  .where(
-                                                    (item) =>
-                                                        item.id ==
-                                                        entries[i].itemId,
-                                                  )
-                                                  .firstOrNull
-                                                  ?.unit ==
-                                              InventoryUnit.g;
-                                      return (weight
-                                                      ? parseKgToGrams(v)
-                                                      : int.tryParse(
-                                                              (v ?? '').trim(),
-                                                            ) ??
-                                                            0) ==
-                                                  null ||
-                                              (weight
-                                                      ? parseKgToGrams(v) ?? 0
-                                                      : int.tryParse(
-                                                              (v ?? '').trim(),
-                                                            ) ??
-                                                            0) <=
-                                                  0
-                                          ? 'Enter a positive ${weight ? 'weight in kg' : 'whole quantity'}.'
-                                          : null;
-                                    },
-                                  ),
+                                                InventoryUnit.g;
+                                        return (weight
+                                                        ? parseKgToGrams(v)
+                                                        : int.tryParse(
+                                                                (v ?? '')
+                                                                    .trim(),
+                                                              ) ??
+                                                              0) ==
+                                                    null ||
+                                                (weight
+                                                        ? parseKgToGrams(v) ?? 0
+                                                        : int.tryParse(
+                                                                (v ?? '')
+                                                                    .trim(),
+                                                              ) ??
+                                                              0) <=
+                                                    0
+                                            ? 'Enter a positive ${weight ? 'weight in kg' : 'whole quantity'}.'
+                                            : null;
+                                      },
+                                    ),
                                   AppSpacing.smallGap,
                                   AppFormField(
                                     label:
@@ -787,7 +990,10 @@ class _AssignmentState extends ConsumerState<RequisitionAssignmentScreen> {
                                             entries[i].itemId ==
                                                 wetBeansItemId ||
                                             item?.unit == InventoryUnit.g;
-                                        final quantity = weight
+                                        final quantity =
+                                            entries[i].itemId == wetBeansItemId
+                                            ? wetWeight
+                                            : weight
                                             ? parseKgToGrams(
                                                 entries[i].quantity.text,
                                               )
@@ -822,20 +1028,38 @@ class _AssignmentState extends ConsumerState<RequisitionAssignmentScreen> {
                                   'New receipt total: ${amountPesos(entries.fold(BigInt.zero, (sum, entry) {
                                     final item = data.items.where((candidate) => candidate.id == entry.itemId).firstOrNull;
                                     final weight = entry.itemId == wetBeansItemId || item?.unit == InventoryUnit.g;
-                                    final quantity = weight ? parseKgToGrams(entry.quantity.text) : int.tryParse(entry.quantity.text);
+                                    final quantity = entry.itemId == wetBeansItemId
+                                        ? wetWeight
+                                        : weight
+                                        ? parseKgToGrams(entry.quantity.text)
+                                        : int.tryParse(entry.quantity.text);
                                     final price = parseCentavos(entry.price.text);
                                     return quantity == null || quantity <= 0 || price == null ? sum : sum + pricedAmount(quantity, price, weight ? 'kg' : 'pcs');
                                   }))}',
                                 ),
                                 TextButton.icon(
-                                  onPressed: () => setState(
-                                    () => entries.add(_ReceiptEntry()),
-                                  ),
+                                  onPressed:
+                                      entries.length >= maxReceiptLinesPerSave
+                                      ? null
+                                      : () => setState(
+                                          () => entries.add(_ReceiptEntry()),
+                                        ),
                                   icon: const Icon(Icons.add),
                                   label: const Text('Add line'),
                                 ),
                                 ElevatedButton(
-                                  onPressed: () => addReceipt(a, data.items),
+                                  onPressed:
+                                      entries.any(
+                                            (entry) =>
+                                                entry.itemId == wetBeansItemId,
+                                          ) &&
+                                          wetWeight == null
+                                      ? null
+                                      : () => addReceipt(
+                                          a,
+                                          data.items,
+                                          wetWeight,
+                                        ),
                                   child: const Text('Record receipt'),
                                 ),
                               ],

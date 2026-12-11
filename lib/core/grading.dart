@@ -75,6 +75,19 @@ SupplierGrade? supplierGrade(
   return gradeForRate(defective / total, cutoffs);
 }
 
+/// Floor the pooled rate to basis points. Grade cutoffs still use the exact ratio.
+int defectRateBps(int defectiveWeightG, int totalWeightG) {
+  if (totalWeightG <= 0 ||
+      defectiveWeightG < 0 ||
+      defectiveWeightG > totalWeightG) {
+    throw ArgumentError('Defect weight must be between zero and the total.');
+  }
+  return (BigInt.from(defectiveWeightG) *
+          BigInt.from(10000) ~/
+          BigInt.from(totalWeightG))
+      .toInt();
+}
+
 /// The newest [count] samples by `inspectedAt`, newest first.
 List<InspectionSample> latestSamples(
   Iterable<InspectionSample> samples, {

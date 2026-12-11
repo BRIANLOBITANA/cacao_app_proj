@@ -10,6 +10,8 @@ class AssignmentReceipt {
     required this.unitPrice,
     this.pricingUnit,
     this.kind,
+    this.quoteId,
+    this.pickupInspectionId,
     this.receivedQuantity = 0,
     this.deliveryClosed = false,
     this.deliveryCloseNote,
@@ -26,6 +28,10 @@ class AssignmentReceipt {
   final int unitPrice;
   final String? pricingUnit;
   final String? kind;
+  final String? quoteId;
+
+  /// Latest inspection in the linked chain used to price a dried-bean receipt.
+  final String? pickupInspectionId;
   bool get isWetBeans => kind == 'wetBeans';
   final int receivedQuantity;
   final bool deliveryClosed;
@@ -46,6 +52,8 @@ class AssignmentReceipt {
     unitPrice: unitPrice,
     pricingUnit: pricingUnit,
     kind: kind,
+    quoteId: quoteId,
+    pickupInspectionId: pickupInspectionId,
     receivedQuantity: value,
     deliveryClosed: deliveryClosed,
     deliveryCloseNote: deliveryCloseNote,
@@ -68,6 +76,8 @@ class AssignmentReceipt {
       unitPrice: data['unitPrice'] as int,
       pricingUnit: data['pricingUnit'] as String?,
       kind: data['kind'] as String?,
+      quoteId: data['quoteId'] as String?,
+      pickupInspectionId: data['pickupInspectionId'] as String?,
       receivedQuantity: data['receivedQuantity'] as int? ?? 0,
       deliveryClosed: data['deliveryClosed'] as bool? ?? false,
       deliveryCloseNote: data['deliveryCloseNote'] as String?,
@@ -85,6 +95,8 @@ class AssignmentReceipt {
     'unitPrice': unitPrice,
     if (pricingUnit != null) 'pricingUnit': pricingUnit,
     if (kind != null) 'kind': kind,
+    if (quoteId != null) 'quoteId': quoteId,
+    if (pickupInspectionId != null) 'pickupInspectionId': pickupInspectionId,
     if (receivedQuantity != 0) 'receivedQuantity': receivedQuantity,
     if (deliveryClosed) 'deliveryClosed': true,
     if (deliveryCloseNote != null) 'deliveryCloseNote': deliveryCloseNote,

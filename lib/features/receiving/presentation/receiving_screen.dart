@@ -9,9 +9,15 @@ import '../../../core/weights.dart';
 import '../../../core/widgets/app_async_state.dart';
 import '../../../core/widgets/app_feedback.dart';
 import '../../../data/requisitions_repository.dart';
+import '../../../models/firestore_enums.dart';
+import '../../../models/purchase_receiving.dart';
 import '../../requisitions/requisition_providers.dart';
 import '../../requisitions/requisition_values.dart';
 import '../../inventory/inventory_providers.dart';
+
+final _receivingItemProvider = FutureProvider.autoDispose.family(
+  (ref, String id) => ref.watch(inventoryProvider).getInventoryItem(id),
+);
 
 class ReceivingScreen extends ConsumerWidget {
   const ReceivingScreen({super.key});
@@ -21,7 +27,21 @@ class ReceivingScreen extends ConsumerWidget {
     final staff = ref.watch(staffProvider).value;
     final queue = ref.watch(receivingQueueProvider);
     return Scaffold(
-      appBar: AppBar(title: const Text('Receiving')),
+      appBar: AppBar(
+        title: const Text('Receiving'),
+        actions: [
+          if (staff != null)
+            IconButton(
+              icon: const Icon(Icons.assignment_late_outlined),
+              tooltip: 'Open delivery discrepancies',
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => const _DiscrepancyScreen(),
+                ),
+              ),
+            ),
+        ],
+      ),
       body: staff == null
           ? const AppAsyncState('Staff access is required for receiving.')
           : queue.when(
@@ -89,6 +109,9 @@ class _ReceivingDetailState extends ConsumerState<ReceivingDetailScreen> {
   final _quantity = TextEditingController();
   final _note = TextEditingController();
   final _box = TextEditingController();
+  final _rack = TextEditingController();
+  String? _receivingId;
+  String? _batchCode;
   int _days = 6;
   String? _batchId;
   int _queuedQuantity = 0;
@@ -99,25 +122,28 @@ class _ReceivingDetailState extends ConsumerState<ReceivingDetailScreen> {
     _quantity.dispose();
     _note.dispose();
     _box.dispose();
+    _rack.dispose();
     super.dispose();
   }
 
-  Future<void> _receive() async {
+  Future<void> _receive({required bool isDry}) async {
     if (_submitting || _form.currentState?.validate() != true) return;
     final actor = ref.read(staffProvider).value;
     if (actor == null) return;
     setState(() => _submitting = true);
     final entry = widget.entry;
-    final amount = entry.receipt.pricingUnit == 'kg'
+    final amount = isDry || entry.receipt.pricingUnit == 'kg'
         ? parseKgToGrams(_quantity.text)!
         : int.parse(_quantity.text.trim());
     final repo = ref.read(requisitionsProvider);
-    final startedAt = DateTime.now();
+    final inventory = ref.read(inventoryProvider);
     final notifications = ref.read(fermentationNotificationsProvider);
     String? code;
     try {
       code = entry.receipt.isWetBeans
-          ? await ref.read(batchCodesProvider).next(startedAt: startedAt)
+          ? _batchCode ??= await ref
+                .read(batchCodesProvider)
+                .next(startedAt: DateTime.now())
           : null;
     } catch (error) {
       appMessage('Could not prepare a fermentation batch: $error');
@@ -129,7 +155,7 @@ class _ReceivingDetailState extends ConsumerState<ReceivingDetailScreen> {
       header: entry.header,
       assignment: entry.assignment,
       receipt: entry.receipt,
-      receivingId: repo.newReceivingId(),
+      receivingId: _receivingId ??= repo.newReceivingId(),
       quantity: amount,
       note: _note.text,
       actor: actor,
@@ -137,18 +163,21 @@ class _ReceivingDetailState extends ConsumerState<ReceivingDetailScreen> {
       boxNumber: entry.receipt.isWetBeans ? _box.text : null,
       durationHours: entry.receipt.isWetBeans ? _days * 24 : null,
       batchCode: code,
+      storageLocation: isDry ? _rack.text : null,
     );
     setState(() => _queuedQuantity += amount);
     appMessage('Delivery queued.');
     unawaited(
       operation
           .then((batchId) async {
-            if (batchId != null && code != null) {
+            if (batchId != null) {
               try {
+                final batch = await inventory.getFermentationBatch(batchId);
+                if (batch == null) throw StateError('Batch could not be read.');
                 await notifications.schedule(
                   batchId,
-                  code,
-                  startedAt.add(Duration(days: _days)),
+                  batch.displayCode,
+                  batch.endsAt.toDate(),
                 );
               } catch (error) {
                 appMessage(
@@ -185,7 +214,7 @@ class _ReceivingDetailState extends ConsumerState<ReceivingDetailScreen> {
     try {
       await ref
           .read(requisitionsProvider)
-          .closeWetDelivery(
+          .closeBeanDelivery(
             header: widget.entry.header,
             assignment: widget.entry.assignment,
             receipt: widget.entry.receipt,
@@ -213,6 +242,16 @@ class _ReceivingDetailState extends ConsumerState<ReceivingDetailScreen> {
     );
     final path =
         'requisitions/${entry.header.id}/assignments/${entry.assignment.id}/receipts/${receipt.id}';
+    final catalog = receipt.isWetBeans
+        ? null
+        : ref.watch(_receivingItemProvider(receipt.itemId));
+    final item = catalog?.value;
+    final isDry =
+        item?.category == InventoryCategory.bean &&
+        item?.variant == InventoryVariant.dried &&
+        item?.unit == InventoryUnit.g;
+    final isBean = receipt.isWetBeans || isDry;
+    final usesKg = isBean || receipt.pricingUnit == 'kg';
     final deliveries = ref.watch(receivingsProvider(key));
     final movements = ref.watch(receiptMovementsProvider(path));
     return Scaffold(
@@ -229,7 +268,14 @@ class _ReceivingDetailState extends ConsumerState<ReceivingDetailScreen> {
           if (receipt.deliveryClosed && receipt.deliveryCloseNote != null)
             Text('Short delivery closed: ${receipt.deliveryCloseNote}'),
           AppSpacing.gap,
-          if (!receipt.isFullyReceived && !_submitting)
+          if (catalog?.isLoading == true)
+            const Text('Checking the inventory item…'),
+          if (catalog?.hasError == true ||
+              (catalog?.hasValue == true && item == null))
+            const Text('The inventory item could not be loaded.'),
+          if (!receipt.isFullyReceived &&
+              !_submitting &&
+              (receipt.isWetBeans || item != null))
             Form(
               key: _form,
               child: Column(
@@ -238,20 +284,22 @@ class _ReceivingDetailState extends ConsumerState<ReceivingDetailScreen> {
                   TextFormField(
                     controller: _quantity,
                     keyboardType: TextInputType.numberWithOptions(
-                      decimal: receipt.pricingUnit == 'kg',
+                      decimal: usesKg,
                     ),
                     decoration: InputDecoration(
                       labelText: receipt.isWetBeans
                           ? 'Delivered wet weight (kg)'
+                          : isDry
+                          ? 'Delivered dry weight (kg)'
                           : 'Accepted quantity',
                     ),
                     validator: (value) {
-                      final amount = receipt.pricingUnit == 'kg'
+                      final amount = usesKg
                           ? parseKgToGrams(value)
                           : int.tryParse(value ?? '');
                       return amount == null ||
                               amount <= 0 ||
-                              (!receipt.isWetBeans && amount > remaining)
+                              (!isBean && amount > remaining)
                           ? 'Enter a positive quantity within the remaining amount.'
                           : null;
                     },
@@ -286,7 +334,18 @@ class _ReceivingDetailState extends ConsumerState<ReceivingDetailScreen> {
                     Text(
                       'Expected finish: ${DateTime.now().add(Duration(days: _days)).toLocal().toString().substring(0, 16)}',
                     ),
-                  ] else
+                  ] else if (isDry)
+                    TextFormField(
+                      controller: _rack,
+                      maxLength: 120,
+                      decoration: const InputDecoration(
+                        labelText: 'Storage rack',
+                      ),
+                      validator: (value) => (value ?? '').trim().isEmpty
+                          ? 'Enter a storage rack.'
+                          : null,
+                    )
+                  else if (item?.category == InventoryCategory.bean)
                     StreamBuilder(
                       stream: ref.read(inventoryProvider).watchActiveBatches(),
                       builder: (context, snapshot) {
@@ -320,12 +379,10 @@ class _ReceivingDetailState extends ConsumerState<ReceivingDetailScreen> {
                         _submitting ||
                             (receipt.isWetBeans && _box.text.trim().isEmpty)
                         ? null
-                        : _receive,
+                        : () => _receive(isDry: isDry),
                     child: const Text('Receive delivery'),
                   ),
-                  if (receipt.isWetBeans &&
-                      receipt.receivedQuantity > 0 &&
-                      remaining > 0)
+                  if (isBean && receipt.receivedQuantity > 0 && remaining > 0)
                     TextButton(
                       onPressed: _submitting ? null : _closeShortDelivery,
                       child: const Text('Close short delivery'),
@@ -347,8 +404,22 @@ class _ReceivingDetailState extends ConsumerState<ReceivingDetailScreen> {
                 if (events.isEmpty)
                   const Text('No individual deliveries recorded.'),
                 for (final event in events)
-                  Text(
-                    '${quantityLabel(event.quantity, receipt.pricingUnit)} · ${event.receivedAt.toDate().toLocal()} · ${event.recordedBy}${event.note.isEmpty ? '' : ' · ${event.note}'}${event.fermentationBatchId == null ? '' : ' · Fermentation ${event.fermentationBatchId}'}',
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(
+                      '${quantityLabel(event.quantity, event.beanType == null ? receipt.pricingUnit : 'kg')} · ${event.receivedAt.toDate().toLocal()}',
+                    ),
+                    subtitle: Text(
+                      [
+                        if (event.note.isNotEmpty) event.note,
+                        if (event.varianceG != null) _varianceLabel(event),
+                        if (event.discrepancyStatus == 'resolved') 'Resolved',
+                        if (event.storageLocation != null)
+                          'Rack ${event.storageLocation}',
+                        if (event.fermentationBatchId != null)
+                          'Fermentation ${event.fermentationBatchId}',
+                      ].join(' · '),
+                    ),
                   ),
               ],
             ),
@@ -376,4 +447,132 @@ class _ReceivingDetailState extends ConsumerState<ReceivingDetailScreen> {
       ),
     );
   }
+}
+
+String _varianceLabel(PurchaseReceiving event) => switch (event.varianceType) {
+  'shortage' => '${formatKg(event.varianceG!.abs())} kg shortage',
+  'excess' => '${formatKg(event.varianceG!)} kg excess',
+  _ => 'Weights match',
+};
+
+class _DiscrepancyScreen extends ConsumerStatefulWidget {
+  const _DiscrepancyScreen();
+
+  @override
+  ConsumerState<_DiscrepancyScreen> createState() => _DiscrepancyScreenState();
+}
+
+class _DiscrepancyScreenState extends ConsumerState<_DiscrepancyScreen> {
+  late final _stream = ref
+      .read(requisitionsProvider)
+      .watchOpenReceivingDiscrepancies();
+  final _saving = <String>{};
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Delivery discrepancies')),
+    body: StreamBuilder(
+      stream: _stream,
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return AppAsyncState(
+            'Could not load discrepancies. ${snapshot.error}',
+          );
+        }
+        final docs = snapshot.data?.docs;
+        if (docs == null) {
+          return const AppAsyncState('Loading discrepancies…', loading: true);
+        }
+        if (docs.isEmpty) {
+          return const AppAsyncState('No open delivery discrepancies.');
+        }
+        return ListView.builder(
+          itemCount: docs.length,
+          itemBuilder: (context, index) {
+            final doc = docs[index];
+            final event = PurchaseReceiving.fromFirestore(doc);
+            final reference = doc.reference.parent.parent?.id ?? doc.id;
+            return ListTile(
+              title: Text(_varianceLabel(event)),
+              subtitle: Text(
+                [
+                  'Receipt $reference',
+                  if (event.storageLocation != null)
+                    'Rack ${event.storageLocation}',
+                  if (event.note.isNotEmpty) event.note,
+                ].join(' · '),
+              ),
+              trailing: TextButton(
+                onPressed: _saving.contains(doc.reference.path)
+                    ? null
+                    : () async {
+                        final actor = ref.read(staffProvider).value;
+                        if (actor == null) return;
+                        setState(() => _saving.add(doc.reference.path));
+                        try {
+                          await ref
+                              .read(requisitionsProvider)
+                              .resolveReceivingDiscrepancy(
+                                receiving: doc.reference,
+                                actor: actor,
+                              );
+                        } catch (error) {
+                          appMessage('Could not resolve discrepancy: $error');
+                        } finally {
+                          if (mounted) {
+                            setState(() => _saving.remove(doc.reference.path));
+                          }
+                        }
+                      },
+                child: const Text('Resolve'),
+              ),
+            );
+          },
+        );
+      },
+    ),
+  );
+}
+
+class DryStorageScreen extends ConsumerStatefulWidget {
+  const DryStorageScreen({super.key});
+
+  @override
+  ConsumerState<DryStorageScreen> createState() => _DryStorageScreenState();
+}
+
+class _DryStorageScreenState extends ConsumerState<DryStorageScreen> {
+  late final _lots = ref.read(inventoryProvider).watchDryStorage();
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Dried bean storage')),
+    body: StreamBuilder(
+      stream: _lots,
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return AppAsyncState('Could not load storage. ${snapshot.error}');
+        }
+        final docs = snapshot.data?.docs;
+        if (docs == null) {
+          return const AppAsyncState('Loading storage…', loading: true);
+        }
+        if (docs.isEmpty) {
+          return const AppAsyncState('No dried bean lots recorded.');
+        }
+        return ListView(
+          children: [
+            for (final doc in docs)
+              ListTile(
+                title: Text('Rack ${doc.data()['storageLocation']}'),
+                subtitle: Text(
+                  '${doc.data()['supplierName']} · ${formatKg(doc.data()['weightG'] as int)} kg received\n'
+                  '${doc.data()['batchCode']}',
+                ),
+              ),
+          ],
+        );
+      },
+    ),
+  );
 }

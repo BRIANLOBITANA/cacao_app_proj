@@ -9,7 +9,8 @@ import 'theme/app_colors.dart';
   final normalizedEntity = entityType.toLowerCase();
   final normalizedAction = action.toLowerCase();
 
-  if (normalizedEntity == 'requisition') {
+  if (normalizedEntity == 'requisition' ||
+      normalizedEntity == 'requisitionassignment') {
     return switch (normalizedAction) {
       'approve' => (
         icon: Icons.check_circle_outline_rounded,
@@ -26,7 +27,7 @@ import 'theme/app_colors.dart';
         color: AppColors.warning,
         categoryLabel: 'Requisition',
       ),
-      'reconcile' || 'purchase' => (
+      'reconcile' || 'purchase' || 'issue_cash' || 'record_receipts' => (
         icon: Icons.receipt_long_outlined,
         color: AppColors.accentDark,
         categoryLabel: 'Requisition',

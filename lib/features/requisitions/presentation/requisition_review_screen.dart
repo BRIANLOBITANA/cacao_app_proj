@@ -193,9 +193,12 @@ class _ReviewState extends ConsumerState<RequisitionReviewScreen> {
 
   @override
   Widget build(BuildContext context) {
-    if (ref.watch(staffProvider).value?.uid != uid) {
+    final actor = ref.watch(staffProvider).value;
+    if (actor == null ||
+        actor.uid != uid ||
+        !actor.role.canReviewRequisitions) {
       return const Scaffold(
-        body: AppAsyncState('A staff session is required.'),
+        body: AppAsyncState('Only a manager or admin can review requisitions.'),
       );
     }
     final local = MaterialLocalizations.of(context);
@@ -225,21 +228,22 @@ class _ReviewState extends ConsumerState<RequisitionReviewScreen> {
                     AppSpacing.gap,
                     DropdownButtonFormField<ReviewDecision>(
                       key: ValueKey(decision),
-                      initialValue: decision,
+                      initialValue:
+                          decision == ReviewDecision.denied ||
+                              (decision == ReviewDecision.approved &&
+                                  actor.uid == widget.header.preparedBy)
+                          ? null
+                          : decision,
                       isExpanded: true,
                       decoration: const InputDecoration(
                         labelText: 'Decision *',
                       ),
                       items: [
                         for (final d in ReviewDecision.values)
-                          DropdownMenuItem(
-                            value: d,
-                            child: Text(
-                              d == ReviewDecision.approved
-                                  ? 'Approved'
-                                  : 'Denied',
-                            ),
-                          ),
+                          if (d != ReviewDecision.denied &&
+                              (d != ReviewDecision.approved ||
+                                  actor.uid != widget.header.preparedBy))
+                            DropdownMenuItem(value: d, child: Text(d.label)),
                       ],
                       onChanged: (d) => setState(() {
                         decision = d;
@@ -269,6 +273,11 @@ class _ReviewState extends ConsumerState<RequisitionReviewScreen> {
                       label: 'Remarks',
                       controller: remarks,
                       maxLines: 3,
+                      validator: (value) =>
+                          decision != ReviewDecision.approved &&
+                              (value ?? '').trim().isEmpty
+                          ? 'Enter a reason.'
+                          : null,
                     ),
                     AppSpacing.gap,
                     Text(

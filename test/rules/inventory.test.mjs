@@ -79,6 +79,10 @@ test('batch codes and demo marker are accepted; malformed labels and workflow wr
     ...valid, batchCode: 'FB-wrong',
   })]);
   assert.equal(malformed.status, 403);
+  const fakeLegacy = await commit(idToken, [write(`fermentationBatches/${randomUUID()}`, {
+    ...valid, legacyReceiving: true,
+  })]);
+  assert.equal(fakeLegacy.status, 403);
   const forbidden = await commit(idToken, [write(`stockCounts/${randomUUID()}`, {
     itemId: 'beans', userId: localId, countedAt: stamp,
     systemQuantity: 5, countedQuantity: 4, difference: -1,
@@ -86,43 +90,58 @@ test('batch codes and demo marker are accepted; malformed labels and workflow wr
   assert.equal(forbidden.status, 403);
 
   const itemId = `beans-${randomUUID()}`;
+  const driedId = `dried-${randomUUID()}`;
   const batchId = `batch-${randomUUID()}`;
-  const seeded = await commit('owner', [write(`inventoryItems/${itemId}`, {
+  const itemFields = {
     name: 'Fermented beans', category: 'bean', variant: 'fermented', unit: 'g',
     quantityOnHand: 0, reorderLevel: 1000,
-  })]);
+  };
+  const seeded = await commit('owner', [
+    write(`inventoryItems/${itemId}`, itemFields),
+    write(`inventoryItems/${driedId}`, {...itemFields, variant: 'dried'}),
+    write(`fermentationBatches/${batchId}`, {
+      ...valid, supplier: 'Example Farm', purchaseRef: 'OR-01', boxNumber: 'B-03',
+      receiptPath: 'requisitions/purchased/assignments/order/receipts/line',
+      purchaseWeightG: 5250, varianceG: -250, legacyReceiving: true,
+    }),
+  ]);
   assert.equal(seeded.status, 200, await seeded.text());
-  const started = await commit(idToken, [write(`fermentationBatches/${batchId}`, valid)]);
-  assert.equal(started.status, 200, await started.text());
 
-  function completion() {
+  function completion(destination = itemId) {
     const movementId = randomUUID();
     const batchPath = root + `fermentationBatches/${batchId}`;
-    const itemPath = root + `inventoryItems/${itemId}`;
+    const itemPath = root + `inventoryItems/${destination}`;
     return [
       write(`stockMovements/${movementId}`, {
-        itemId, itemName: 'Fermented beans', userId: localId,
+        itemId: destination, itemName: 'Fermented beans', userId: localId,
         type: 'in', quantity: 4000, reason: `Fermentation batch ${batchId}`,
-        batchCode: valid.batchCode, fermentationBatchId: batchId, createdAt: stamp,
+        batchCode: valid.batchCode, fermentationBatchId: batchId, receiptPath: null, createdAt: stamp,
       }),
       { update: { name: itemPath, fields: { lastMovementId: encode(movementId) } },
         updateMask: { fieldPaths: ['lastMovementId'] },
         updateTransforms: [{ fieldPath: 'quantityOnHand', increment: encode(4000) }] },
       { update: { name: batchPath, fields: {
-        status: encode('done'), finalWeightG: encode(4000),
+        status: encode('done'), finalWeightG: encode(4000), fermentedRack: encode('Rack F-01'),
         completedAt: encode(stamp), stockMovementId: encode(movementId),
-      } }, updateMask: { fieldPaths: ['status', 'finalWeightG', 'completedAt', 'stockMovementId'] } },
+      } }, updateMask: { fieldPaths: ['status', 'finalWeightG', 'completedAt', 'stockMovementId', 'fermentedRack'] } },
       write(`activityLogs/${randomUUID()}`, {
         userId: localId, action: 'complete', entityType: 'fermentationBatch',
         entityId: batchId, description: 'Completed fermentation batch', createdAt: stamp,
+        oldValues: null, newValues: null,
       }),
       write(`alerts/${randomUUID()}`, {
         userId: localId, type: 'fermentation', title: 'Batch completed',
-        message: 'Fermented beans updated', targetType: 'inventoryItem', targetId: itemId,
+        message: 'Fermented beans updated', targetType: 'inventoryItem', targetId: destination,
         isRead: false, createdAt: stamp,
       }),
     ];
   }
+  const wrongDestination = await commit(idToken, completion(driedId));
+  assert.equal(wrongDestination.status, 403);
+  const incomplete = completion();
+  incomplete.splice(2, 1);
+  const fakeCredit = await commit(idToken, incomplete);
+  assert.equal(fakeCredit.status, 403);
   const first = await commit(idToken, completion());
   assert.equal(first.status, 200, await first.text());
   const repeated = await commit(idToken, completion());

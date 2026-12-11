@@ -18,6 +18,7 @@ import '../../../models/inventory_item.dart';
 import '../../../models/requisition_assignment.dart';
 import '../requisition_providers.dart';
 import '../requisition_values.dart';
+import 'supplier_quotes_panel.dart';
 
 class RequisitionAssignmentScreen extends ConsumerStatefulWidget {
   const RequisitionAssignmentScreen(this.id, this.assignmentId, {super.key});
@@ -93,6 +94,7 @@ class _AssignmentState extends ConsumerState<RequisitionAssignmentScreen> {
       final item = catalog
           .where((candidate) => candidate.id == line.itemId)
           .firstOrNull;
+      if (line.kind == 'dryBeans' || item?.isDriedBeans == true) continue;
       final wet = line.isWetBeans || item?.category == InventoryCategory.bean;
       if (!wet && item == null) continue;
       final weight = wet || item?.unit == InventoryUnit.g;
@@ -381,9 +383,22 @@ class _AssignmentState extends ConsumerState<RequisitionAssignmentScreen> {
                       ],
                     ),
                     AppSpacing.gap,
+                    if (a.isDryPurchase)
+                      SupplierQuotesPanel(
+                        requisitionId: widget.id,
+                        assignment: a,
+                        requestedQuantityG: requested?.lines
+                            .where((line) => line.id == a.dryLineId)
+                            .firstOrNull
+                            ?.quantityRequested,
+                      ),
                     Text(switch (a.status) {
                       AssignmentStatus.assigned =>
-                        'Next: record the cash advance for this buyer.',
+                        a.isDryPurchase && a.agreedQuoteId == null
+                            ? 'Next: agree a quote before issuing cash.'
+                            : a.isDryPurchase && supplier?.isApproved == false
+                            ? 'Seller approval is required before issuing cash.'
+                            : 'Next: record the cash advance for this buyer.',
                       AssignmentStatus.issued =>
                         header?.status == RequisitionStatus.purchased
                             ? 'Next: check delivery in Receiving, then settle the cash below.'
@@ -392,7 +407,10 @@ class _AssignmentState extends ConsumerState<RequisitionAssignmentScreen> {
                         'This assignment is settled.',
                     }),
                     AppSpacing.gap,
-                    if (a.status == AssignmentStatus.assigned) ...[
+                    if (a.status == AssignmentStatus.assigned &&
+                        (!a.isDryPurchase ||
+                            (a.agreedQuoteId != null &&
+                                supplier?.isApproved == true))) ...[
                       Text(
                         'Record cash advance',
                         style: Theme.of(context).textTheme.titleMedium,
@@ -653,7 +671,15 @@ class _AssignmentState extends ConsumerState<RequisitionAssignmentScreen> {
                         ],
                       ),
                     ),
-                    if (canReceipt) ...[
+                    if (canReceipt &&
+                        a.isDryPurchase &&
+                        a.receiptIds?.isEmpty == true &&
+                        a.agreedQuoteId != null)
+                      DryQuoteReceiptForm(
+                        requisitionId: widget.id,
+                        assignment: a,
+                      ),
+                    if (canReceipt && !a.isDryPurchase) ...[
                       AppSpacing.gap,
                       Text(
                         'Record purchase receipt',

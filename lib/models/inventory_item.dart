@@ -29,6 +29,11 @@ class InventoryItem {
   final String? lastMovementId;
   final bool isDemo;
 
+  bool get isDriedBeans =>
+      category == InventoryCategory.bean &&
+      variant == InventoryVariant.dried &&
+      unit == InventoryUnit.g;
+
   factory InventoryItem.fromFirestore(
     DocumentSnapshot<Map<String, dynamic>> snapshot, [
     SnapshotOptions? options,

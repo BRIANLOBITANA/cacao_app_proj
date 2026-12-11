@@ -71,7 +71,7 @@ class _FormState extends ConsumerState<RequisitionFormScreen> {
   void prefill(List<InventoryItem> matches) {
     setState(() {
       for (final item in matches) {
-        final id = item.category == InventoryCategory.bean
+        final id = item.category == InventoryCategory.bean && !item.isDriedBeans
             ? wetBeansItemId
             : item.id;
         if (lines.any(
@@ -99,8 +99,13 @@ class _FormState extends ConsumerState<RequisitionFormScreen> {
     });
   }
 
-  bool catalogBeanSelection(String? id, List<InventoryItem> matches) => matches
-      .any((item) => item.id == id && item.category == InventoryCategory.bean);
+  bool catalogBeanSelection(String? id, List<InventoryItem> matches) =>
+      matches.any(
+        (item) =>
+            item.id == id &&
+            item.category == InventoryCategory.bean &&
+            !item.isDriedBeans,
+      );
 
   Future<void> save(Map<String, InventoryItem> catalog) async {
     if (busy || form.currentState?.validate() != true) return;
@@ -117,12 +122,10 @@ class _FormState extends ConsumerState<RequisitionFormScreen> {
         for (final line in lines)
           RequisitionItem(
             id: line.original?.id ?? repo.newLineId(),
-            itemId: catalog[line.selected]?.category == InventoryCategory.bean
+            itemId: isWetSelection(line.selected, catalog[line.selected])
                 ? wetBeansItemId
                 : line.selected!,
-            itemName:
-                line.selected == wetBeansItemId ||
-                    catalog[line.selected]?.category == InventoryCategory.bean
+            itemName: isWetSelection(line.selected, catalog[line.selected])
                 ? wetBeansName
                 : catalog[line.selected]!.name,
             quantityRequested:
@@ -136,10 +139,10 @@ class _FormState extends ConsumerState<RequisitionFormScreen> {
                     catalog[line.selected]?.unit == InventoryUnit.g
                 ? 'kg'
                 : 'pcs',
-            kind:
-                line.selected == wetBeansItemId ||
-                    catalog[line.selected]?.category == InventoryCategory.bean
+            kind: isWetSelection(line.selected, catalog[line.selected])
                 ? 'wetBeans'
+                : catalog[line.selected]?.isDriedBeans == true
+                ? 'dryBeans'
                 : null,
           ),
       ];
@@ -171,11 +174,13 @@ class _FormState extends ConsumerState<RequisitionFormScreen> {
     }
   }
 
+  bool isWetSelection(String? id, InventoryItem? item) =>
+      id == wetBeansItemId ||
+      (item?.category == InventoryCategory.bean && !item!.isDriedBeans);
+
   Widget lineCard(_FormLine line, Map<String, InventoryItem> catalog) {
     final item = catalog[line.selected];
-    final wet =
-        line.selected == wetBeansItemId ||
-        item?.category == InventoryCategory.bean;
+    final wet = isWetSelection(line.selected, item);
     final weight = wet || item?.unit == InventoryUnit.g;
     if (!line.hydrated && line.original != null && weight) {
       line.quantity.text = formatKg(line.original!.quantityRequested);
@@ -217,11 +222,13 @@ class _FormState extends ConsumerState<RequisitionFormScreen> {
                     value: wetBeansItemId,
                     child: Text(wetBeansName),
                   ),
-                if (item?.category == InventoryCategory.bean)
-                  DropdownMenuItem(value: item!.id, child: Text(wetBeansName)),
+                if (item?.category == InventoryCategory.bean &&
+                    !item!.isDriedBeans)
+                  DropdownMenuItem(value: item.id, child: Text(wetBeansName)),
                 for (final i in catalog.values.where(
                   (i) =>
-                      i.category != InventoryCategory.bean &&
+                      (i.category != InventoryCategory.bean ||
+                          i.isDriedBeans) &&
                       !used.contains(i.id),
                 ))
                   DropdownMenuItem(

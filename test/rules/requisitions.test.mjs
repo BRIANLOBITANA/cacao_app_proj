@@ -264,12 +264,13 @@ test('purchasing requires paired assignment, cash, receipt and one reconciliatio
   const rid = id + '-purchasing';
   const path = 'requisitions/' + rid;
   const assignment = path + '/assignments/a1';
-  const receipt = assignment + '/receipts/r1';
+  const receipt = assignment + '/receipts/legacy-dry';
   await check(commit('owner',
     write(path, {...header(), requisitionNo:rid, status:'approved', revision:3}),
     write('suppliers/walkin', {name:'Walk-in market',isRegular:false,phone:null,currentGrade:null}),
     write('consolidators/c1', {name:'Consolidator One',isActive:true,phone:null}),
     write('inventoryItems/beans', {name:'Beans',category:'bean',variant:'dried',unit:'g',sizeG:null,quantityOnHand:20,reorderLevel:10}),
+    write('inventoryItems/film', {name:'Film',category:'packaging',variant:'pouch',unit:'pcs',quantityOnHand:0,reorderLevel:0}),
     write('inventoryItems/intake', {name:'Intake',category:'bean',variant:'fermented',unit:'g',sizeG:null,quantityOnHand:0,reorderLevel:0})));
   const assigned = write(assignment, {consolidatorId:'c1',consolidatorName:'Consolidator One',
     supplierId:'walkin',supplierName:'Walk-in market',assignedAt:ts,status:'assigned',receiptIds:[]});
@@ -285,7 +286,7 @@ test('purchasing requires paired assignment, cash, receipt and one reconciliatio
   await check(commit(buyer.token,issuance,
     assignmentLog(rid,'a1',buyer,'issue_cash','issue',{amountIssued:600,cashierName:'Cashier'})));
   await check(commit(buyer.token,purchase,purchaseLog),403);
-  const first = write(receipt,{receiptNo:'OR-1',itemId:'beans',itemName:'Beans',quantity:5,unitPrice:80});
+  const first = write(assignment + '/receipts/r1',{receiptNo:'OR-1',itemId:'film',itemName:'Film',quantity:5,unitPrice:80});
   const second = write(assignment+'/receipts/r2',{receiptNo:'OR-2',itemId:'intake',itemName:'Intake',quantity:2,unitPrice:80250,pricingUnit:'kg'});
   const receiptLog = assignmentLog(rid,'a1',admin,'record_receipts','receipts_2',
     {receiptNo:'OR-1',lineCount:2,receiptTotalCentavos:561});
@@ -336,6 +337,9 @@ test('purchasing requires paired assignment, cash, receipt and one reconciliatio
   await check(commit(null,write('stockMovements/other',{itemId:'beans'})),403);
   const inventory = await (await fetch(db+'/inventoryItems/beans',{headers:{Authorization:'Bearer '+admin.token}})).json();
   assert.equal(inventory.fields.quantityOnHand.integerValue,'20');
+  // Historic dried receipts predate supplier quotes and can still be received.
+  await check(commit('owner', write(receipt, {receiptNo:'OR-LEGACY',itemId:'beans',itemName:'Beans',quantity:5,unitPrice:80})));
+  await check(fetch(db+'/'+receipt, {headers:{Authorization:'Bearer '+buyer.token}}));
   const deliveryId = 'd1-'+code;
   const movementId = 'purchase_a1_'+deliveryId;
   const receiving = receipt + '/receivings/'+deliveryId;
@@ -457,4 +461,77 @@ test('cash reconciliation permits exact balance for an officer and verifies lega
   await check(commit(buyer.token,write(assignment,{receiptTotalCentavos:450},true)),403);
   await check(commit(buyer.token,write(assignment,{receiptTotalCentavos:451},true)));
   await check(commit(buyer.token,...change(549)));
+});
+
+test('dry quotes require approved sellers, paired signed selection, and receipt terms', async () => {
+  const rid = id + '-quotes';
+  const path = 'requisitions/' + rid;
+  const assignment = path + '/assignments/dry';
+  const quote = assignment + '/quotes/alternate';
+  const originalSupplier = {supplierId:'original-dry',supplierName:'Santiago Cacao Farm'};
+  const alternateSupplier = {supplierId:'alternate-dry',supplierName:'Mendoza Cacao Farm'};
+  const blockedSupplier = {supplierId:'blocked-dry',supplierName:'Garcia Cacao Farm'};
+  await check(commit('owner',
+    write(path,{...header(),requisitionNo:rid,status:'approved',revision:3}),
+    write(path+'/items/line',{itemId:'beans',itemName:'Beans',kind:'dryBeans',pricingUnit:'kg',
+      quantityRequested:20000,estimatedUnitPrice:10000}),
+    write('inventoryItems/beans',{name:'Beans',category:'bean',variant:'dried',unit:'g',quantityOnHand:20,reorderLevel:10}),
+    write('consolidators/dry-buyer',{name:'Luis Santos',isActive:true}),
+    ...[originalSupplier,alternateSupplier,blockedSupplier].map((seller) => write('suppliers/'+seller.supplierId,
+      {name:seller.supplierName,isRegular:false,isApproved:seller !== blockedSupplier})),
+  ));
+
+  const newAssignment = (seller) => write(assignment,{...seller,consolidatorId:'dry-buyer',
+    consolidatorName:'Luis Santos',assignedAt:ts,status:'assigned',receiptIds:[],
+    dryLineId:'line',dryItemId:'beans'});
+  const headerUpdate = write(path,{assignmentIds:['dry'],openAssignmentCount:1,lastAssignmentId:'dry',revision:4},true);
+  const assignLog = actionLog(rid,buyer,'assign',4);
+  await check(commit(buyer.token,headerUpdate,newAssignment(blockedSupplier),assignLog),403);
+  await check(commit(buyer.token,headerUpdate,newAssignment(originalSupplier),assignLog));
+
+  const request = (doc,seller) => write(doc,{...seller,quantityG:20000,status:'requested',
+    notes:'Dry stock request',recordedBy:buyer.uid,createdAt:ts});
+  await check(commit(buyer.token,request(quote,blockedSupplier)),403);
+  const rejected = assignment+'/quotes/original';
+  await check(commit(buyer.token,request(rejected,originalSupplier)));
+  await check(commit(buyer.token,write(rejected,{status:'declined',declineReason:'   '},true)),403);
+  await check(commit(buyer.token,write(rejected,{status:'declined',declineReason:'Seller unavailable'},true)));
+  await check(commit(buyer.token,request(quote,alternateSupplier)));
+
+  const issue = write(assignment,{status:'issued',amountIssued:200000,issuedByName:'Cashier',
+    issuedRecordedBy:buyer.uid,issuedAt:ts,acknowledgmentReceiptNo:null},true);
+  const issueLog = assignmentLog(rid,'dry',buyer,'issue_cash','issue',{amountIssued:200000,cashierName:'Cashier'});
+  await check(commit(buyer.token,issue,issueLog),403);
+  const terms = {status:'agreed',quantityG:18000,pricePerKg:10000,agreedAt:ts,agreementReference:'Signed quote Q-27'};
+  const selected = write(assignment,{...alternateSupplier,agreedQuoteId:'alternate',agreedQuantityG:18000,agreedPricePerKg:10000},true);
+  await check(commit(buyer.token,selected),403);
+  await check(commit(buyer.token,write(quote,terms,true)),403);
+  await check(commit(buyer.token,write(quote,{...terms,agreementReference:' '},true),selected),403);
+  await check(commit(buyer.token,write(quote,{...terms,pricePerKg:12000},true),selected),403);
+  await check(commit(buyer.token,write(quote,terms,true),selected));
+  await check(commit(buyer.token,write(quote,{pricePerKg:11000},true)),403);
+  await check(commit(buyer.token,request(assignment+'/quotes/late',originalSupplier)),403);
+  await check(commit('owner',write('suppliers/'+alternateSupplier.supplierId,{isApproved:false},true)));
+  await check(commit(buyer.token,issue,issueLog),403);
+  await check(commit('owner',write('suppliers/'+alternateSupplier.supplierId,{isApproved:true},true)));
+  await check(commit(buyer.token,issue,issueLog));
+
+  const purchaseReceipt = assignment+'/receipts/alternate';
+  const receiptData = {receiptNo:'OR-27',itemId:'beans',itemName:'Beans',quantity:17000,
+    pricingUnit:'kg',unitPrice:10000,quoteId:'alternate'};
+  function receiveReceipt(overrides, total = 170000) {
+    return [
+      write(assignment,{receiptIds:['alternate'],receiptTotalCentavos:total},true),
+      write(purchaseReceipt,{...receiptData,...overrides}),
+      assignmentLog(rid,'dry',buyer,'record_receipts','receipts_1',{receiptNo:'OR-27',lineCount:1,receiptTotalCentavos:total}),
+    ];
+  }
+  await check(commit(buyer.token,...receiveReceipt({quoteId:'original'})),403);
+  await check(commit(buyer.token,...receiveReceipt({unitPrice:11000},187000)),403);
+  await check(commit(buyer.token,...receiveReceipt({quantity:19000},190000)),403);
+  await check(commit(buyer.token,...receiveReceipt({})));
+  await check(commit(buyer.token,write(path,{status:'purchased',revision:5,purchaseProofAssignmentId:'dry'},true),
+    actionLog(rid,buyer,'purchase',5)));
+  await check(fetch(db+'/'+quote,{headers:{Authorization:'Bearer '+buyer.token}}));
+  await check(fetch(db+'/'+quote),403);
 });

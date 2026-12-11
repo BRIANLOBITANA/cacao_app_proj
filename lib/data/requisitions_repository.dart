@@ -18,6 +18,7 @@ import '../models/firestore_enums.dart';
 import '../models/app_user.dart';
 import '../models/consolidator.dart';
 import '../models/supplier.dart';
+import '../models/supplier_quote.dart';
 import 'activity_log_service.dart';
 import 'alerts_repository.dart';
 import 'inventory_repository.dart';
@@ -572,13 +573,20 @@ class RequisitionsRepository {
     Requisition header,
     AppUser actor,
     Consolidator consolidator,
-    Supplier supplier,
-  ) async {
+    Supplier supplier, {
+    RequisitionItem? dryLine,
+  }) async {
     if (header.status != RequisitionStatus.approved) {
       throw StateError('Only approved requisitions can receive assignments.');
     }
     if (!consolidator.isActive) {
       throw StateError('Select an active consolidator.');
+    }
+    if (dryLine != null &&
+        (dryLine.kind != 'dryBeans' || !supplier.isApproved)) {
+      throw StateError(
+        'Select a dried-bean request line and an approved seller.',
+      );
     }
     final prior = await loadAssignments(header);
     final ref = assignments(header.id).doc();
@@ -594,6 +602,8 @@ class RequisitionsRepository {
         assignedAt: Timestamp.now(),
         status: AssignmentStatus.assigned,
         receiptIds: const [],
+        dryLineId: dryLine?.id,
+        dryItemId: dryLine?.itemId,
       ),
     );
     final revision = header.revision + 1;
@@ -607,6 +617,127 @@ class RequisitionsRepository {
     });
     _log(batch, header.id, header.requisitionNo, actor, 'assign', revision);
     return batch.commit();
+  }
+
+  CollectionReference<SupplierQuote> _quotes(
+    String requisitionId,
+    String assignmentId,
+  ) =>
+      assignments(requisitionId)
+          .doc(assignmentId)
+          .collection('quotes')
+          .withConverter(
+            fromFirestore: SupplierQuote.fromFirestore,
+            toFirestore: (quote, _) => quote.toFirestore(),
+          );
+
+  Stream<List<SupplierQuote>> watchQuotes(
+    String requisitionId,
+    String assignmentId,
+  ) => _quotes(requisitionId, assignmentId)
+      .orderBy('createdAt', descending: true)
+      .snapshots()
+      .map((snapshot) => snapshot.docs.map((doc) => doc.data()).toList());
+
+  void _checkOpenQuotes(RequisitionAssignment assignment) {
+    if (!assignment.isDryPurchase ||
+        assignment.status != AssignmentStatus.assigned ||
+        assignment.agreedQuoteId != null) {
+      throw StateError('This assignment is no longer accepting quotes.');
+    }
+  }
+
+  void _checkQuoteTerms(int quantityG, int? pricePerKg) {
+    if (quantityG <= 0 ||
+        quantityG > maxReceiptQuantity ||
+        (pricePerKg != null &&
+            (pricePerKg <= 0 || pricePerKg > maxReceiptPriceCentavos))) {
+      throw ArgumentError('Enter a valid weight and positive price per kg.');
+    }
+  }
+
+  Future<void> requestQuote(
+    String requisitionId,
+    RequisitionAssignment assignment,
+    Supplier supplier,
+    AppUser actor, {
+    required int quantityG,
+    required String notes,
+    int? pricePerKg,
+  }) async {
+    _checkOpenQuotes(assignment);
+    _checkQuoteTerms(quantityG, pricePerKg);
+    if (!supplier.isApproved || notes.trim().length > 500) {
+      throw ArgumentError(
+        'Select an approved seller and use at most 500 characters for notes.',
+      );
+    }
+    final ref = _quotes(requisitionId, assignment.id).doc();
+    await ref.set(
+      SupplierQuote(
+        id: ref.id,
+        supplierId: supplier.id,
+        supplierName: supplier.name,
+        quantityG: quantityG,
+        pricePerKg: pricePerKg,
+        notes: notes.trim(),
+        status: QuoteStatus.requested,
+        recordedBy: actor.uid,
+        createdAt: Timestamp.now(),
+      ),
+    );
+  }
+
+  Future<void> declineQuote(
+    String requisitionId,
+    RequisitionAssignment assignment,
+    SupplierQuote quote,
+    String reason,
+  ) async {
+    _checkOpenQuotes(assignment);
+    if (quote.status != QuoteStatus.requested ||
+        reason.trim().isEmpty ||
+        reason.trim().length > 500) {
+      throw ArgumentError('Enter a reason for declining this quote.');
+    }
+    await _quotes(requisitionId, assignment.id).doc(quote.id).update({
+      'status': 'declined',
+      'declineReason': reason.trim(),
+    });
+  }
+
+  Future<void> agreeQuote(
+    String requisitionId,
+    RequisitionAssignment assignment,
+    SupplierQuote quote, {
+    required int quantityG,
+    required int pricePerKg,
+    required String agreementReference,
+  }) async {
+    _checkOpenQuotes(assignment);
+    _checkQuoteTerms(quantityG, pricePerKg);
+    final reference = agreementReference.trim();
+    if (quote.status != QuoteStatus.requested ||
+        reference.isEmpty ||
+        reference.length > 120) {
+      throw ArgumentError('Enter the signed quote reference.');
+    }
+    final batch = _firestore.batch();
+    batch.update(_quotes(requisitionId, assignment.id).doc(quote.id), {
+      'quantityG': quantityG,
+      'pricePerKg': pricePerKg,
+      'status': 'agreed',
+      'agreedAt': Timestamp.now(),
+      'agreementReference': reference,
+    });
+    batch.update(assignments(requisitionId).doc(assignment.id), {
+      'supplierId': quote.supplierId,
+      'supplierName': quote.supplierName,
+      'agreedQuoteId': quote.id,
+      'agreedQuantityG': quantityG,
+      'agreedPricePerKg': pricePerKg,
+    });
+    await batch.commit();
   }
 
   Future<void> issueCash(
@@ -627,6 +758,12 @@ class RequisitionsRepository {
       throw ArgumentError('Check the supplier, amount and cashier name.');
     }
     final receiptNo = acknowledgmentReceiptNo?.trim();
+    if (assignment.isDryPurchase &&
+        (assignment.agreedQuoteId == null || !supplier.isApproved)) {
+      throw StateError(
+        'Agree a signed quote from an approved seller before issuing cash.',
+      );
+    }
     if (supplier.isRegular && (receiptNo == null || receiptNo.isEmpty)) {
       throw ArgumentError('Enter the acknowledgment receipt number.');
     }
@@ -862,6 +999,18 @@ class RequisitionsRepository {
         'Receipts changed. Reload the assignment before saving.',
       );
     }
+    if (current.isDryPurchase &&
+        (prior.isNotEmpty ||
+            lines.length != 1 ||
+            current.agreedQuoteId == null ||
+            lines.single.itemId != current.dryItemId ||
+            lines.single.pricingUnit != 'kg' ||
+            lines.single.quantity > current.agreedQuantityG! ||
+            lines.single.unitPrice != current.agreedPricePerKg)) {
+      throw StateError(
+        'Record one dried-bean receipt against the agreed weight and price.',
+      );
+    }
     final oldTotal = receiptTotal(prior);
     final newTotal = oldTotal + receiptTotal(lines);
     if (newTotal > BigInt.from(maxCashCentavos)) {
@@ -874,7 +1023,10 @@ class RequisitionsRepository {
     final batch = _firestore.batch();
     final ids = <String>[...prior.map((line) => line.id)];
     for (final line in lines) {
-      final ref = receipts(requisitionId, assignment.id).doc();
+      final ref = receipts(
+        requisitionId,
+        assignment.id,
+      ).doc(current.agreedQuoteId);
       ids.add(ref.id);
       batch.set(
         ref,
@@ -887,6 +1039,7 @@ class RequisitionsRepository {
           unitPrice: line.unitPrice,
           pricingUnit: line.pricingUnit,
           kind: line.kind,
+          quoteId: current.agreedQuoteId,
         ),
       );
     }

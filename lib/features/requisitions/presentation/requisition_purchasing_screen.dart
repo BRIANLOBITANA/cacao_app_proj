@@ -12,6 +12,7 @@ import '../../../core/widgets/status_badge.dart';
 import '../../../models/consolidator.dart';
 import '../../../models/firestore_enums.dart';
 import '../../../models/supplier.dart';
+import '../../../models/requisition_item.dart';
 import '../requisition_providers.dart';
 import 'requisition_assignment_screen.dart';
 
@@ -25,10 +26,14 @@ class RequisitionPurchasingScreen extends ConsumerStatefulWidget {
 
 class _PurchasingState extends ConsumerState<RequisitionPurchasingScreen> {
   final form = GlobalKey<FormState>();
-  String? consolidatorId, supplierId;
+  String? consolidatorId, supplierId, dryLineId;
   bool busy = false;
 
-  Future<void> assign(Consolidator consolidator, Supplier supplier) async {
+  Future<void> assign(
+    Consolidator consolidator,
+    Supplier supplier,
+    RequisitionItem? dryLine,
+  ) async {
     if (busy || !form.currentState!.validate()) return;
     final actor = ref.read(staffProvider).value;
     final header = ref.read(entryProvider(widget.id)).value?.requisition;
@@ -45,7 +50,7 @@ class _PurchasingState extends ConsumerState<RequisitionPurchasingScreen> {
     setState(() => busy = true);
     final operation = ref
         .read(requisitionsProvider)
-        .assign(header, actor, consolidator, supplier);
+        .assign(header, actor, consolidator, supplier, dryLine: dryLine);
     unawaited(
       operation.catchError(
         (Object error) => appMessage(
@@ -88,6 +93,14 @@ class _PurchasingState extends ConsumerState<RequisitionPurchasingScreen> {
     final partners = ref.watch(partnersProvider);
     final assignments = ref.watch(assignmentsProvider(widget.id));
     final actor = ref.watch(staffProvider).value;
+    final requested = ref.watch(detailProvider(widget.id));
+    final requestLines = requested.value?.lines;
+    final dryLines =
+        requestLines?.where((line) => line.kind == 'dryBeans').toList() ?? [];
+    final dryLine = dryLines.where((line) => line.id == dryLineId).firstOrNull;
+    final needsDrySelection =
+        dryLines.isNotEmpty &&
+        requestLines?.every((line) => line.kind == 'dryBeans') == true;
     final hasPurchaseProof =
         assignments.value?.any(
           (assignment) =>
@@ -177,6 +190,36 @@ class _PurchasingState extends ConsumerState<RequisitionPurchasingScreen> {
                                 const Text(
                                   'No active consolidators. Ask an administrator to add one.',
                                 ),
+                              if (dryLines.isNotEmpty) ...[
+                                DropdownButtonFormField<String>(
+                                  initialValue: dryLine?.id,
+                                  isExpanded: true,
+                                  decoration: const InputDecoration(
+                                    labelText: 'Purchase line',
+                                  ),
+                                  items: [
+                                    if (!needsDrySelection)
+                                      const DropdownMenuItem(
+                                        value: '',
+                                        child: Text('Wet beans or other items'),
+                                      ),
+                                    for (final line in dryLines)
+                                      DropdownMenuItem(
+                                        value: line.id,
+                                        child: Text(line.itemName),
+                                      ),
+                                  ],
+                                  onChanged: (id) => setState(() {
+                                    dryLineId = id;
+                                    supplierId = null;
+                                  }),
+                                  validator: (_) =>
+                                      needsDrySelection && dryLine == null
+                                      ? 'Select a dried-bean line.'
+                                      : null,
+                                ),
+                                AppSpacing.gap,
+                              ],
                               DropdownButtonFormField<String>(
                                 isExpanded: true,
                                 initialValue: consolidatorId,
@@ -201,12 +244,24 @@ class _PurchasingState extends ConsumerState<RequisitionPurchasingScreen> {
                               AppSpacing.gap,
                               DropdownButtonFormField<String>(
                                 isExpanded: true,
-                                initialValue: supplierId,
-                                decoration: const InputDecoration(
-                                  labelText: 'Supplier *',
+                                key: ValueKey(dryLineId),
+                                initialValue:
+                                    data.suppliers.any(
+                                      (s) =>
+                                          s.id == supplierId &&
+                                          (dryLine == null || s.isApproved),
+                                    )
+                                    ? supplierId
+                                    : null,
+                                decoration: InputDecoration(
+                                  labelText: dryLine == null
+                                      ? 'Supplier *'
+                                      : 'Approved seller *',
                                 ),
                                 items: [
-                                  for (final s in data.suppliers)
+                                  for (final s in data.suppliers.where(
+                                    (s) => dryLine == null || s.isApproved,
+                                  ))
                                     DropdownMenuItem(
                                       value: s.id,
                                       child: Text(s.name),
@@ -224,7 +279,15 @@ class _PurchasingState extends ConsumerState<RequisitionPurchasingScreen> {
                                   onPressed:
                                       busy ||
                                           consolidatorId == null ||
-                                          supplierId == null
+                                          requestLines == null ||
+                                          (needsDrySelection &&
+                                              dryLine == null) ||
+                                          !data.suppliers.any(
+                                            (s) =>
+                                                s.id == supplierId &&
+                                                (dryLine == null ||
+                                                    s.isApproved),
+                                          )
                                       ? null
                                       : () => assign(
                                           data.consolidators.firstWhere(
@@ -233,6 +296,7 @@ class _PurchasingState extends ConsumerState<RequisitionPurchasingScreen> {
                                           data.suppliers.firstWhere(
                                             (s) => s.id == supplierId,
                                           ),
+                                          dryLine,
                                         ),
                                   child: const Text('Assign consolidator'),
                                 ),
@@ -276,7 +340,7 @@ class _PurchasingState extends ConsumerState<RequisitionPurchasingScreen> {
                             title: a.consolidatorName,
                             subtitle:
                                 'Supplier: ${a.supplierName} · ${switch (a.status) {
-                                  AssignmentStatus.assigned => 'Needs cash advance',
+                                  AssignmentStatus.assigned => a.isDryPurchase ? (a.agreedQuoteId == null ? 'Dried beans · Needs quote' : 'Dried beans · Quote agreed') : 'Needs cash advance',
                                   AssignmentStatus.issued => 'Cash issued',
                                   AssignmentStatus.reconciled => 'Settled',
                                 }}',

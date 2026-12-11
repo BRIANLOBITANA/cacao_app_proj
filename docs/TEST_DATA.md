@@ -90,6 +90,20 @@ Preconditions for this set. Regular farmer Maya Test Farm and wet assignment exi
 | F04-E04 | Edge | duplicate purchase reference | Pending clarification. Reject duplicate purchase reference |
 | F04-E05 | Edge | weight with three decimal places | Pending clarification. Reject three decimal places if entry precision is kilograms to 0.1 |
 
+## Dried-bean quote checks
+
+Use an approved requisition for 20 kg of dried cacao and an active consolidator. Approve Santiago Cacao Farm and Mendoza Cacao Farm. Leave Garcia Cacao Farm unapproved.
+
+| Action | Expected result |
+| --- | --- |
+| Start a dry assignment and request a quote from Santiago Cacao Farm | The assignment and request are saved, and cash issuance is unavailable |
+| Decline Santiago with a reason, then request from Mendoza | Both quotes remain visible with their respective statuses |
+| Agree 18 kg at ₱100/kg using reference Q-27 | The assignment records Mendoza and the agreed quote terms |
+| Try to agree with a blank reference or an unapproved seller | The quote stays requested and the assignment has no agreement |
+| Issue cash, then open the receipt form | The form starts at 18 kg and ₱100/kg |
+| Save a receipt for 17 kg at the agreed price | The receipt links to Q-27's quote record and totals ₱1,700 |
+| Attempt to save a receipt above 18 kg or at a different price | The receipt is rejected |
+
 ## F05 Dried purchase
 
 Preconditions for this set. Approved seller Shop A and dried assignment exist. Actor is consolidator.

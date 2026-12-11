@@ -485,12 +485,50 @@ service cloud.firestore {
         && (assignedTogether() || reconciledTogether());
 
       match /assignments/{assignmentId} {
+        function supplierPath(supplierId) {
+          return /databases/$(database)/documents/suppliers/$(supplierId);
+        }
+        function isDryAssignment(data) {
+          return 'dryItemId' in data;
+        }
+        function approvedSeller(supplierId) {
+          return get(supplierPath(supplierId)).data.get('isApproved', false) == true;
+        }
+        function quotePath(quoteId) {
+          return /databases/$(database)/documents/requisitions/$(id)/assignments/$(assignmentId)/quotes/$(quoteId);
+        }
+        function matchesAgreedQuote(assignment, quote) {
+          return quote.status == 'agreed'
+            && assignment.supplierId == quote.supplierId
+            && assignment.supplierName == quote.supplierName
+            && assignment.agreedQuantityG == quote.quantityG
+            && assignment.agreedPricePerKg == quote.pricePerKg;
+        }
+        function validDryAssignment(data) {
+          let line = get(/databases/$(database)/documents/requisitions/$(id)/items/$(data.dryLineId)).data;
+          return data.dryLineId in parentBefore().itemIds
+            && line.kind == 'dryBeans' && line.itemId == data.dryItemId
+            && isDriedBeans(data.dryItemId) && approvedSeller(data.supplierId);
+        }
+        function selectQuote(before, after) {
+          let path = quotePath(after.agreedQuoteId);
+          return isDryAssignment(before) && before.status == 'assigned'
+            && parentBefore().status in ['approved','purchased']
+            && !('agreedQuoteId' in before)
+            && after.diff(before).affectedKeys().hasOnly([
+              'supplierId','supplierName','agreedQuoteId','agreedQuantityG','agreedPricePerKg'])
+            && get(path).data.status == 'requested'
+            && matchesAgreedQuote(after, getAfter(path).data);
+        }
         function validAssignment(data) {
           return data.keys().hasOnly(['consolidatorId','consolidatorName','supplierId','supplierName',
             'assignedAt','status','receiptIds','amountIssued','issuedByName','issuedRecordedBy',
             'acknowledgmentReceiptNo','issuedAt','amountReturned','reconciledByName',
             'reconciledRecordedBy','reconciledAt','reconciledReceiptIds',
-            'receiptTotalCentavos','cashDifferenceCentavos','cashOverrideBy','cashOverrideReason'])
+            'receiptTotalCentavos','cashDifferenceCentavos','cashOverrideBy','cashOverrideReason',
+            'dryLineId','dryItemId','agreedQuoteId','agreedQuantityG','agreedPricePerKg'])
+            && (isDryAssignment(data) ? data.dryItemId is string && data.dryLineId is string
+              : !('dryLineId' in data))
             && data.consolidatorId is string && data.consolidatorName is string
             && data.supplierId is string && data.supplierName is string
             && data.assignedAt is timestamp && data.status in ['assigned','issued','reconciled']
@@ -570,6 +608,8 @@ service cloud.firestore {
           && assignmentId == parentAfter().lastAssignmentId
           && assignmentId in parentAfter().assignmentIds
           && request.resource.data.status == 'assigned'
+          && !request.resource.data.keys().hasAny(['agreedQuoteId','agreedQuantityG','agreedPricePerKg'])
+          && (!isDryAssignment(request.resource.data) || validDryAssignment(request.resource.data))
           && request.resource.data.get('receiptIds', []).size() == 0
           && request.resource.data.get('receiptTotalCentavos', 0) == 0
           && request.resource.data.get('amountIssued', null) == null
@@ -578,7 +618,13 @@ service cloud.firestore {
           && get(/databases/$(database)/documents/consolidators/$(request.resource.data.consolidatorId)).data.isActive == true
           && request.resource.data.supplierName == getAfter(/databases/$(database)/documents/suppliers/$(request.resource.data.supplierId)).data.name;
         allow update: if isStaff() && validAssignment(request.resource.data)
-          && ((resource.data.status == 'assigned' && request.resource.data.status == 'issued'
+          && ((request.resource.data.get('agreedQuoteId', null) is string &&
+            selectQuote(resource.data, request.resource.data))
+          || (resource.data.status == 'assigned' && request.resource.data.status == 'issued'
+            && (!isDryAssignment(resource.data) ||
+              (approvedSeller(resource.data.supplierId)
+                && resource.data.agreedQuoteId is string
+                && matchesAgreedQuote(resource.data, get(quotePath(resource.data.agreedQuoteId)).data)))
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
               'status','amountIssued','issuedByName','issuedRecordedBy','issuedAt','acknowledgmentReceiptNo'])
             && request.resource.data.amountIssued is int && request.resource.data.amountIssued >= 0
@@ -613,9 +659,48 @@ service cloud.firestore {
             && request.resource.data.amountReturned <= 1000000000000
             && balancedOrAuthorized(resource.data, request.resource.data)));
 
+        match /quotes/{quoteId} {
+          function openForQuotes() {
+            let assignment = get(assignmentPath(assignmentId)).data;
+            return isDryAssignment(assignment) && assignment.status == 'assigned'
+              && !('agreedQuoteId' in assignment)
+              && parentBefore().status in ['approved','purchased'];
+          }
+          function validTerms(data) {
+            return data.quantityG is int && data.quantityG > 0 && data.quantityG <= 100000000
+              && (!('pricePerKg' in data) ||
+                (data.pricePerKg is int && data.pricePerKg > 0 && data.pricePerKg <= 100000000));
+          }
+          function hasText(value, maxLength) {
+            return value is string && value.size() <= maxLength && value.matches('.*[^\\s].*');
+          }
+          allow read: if isStaff();
+          allow create: if isStaff() && openForQuotes()
+            && request.resource.data.keys().hasOnly(['supplierId','supplierName','quantityG','pricePerKg','status','notes','recordedBy','createdAt'])
+            && request.resource.data.status == 'requested' && validTerms(request.resource.data)
+            && approvedSeller(request.resource.data.supplierId)
+            && request.resource.data.supplierName == get(supplierPath(request.resource.data.supplierId)).data.name
+            && isOwner(request.resource.data.recordedBy)
+            && request.resource.data.createdAt is timestamp
+            && request.resource.data.notes is string && request.resource.data.notes.size() <= 500;
+          allow update: if isStaff() && openForQuotes() && resource.data.status == 'requested'
+            && ((request.resource.data.status == 'declined'
+                && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','declineReason'])
+                && hasText(request.resource.data.declineReason, 500))
+              || (request.resource.data.status == 'agreed'
+                && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                    'status','agreedAt','quantityG','pricePerKg','agreementReference'])
+                && validTerms(request.resource.data) && request.resource.data.pricePerKg is int
+                && hasText(request.resource.data.agreementReference, 120)
+                && request.resource.data.agreedAt is timestamp
+                && approvedSeller(resource.data.supplierId)
+                && getAfter(assignmentPath(assignmentId)).data.agreedQuoteId == quoteId
+                && matchesAgreedQuote(getAfter(assignmentPath(assignmentId)).data, request.resource.data)));
+        }
+
         match /receipts/{receiptId} {
           function validReceipt(data) {
-            return data.keys().hasOnly(['receiptNo','itemId','itemName','quantity','unitPrice','pricingUnit','kind','receivedQuantity','lastReceivingId','deliveryClosed','deliveryCloseNote','deliveryClosedBy','deliveryClosedAt'])
+            return data.keys().hasOnly(['receiptNo','itemId','itemName','quantity','unitPrice','pricingUnit','kind','receivedQuantity','lastReceivingId','deliveryClosed','deliveryCloseNote','deliveryClosedBy','deliveryClosedAt','quoteId'])
               && data.receiptNo is string && data.receiptNo.matches('.*[^\\s].*')
               && data.itemId is string && data.itemName is string
               && data.quantity is int && data.quantity > 0
@@ -630,8 +715,19 @@ service cloud.firestore {
                 && data.get('deliveryCloseNote', '') is string && data.deliveryCloseNote.size() > 0 && data.deliveryCloseNote.size() <= 500
                 && data.deliveryClosedBy is string && data.deliveryClosedAt is timestamp));
           }
+          function validQuoteReceipt(data, assignment) {
+            return isDryAssignment(assignment)
+              ? isDriedBeans(data.itemId) && assignment.dryItemId == data.itemId
+                && data.quoteId == assignment.agreedQuoteId && receiptId == data.quoteId
+                && data.get('pricingUnit', '') == 'kg'
+                && data.quantity <= assignment.agreedQuantityG
+                && data.unitPrice == assignment.agreedPricePerKg
+              : !('quoteId' in data) &&
+                (data.get('kind', '') == 'wetBeans' || !isDriedBeans(data.itemId));
+          }
           allow read: if isStaff();
           allow create: if isStaff() && validReceipt(request.resource.data)
+            && validQuoteReceipt(request.resource.data, get(assignmentPath(assignmentId)).data)
             && request.resource.data.quantity <= 100000000 && request.resource.data.unitPrice <= 100000000
             && !(receiptId in get(/databases/$(database)/documents/requisitions/$(id)/assignments/$(assignmentId)).data.get('receiptIds', []))
             && request.resource.data.get('receivedQuantity', 0) == 0
@@ -759,7 +855,10 @@ service cloud.firestore {
             && data.quantityRequested is int && data.quantityRequested > 0
             && data.estimatedUnitPrice is int && data.estimatedUnitPrice >= 0
             && data.get('pricingUnit', 'legacy') in ['legacy','kg','pcs']
-            && data.get('kind', 'catalog') in ['catalog','wetBeans']
+            && data.get('kind', 'catalog') in ['catalog','wetBeans','dryBeans']
+            && (data.get('kind', '') != 'dryBeans' ||
+              (isDriedBeans(data.itemId) && data.get('pricingUnit', '') == 'kg'
+                && data.itemName == get(itemPath(data.itemId)).data.name))
             && (data.get('kind', 'catalog') != 'wetBeans' || (data.itemId == 'wet_cacao_beans_purchase' && data.itemName == 'Wet cacao beans' && data.get('pricingUnit', '') == 'kg'));
         }
         allow read: if isStaff();

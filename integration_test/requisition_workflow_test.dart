@@ -22,6 +22,7 @@ import 'package:cacao_app_prototype/models/requisition_item.dart';
 import 'package:cacao_app_prototype/models/assignment_receipt.dart';
 import 'package:cacao_app_prototype/models/consolidator.dart';
 import 'package:cacao_app_prototype/models/supplier.dart';
+import 'package:cacao_app_prototype/models/supplier_quote.dart';
 
 const host = String.fromEnvironment('EMULATOR_HOST', defaultValue: '10.0.2.2');
 const project = 'demo-cacao-req';
@@ -149,6 +150,7 @@ void main() {
       final number = await reopened.next();
       expect(number.split('-')[1], initial.first.split('-')[1]);
       expect(number.endsWith('-0006'), isTrue);
+      final quoteNumber = await reopened.next();
       await reopened.close();
       final lines = List.generate(
         53,
@@ -467,6 +469,138 @@ void main() {
           pages: [],
         ),
         throwsStateError,
+      );
+      const dryLine = RequisitionItem(
+        id: 'dry-line',
+        itemId: 'android-dried',
+        itemName: 'Dried cacao beans',
+        quantityRequested: 20000,
+        estimatedUnitPrice: 10000,
+        pricingUnit: 'kg',
+        kind: 'dryBeans',
+      );
+      const drySeller = Supplier(
+        id: 'android-dry-seller',
+        name: 'Santiago Cacao Farm',
+        isRegular: false,
+        isApproved: true,
+      );
+      await seed({
+        'inventoryItems/${dryLine.itemId}': {
+          'name': str(dryLine.itemName),
+          'category': str('bean'),
+          'variant': str('dried'),
+          'unit': str('g'),
+          'quantityOnHand': integer(2000),
+          'reorderLevel': integer(1000),
+        },
+        'suppliers/${drySeller.id}': {
+          'name': str(drySeller.name),
+          'isRegular': {'booleanValue': false},
+          'isApproved': {'booleanValue': true},
+        },
+      });
+      await repo.createDraft(
+        number: quoteNumber,
+        actor: actor,
+        trigger: RequisitionTriggerType.urgentRequest,
+        notes: '',
+        lines: [dryLine],
+      );
+      await repo.submit(
+        await repo.loadComplete((await repo.getRequisition(quoteNumber))!),
+        actor,
+      );
+      await auth.signInWithEmailAndPassword(
+        email: managerEmail,
+        password: 'local-test-123',
+      );
+      await repo.recordDecision(
+        (await repo.getRequisition(quoteNumber))!,
+        manager,
+        decision: ReviewDecision.approved,
+        reviewerName: 'Paper manager',
+        decidedAt: DateTime.now(),
+        remarks: '',
+        pages: [compressed],
+      );
+      await auth.signInWithEmailAndPassword(
+        email: email,
+        password: 'local-test-123',
+      );
+      await repo.assign(
+        (await repo.getRequisition(quoteNumber))!,
+        actor,
+        consolidator,
+        drySeller,
+        dryLine: dryLine,
+      );
+      final dryAssignment = (await repo.loadAssignments(
+        (await repo.getRequisition(quoteNumber))!,
+      )).single;
+      await repo.requestQuote(
+        quoteNumber,
+        dryAssignment,
+        drySeller,
+        actor,
+        quantityG: 20000,
+        notes: 'Requested a price for twenty kilograms',
+      );
+      final requestedQuote =
+          (await repo
+                  .watchQuotes(quoteNumber, dryAssignment.id)
+                  .firstWhere((quotes) => quotes.isNotEmpty))
+              .single;
+      expect(requestedQuote.status, QuoteStatus.requested);
+      await repo.agreeQuote(
+        quoteNumber,
+        dryAssignment,
+        requestedQuote,
+        quantityG: 18000,
+        pricePerKg: 10000,
+        agreementReference: 'Signed Q-27',
+      );
+      final selectedAssignment = (await repo.getAssignment(
+        quoteNumber,
+        dryAssignment.id,
+      ))!;
+      expect(selectedAssignment.agreedQuoteId, requestedQuote.id);
+      await repo.issueCash(
+        quoteNumber,
+        selectedAssignment,
+        drySeller,
+        actor,
+        amountIssued: 180000,
+        issuedByName: 'Paper cashier',
+      );
+      await repo.addReceipts(
+        quoteNumber,
+        (await repo.getAssignment(quoteNumber, dryAssignment.id))!,
+        actor: actor,
+        receiptNo: 'OR-27',
+        lines: [
+          AssignmentReceipt(
+            id: '',
+            receiptNo: 'OR-27',
+            itemId: dryLine.itemId,
+            itemName: dryLine.itemName,
+            quantity: 18000,
+            unitPrice: 10000,
+            pricingUnit: 'kg',
+          ),
+        ],
+      );
+      final dryReceipt = await repo.getReceipt(
+        quoteNumber,
+        dryAssignment.id,
+        requestedQuote.id,
+      );
+      expect(dryReceipt?.quoteId, requestedQuote.id);
+      expect(dryReceipt?.quantity, 18000);
+      expect(dryReceipt?.unitPrice, 10000);
+      await repo.markPurchased(
+        (await repo.getRequisition(quoteNumber))!,
+        actor,
       );
       await dir.delete(recursive: true);
 

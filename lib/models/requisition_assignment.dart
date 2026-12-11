@@ -26,6 +26,11 @@ class RequisitionAssignment {
     this.cashDifferenceCentavos,
     this.cashOverrideBy,
     this.cashOverrideReason,
+    this.dryLineId,
+    this.dryItemId,
+    this.agreedQuoteId,
+    this.agreedPricePerKg,
+    this.agreedQuantityG,
   });
 
   final String id;
@@ -50,6 +55,13 @@ class RequisitionAssignment {
   final int? cashDifferenceCentavos;
   final String? cashOverrideBy;
   final String? cashOverrideReason;
+  final String? dryLineId;
+  final String? dryItemId;
+  final String? agreedQuoteId;
+  final int? agreedPricePerKg;
+  final int? agreedQuantityG;
+
+  bool get isDryPurchase => dryItemId != null;
 
   factory RequisitionAssignment.fromFirestore(
     DocumentSnapshot<Map<String, dynamic>> snapshot, [
@@ -80,6 +92,11 @@ class RequisitionAssignment {
       cashDifferenceCentavos: data['cashDifferenceCentavos'] as int?,
       cashOverrideBy: data['cashOverrideBy'] as String?,
       cashOverrideReason: data['cashOverrideReason'] as String?,
+      dryLineId: data['dryLineId'] as String?,
+      dryItemId: data['dryItemId'] as String?,
+      agreedQuoteId: data['agreedQuoteId'] as String?,
+      agreedPricePerKg: data['agreedPricePerKg'] as int?,
+      agreedQuantityG: data['agreedQuantityG'] as int?,
     );
   }
 
@@ -108,5 +125,10 @@ class RequisitionAssignment {
       'cashDifferenceCentavos': cashDifferenceCentavos,
     if (cashOverrideBy != null) 'cashOverrideBy': cashOverrideBy,
     if (cashOverrideReason != null) 'cashOverrideReason': cashOverrideReason,
+    if (dryLineId != null) 'dryLineId': dryLineId,
+    if (dryItemId != null) 'dryItemId': dryItemId,
+    if (agreedQuoteId != null) 'agreedQuoteId': agreedQuoteId,
+    if (agreedPricePerKg != null) 'agreedPricePerKg': agreedPricePerKg,
+    if (agreedQuantityG != null) 'agreedQuantityG': agreedQuantityG,
   };
 }

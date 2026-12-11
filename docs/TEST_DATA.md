@@ -114,14 +114,14 @@ Preconditions for this set. Approved seller Shop A and dried assignment exist. A
 | F05-V02 | Valid | 20 kg offered, 1 kg rejected | Record 19 kg accepted and 1 kg rejected with a partially accepted outcome. Mold, insect, and foreign matter weights may sum to at most 1 kg. Moisture is recorded separately. |
 | F05-V03 | Valid | Replacement passes re-inspection | Record the replacement as accepted and link it to the original pickup. Both inspections remain visible in purchase and seller history. |
 | F05-V04 | Valid | seller B chosen after quote declined | Pending clarification. Accepted weight alone is paid; seller defect history updated |
-| F05-V05 | Valid | receipt for 19 kg accepted | Pending clarification. Accepted weight alone is paid; seller defect history updated |
+| F05-V05 | Valid | Receipt for 19 kg accepted | Pay for 19 kg at the agreed price per kg. The receipt links to the verified inspection chain and its total is used for cash reconciliation. |
 | F05-I01 | Invalid | unapproved seller | Pending clarification. Seller is not approved; no operational write |
-| F05-I02 | Invalid | payment before QA | Pending clarification. QA required before payment; no operational write |
+| F05-I02 | Invalid | Payment before QA | Reject the receipt until a pickup inspection is available. |
 | F05-I03 | Invalid | negative quoted price | Pending clarification. Quote must be nonnegative; no operational write |
-| F05-I04 | Invalid | rejected beans paid for | Pending clarification. Payment exceeds accepted quantity; no operational write |
-| F05-I05 | Invalid | replacement without reinspection | Pending clarification. Reinspect replacement first; no operational write |
+| F05-I04 | Invalid | Receipt includes rejected beans | Reject quantities above the payable accepted weight. |
+| F05-I05 | Invalid | Replacement without re-inspection | Reject payment while a replacement request is open. |
 | F05-E01 | Edge | Zero rejected weight | Record the entire inspected lot as accepted. A replacement request requires rejected weight. |
-| F05-E02 | Edge | All beans rejected | Record zero accepted weight with a rejected outcome. |
+| F05-E02 | Edge | All beans rejected | Close without a receipt or payment. Return the advance at cash reconciliation. |
 | F05-E03 | Edge | 0.001 kg rejected | Record exactly 1 g as rejected and subtract it from accepted weight. |
 | F05-E04 | Edge | Quote changed before agreement | Require the agreed quote on the same purchase assignment. |
 | F05-E05 | Edge | Repeat inspection of a requested replacement | Keep an append-only history. Each re-inspection references the original pickup and the preceding request. |

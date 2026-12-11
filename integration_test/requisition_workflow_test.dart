@@ -20,6 +20,7 @@ import 'package:cacao_app_prototype/features/requisitions/requisition_number.dar
 import 'package:cacao_app_prototype/features/requisitions/scan_capture_service.dart';
 import 'package:cacao_app_prototype/models/firestore_enums.dart';
 import 'package:cacao_app_prototype/models/requisition_item.dart';
+import 'package:cacao_app_prototype/models/requisition_assignment.dart';
 import 'package:cacao_app_prototype/models/assignment_receipt.dart';
 import 'package:cacao_app_prototype/models/pickup_inspection.dart';
 import 'package:cacao_app_prototype/models/consolidator.dart';
@@ -579,6 +580,32 @@ void main() {
         quoteNumber,
         dryAssignment.id,
       ))!;
+      Future<void> recordDryReceipt(
+        RequisitionAssignment assignment,
+        int grams, {
+        String? inspectionId,
+      }) => repo.addReceipts(
+        quoteNumber,
+        assignment,
+        actor: actor,
+        pickupInspectionId: inspectionId,
+        receiptNo: 'OR-27',
+        lines: [
+          AssignmentReceipt(
+            id: '',
+            receiptNo: 'OR-27',
+            itemId: dryLine.itemId,
+            itemName: dryLine.itemName,
+            quantity: grams,
+            unitPrice: 10000,
+            pricingUnit: 'kg',
+          ),
+        ],
+      );
+      await expectLater(
+        recordDryReceipt(pickupAssignment, 18000),
+        throwsStateError,
+      );
       final pickup = PickupInspectionResult(
         totalWeightG: 18000,
         rejectedWeightG: 1000,
@@ -632,29 +659,20 @@ void main() {
       );
       expect(originalPickup.receiptPath, isNull);
 
-      await repo.addReceipts(
-        quoteNumber,
-        inspectionAssignment,
-        actor: actor,
-        receiptNo: 'OR-27',
-        lines: [
-          AssignmentReceipt(
-            id: '',
-            receiptNo: 'OR-27',
-            itemId: dryLine.itemId,
-            itemName: dryLine.itemName,
-            quantity: 18000,
-            unitPrice: 10000,
-            pricingUnit: 'kg',
-          ),
-        ],
+      await expectLater(
+        recordDryReceipt(
+          inspectionAssignment,
+          17000,
+          inspectionId: originalPickup.id,
+        ),
+        throwsStateError,
       );
 
       await repo.recordPickupInspection(
         quoteNumber,
         (await repo.getAssignment(quoteNumber, dryAssignment.id))!,
         actor,
-        const PickupInspectionResult(totalWeightG: 1000, rejectedWeightG: 0),
+        const PickupInspectionResult(totalWeightG: 500, rejectedWeightG: 0),
       );
       final history = await repo
           .watchPickupInspections(quoteNumber, dryAssignment.id)
@@ -662,13 +680,13 @@ void main() {
       expect(history, hasLength(2));
       expect(history.first.pickup?.reinspectionOf, originalPickup.id);
       expect(history.first.pickup?.previousInspectionId, originalPickup.id);
-      expect(history.first.pickup?.receiptId, requestedQuote.id);
+      expect(history.first.pickup?.receiptId, isNull);
       expect(history.first.pickup?.result.outcome, PickupOutcome.accepted);
       final samples = await QualityRepository(db).recentSamples(drySeller.id);
       expect(samples, hasLength(2));
       final sellerData =
           (await db.collection('suppliers').doc(drySeller.id).get()).data()!;
-      expect(sellerData['defectRateBps'], 526);
+      expect(sellerData['defectRateBps'], 540);
       expect(sellerData['lastQualityWriteId'], history.first.id);
       final pickupLog = await db
           .collection('activityLogs')
@@ -676,17 +694,47 @@ void main() {
           .get();
       expect(pickupLog.data()?['newValues']['quoteId'], requestedQuote.id);
 
+      final readyToPay = (await repo.getAssignment(
+        quoteNumber,
+        dryAssignment.id,
+      ))!;
+      await expectLater(
+        recordDryReceipt(readyToPay, 18000, inspectionId: history.first.id),
+        throwsStateError,
+      );
+      await recordDryReceipt(readyToPay, 17500, inspectionId: history.first.id);
+      await expectLater(
+        recordDryReceipt(readyToPay, 17500, inspectionId: history.first.id),
+        throwsStateError,
+      );
       final dryReceipt = await repo.getReceipt(
         quoteNumber,
         dryAssignment.id,
         requestedQuote.id,
       );
       expect(dryReceipt?.quoteId, requestedQuote.id);
-      expect(dryReceipt?.quantity, 18000);
+      expect(dryReceipt?.quantity, 17500);
       expect(dryReceipt?.unitPrice, 10000);
+      expect(dryReceipt?.pickupInspectionId, history.first.id);
+      final paid = (await repo.getAssignment(quoteNumber, dryAssignment.id))!;
+      expect(paid.receiptTotalCentavos, 175000);
       await repo.markPurchased(
         (await repo.getRequisition(quoteNumber))!,
         actor,
+      );
+      await repo.reconcile(
+        (await repo.getRequisition(quoteNumber))!,
+        paid,
+        actor,
+        amountReturned: 5000,
+        reconciledByName: 'Paper cashier',
+      );
+      expect(
+        (await repo.getAssignment(
+          quoteNumber,
+          dryAssignment.id,
+        ))?.cashDifferenceCentavos,
+        0,
       );
       await dir.delete(recursive: true);
 

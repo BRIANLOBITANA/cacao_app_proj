@@ -106,7 +106,8 @@ class _PurchasingState extends ConsumerState<RequisitionPurchasingScreen> {
           (assignment) =>
               assignment.status == AssignmentStatus.issued &&
               assignment.amountIssued != null &&
-              assignment.receiptIds?.isNotEmpty == true,
+              (assignment.receiptIds?.isNotEmpty == true ||
+                  assignment.closedWithoutDryPurchase),
         ) ??
         false;
     return Scaffold(
@@ -313,7 +314,7 @@ class _PurchasingState extends ConsumerState<RequisitionPurchasingScreen> {
                         ),
                         if (!hasPurchaseProof)
                           const Text(
-                            'Record a cash advance and at least one receipt first.',
+                            'Record a cash advance and a receipt or close a rejected dried-bean purchase first.',
                           ),
                       ],
                       AppSpacing.gap,

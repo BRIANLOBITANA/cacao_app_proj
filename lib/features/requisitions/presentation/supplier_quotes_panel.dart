@@ -11,6 +11,7 @@ import '../../../models/firestore_enums.dart';
 import '../../../models/requisition_assignment.dart';
 import '../../../models/supplier.dart';
 import '../../../models/supplier_quote.dart';
+import '../dry_payment.dart';
 import '../requisition_providers.dart';
 import '../requisition_values.dart';
 
@@ -314,11 +315,13 @@ class DryQuoteReceiptForm extends ConsumerStatefulWidget {
   const DryQuoteReceiptForm({
     required this.requisitionId,
     required this.assignment,
+    required this.canRecord,
     super.key,
   });
 
   final String requisitionId;
   final RequisitionAssignment assignment;
+  final bool canRecord;
 
   @override
   ConsumerState<DryQuoteReceiptForm> createState() =>
@@ -327,97 +330,152 @@ class DryQuoteReceiptForm extends ConsumerStatefulWidget {
 
 class _DryQuoteReceiptFormState extends ConsumerState<DryQuoteReceiptForm> {
   final form = GlobalKey<FormState>();
-  late int quantity = widget.assignment.agreedQuantityG!;
   String receiptNo = '';
   bool saving = false;
 
   @override
   Widget build(BuildContext context) {
     final a = widget.assignment;
+    if (a.receiptIds?.isNotEmpty == true && a.dryPaymentInspectionId == null) {
+      return const SizedBox.shrink();
+    }
+    final key = (id: widget.requisitionId, assignmentId: a.id);
+    final history = ref.watch(pickupInspectionsProvider(key));
     final catalog = ref.watch(catalogProvider);
     final item = catalog.value?.items
         .where((item) => item.id == a.dryItemId && item.isDriedBeans)
         .firstOrNull;
     final actor = ref.watch(staffProvider).value;
-    final key = (id: widget.requisitionId, assignmentId: a.id);
+    final payment = DryPayment.fromHistory(
+      widget.requisitionId,
+      a,
+      history.value ?? [],
+    );
+    final canSave =
+        widget.canRecord &&
+        a.dryPaymentInspectionId == null &&
+        a.receiptIds?.isEmpty == true &&
+        payment != null &&
+        !payment.replacementPending &&
+        payment.amount <= BigInt.from(maxCashCentavos);
     return Form(
       key: form,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            'Record dried-bean receipt',
+            'Dried-bean payment',
             style: Theme.of(context).textTheme.titleMedium,
           ),
-          Text(
-            '${item?.name ?? 'Dried beans'} · ${priceLabel(a.agreedPricePerKg!, 'kg')}',
-          ),
-          if (item == null)
+          if (a.agreedPricePerKg case final price?)
+            Text('Agreed price ${priceLabel(price, 'kg')}'),
+          if (payment == null)
+            if (history.isLoading)
+              const AppAsyncState('Loading pickup inspections.', loading: true)
+            else if (history.hasError)
+              AppAsyncState(
+                'Could not load pickup inspections.',
+                retry: () => ref.invalidate(pickupInspectionsProvider(key)),
+              )
+            else
+              Text(
+                a.latestPickupInspectionId == null
+                    ? 'Record pickup quality inspection before payment.'
+                    : 'The pickup inspection history is incomplete.',
+              ),
+          if (payment != null) ...[
+            Text('Accepted weight ${formatKg(payment.acceptedWeightG)} kg'),
+            if (payment.payableWeightG != payment.acceptedWeightG)
+              Text(
+                'Payable weight ${formatKg(payment.payableWeightG)} kg under the agreed quote',
+              ),
+            if (payment.replacementPending)
+              const Text('Re-inspect the requested replacement before payment.')
+            else
+              Text(
+                a.dryPaymentInspectionId == null
+                    ? 'Amount payable ${amountPesos(payment.amount)}'
+                    : 'Recorded payment ${amountPesos(payment.amount)}',
+              ),
+            if (payment.amount > BigInt.from(maxCashCentavos))
+              const Text(
+                'The calculated amount is above the supported receipt total.',
+              ),
+          ],
+          if (canSave && payment.payableWeightG > 0 && item == null)
             AppAsyncState(
               'Dried-bean item unavailable.',
               retry: () => ref.invalidate(catalogProvider),
             ),
-          TextFormField(
-            decoration: const InputDecoration(labelText: 'Receipt number'),
-            validator: (value) => _requiredText(value, 120),
-            onSaved: (value) => receiptNo = value!.trim(),
-          ),
-          TextFormField(
-            initialValue: formatKg(quantity),
-            decoration: const InputDecoration(
-              labelText: 'Purchased weight (kg)',
+          if (canSave && payment.payableWeightG > 0)
+            TextFormField(
+              decoration: const InputDecoration(labelText: 'Receipt number'),
+              validator: (value) => _requiredText(value, 120),
+              onSaved: (value) => receiptNo = value!.trim(),
             ),
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            validator: (value) {
-              final grams = parseKgToGrams(value) ?? 0;
-              return grams > 0 && grams <= a.agreedQuantityG!
-                  ? null
-                  : 'Enter a positive weight up to the agreed quote weight.';
-            },
-            onSaved: (value) => quantity = parseKgToGrams(value)!,
-          ),
           AppSpacing.gap,
-          ElevatedButton(
-            onPressed: saving || item == null || actor == null
-                ? null
-                : () async {
-                    if (!form.currentState!.validate()) return;
-                    form.currentState!.save();
-                    setState(() => saving = true);
-                    try {
-                      await ref
-                          .read(requisitionsProvider)
-                          .addReceipts(
+          if (canSave)
+            ElevatedButton(
+              onPressed:
+                  saving ||
+                      actor == null ||
+                      (payment.payableWeightG > 0 && item == null)
+                  ? null
+                  : () async {
+                      final repo = ref.read(requisitionsProvider);
+                      setState(() => saving = true);
+                      try {
+                        if (payment.payableWeightG == 0) {
+                          await repo.closeDryPurchaseWithoutPayment(
+                            widget.requisitionId,
+                            a,
+                            actor,
+                            payment.inspectionId,
+                          );
+                        } else {
+                          if (!form.currentState!.validate()) return;
+                          form.currentState!.save();
+                          await repo.addReceipts(
                             widget.requisitionId,
                             a,
                             actor: actor,
                             receiptNo: receiptNo,
+                            pickupInspectionId: payment.inspectionId,
                             lines: [
                               AssignmentReceipt(
                                 id: '',
                                 receiptNo: receiptNo,
-                                itemId: item.id,
+                                itemId: item!.id,
                                 itemName: item.name,
-                                quantity: quantity,
-                                unitPrice: a.agreedPricePerKg!,
+                                quantity: payment.payableWeightG,
+                                unitPrice: payment.unitPrice,
                                 pricingUnit: 'kg',
                               ),
                             ],
                           );
-                      if (mounted) {
-                        ref.invalidate(receiptsProvider(key));
-                        appMessage('Receipt saved.');
+                        }
+                        if (mounted) {
+                          ref.invalidate(receiptsProvider(key));
+                          appMessage(
+                            payment.payableWeightG == 0
+                                ? 'Closed without payment.'
+                                : 'Receipt saved.',
+                          );
+                        }
+                      } catch (error) {
+                        if (mounted) {
+                          appMessage('Could not save the receipt. $error');
+                        }
+                      } finally {
+                        if (mounted) setState(() => saving = false);
                       }
-                    } catch (error) {
-                      if (mounted) {
-                        appMessage('Could not save the receipt. $error');
-                      }
-                    } finally {
-                      if (mounted) setState(() => saving = false);
-                    }
-                  },
-            child: const Text('Record receipt'),
-          ),
+                    },
+              child: Text(
+                payment.payableWeightG == 0
+                    ? 'Close without payment'
+                    : 'Record receipt',
+              ),
+            ),
         ],
       ),
     );

@@ -393,11 +393,18 @@ class _AssignmentState extends ConsumerState<RequisitionAssignmentScreen> {
                             .firstOrNull
                             ?.quantityRequested,
                       ),
-                    if (a.isDryPurchase && a.agreedQuoteId != null)
+                    if (a.isDryPurchase && a.agreedQuoteId != null) ...[
                       PickupInspectionsPanel(
                         requisitionId: widget.id,
                         assignment: a,
                       ),
+                      DryQuoteReceiptForm(
+                        requisitionId: widget.id,
+                        assignment: a,
+                        canRecord: canReceipt,
+                      ),
+                      AppSpacing.gap,
+                    ],
                     Text(switch (a.status) {
                       AssignmentStatus.assigned =>
                         a.isDryPurchase && a.agreedQuoteId == null
@@ -406,7 +413,11 @@ class _AssignmentState extends ConsumerState<RequisitionAssignmentScreen> {
                             ? 'Seller approval is required before issuing cash.'
                             : 'Next: record the cash advance for this buyer.',
                       AssignmentStatus.issued =>
-                        header?.status == RequisitionStatus.purchased
+                        a.closedWithoutDryPurchase
+                            ? 'Return the cash advance at reconciliation.'
+                            : a.isDryPurchase && a.receiptIds?.isEmpty == true
+                            ? 'Complete pickup inspection and record the dried-bean payment.'
+                            : header?.status == RequisitionStatus.purchased
                             ? 'Next: check delivery in Receiving, then settle the cash below.'
                             : 'Next: record the purchase receipt. Deliveries are entered in Receiving.',
                       AssignmentStatus.reconciled =>
@@ -538,7 +549,11 @@ class _AssignmentState extends ConsumerState<RequisitionAssignmentScreen> {
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           if (lines.isEmpty)
-                            const AppAsyncState('No receipt lines yet.'),
+                            AppAsyncState(
+                              a.closedWithoutDryPurchase
+                                  ? 'No purchase recorded. Return the cash advance at reconciliation.'
+                                  : 'No receipt lines yet.',
+                            ),
                           for (final line in lines) ...[
                             AppListRow(
                               title: line.itemName,
@@ -571,7 +586,8 @@ class _AssignmentState extends ConsumerState<RequisitionAssignmentScreen> {
                               ),
                           ] else if (header?.status ==
                                   RequisitionStatus.purchased &&
-                              lines.isNotEmpty) ...[
+                              (lines.isNotEmpty ||
+                                  a.closedWithoutDryPurchase)) ...[
                             Text(
                               'Reconcile',
                               style: Theme.of(context).textTheme.titleMedium,
@@ -677,14 +693,6 @@ class _AssignmentState extends ConsumerState<RequisitionAssignmentScreen> {
                         ],
                       ),
                     ),
-                    if (canReceipt &&
-                        a.isDryPurchase &&
-                        a.receiptIds?.isEmpty == true &&
-                        a.agreedQuoteId != null)
-                      DryQuoteReceiptForm(
-                        requisitionId: widget.id,
-                        assignment: a,
-                      ),
                     if (canReceipt && !a.isDryPurchase) ...[
                       AppSpacing.gap,
                       Text(

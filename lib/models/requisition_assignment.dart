@@ -32,6 +32,7 @@ class RequisitionAssignment {
     this.agreedPricePerKg,
     this.agreedQuantityG,
     this.latestPickupInspectionId,
+    this.dryPaymentInspectionId,
   });
 
   final String id;
@@ -62,11 +63,18 @@ class RequisitionAssignment {
   final int? agreedPricePerKg;
   final int? agreedQuantityG;
   final String? latestPickupInspectionId;
+  final String? dryPaymentInspectionId;
 
   bool get isDryPurchase => dryItemId != null;
+  bool get closedWithoutDryPurchase =>
+      isDryPurchase &&
+      dryPaymentInspectionId != null &&
+      receiptIds?.isEmpty == true &&
+      receiptTotalCentavos == 0;
   bool get canRecordPickupInspection =>
       isDryPurchase &&
       agreedQuoteId != null &&
+      dryPaymentInspectionId == null &&
       status != AssignmentStatus.reconciled;
 
   factory RequisitionAssignment.fromFirestore(
@@ -104,6 +112,7 @@ class RequisitionAssignment {
       agreedPricePerKg: data['agreedPricePerKg'] as int?,
       agreedQuantityG: data['agreedQuantityG'] as int?,
       latestPickupInspectionId: data['latestPickupInspectionId'] as String?,
+      dryPaymentInspectionId: data['dryPaymentInspectionId'] as String?,
     );
   }
 
@@ -139,5 +148,7 @@ class RequisitionAssignment {
     if (agreedQuantityG != null) 'agreedQuantityG': agreedQuantityG,
     if (latestPickupInspectionId != null)
       'latestPickupInspectionId': latestPickupInspectionId,
+    if (dryPaymentInspectionId != null)
+      'dryPaymentInspectionId': dryPaymentInspectionId,
   };
 }

@@ -11,6 +11,8 @@
 // Dry pickup records extend inspections with an assignment, agreed quote, defect
 // weights in grams and an append-only replacement chain. Signature evidence is
 // stored separately, and each save advances the purchase, seller and audit records.
+// Accepted weight can be verified from the original inspection through each
+// replacement. New dry receipts link the verified tip and finalize the assignment.
 rules_version = '2';
 
 service cloud.firestore {
@@ -45,6 +47,10 @@ service cloud.firestore {
     function dryingPath(id) { return /databases/$(database)/documents/dryingRuns/$(id); }
     function inspectionPath(inspectionId) {
       return /databases/$(database)/documents/inspections/$(inspectionId);
+    }
+    function closedWithoutDryPurchase(assignment) {
+      return 'dryItemId' in assignment && assignment.get('dryPaymentInspectionId', null) is string
+        && assignment.get('receiptIds', []).size() == 0 && assignment.receiptTotalCentavos == 0;
     }
     function matchesAgreedQuote(assignment, quote) {
       return quote.status == 'agreed'
@@ -477,11 +483,13 @@ service cloud.firestore {
 
       function hasPurchaseProof(assignmentId) {
         let assignment = get(assignmentPath(assignmentId)).data;
-        let firstReceipt = assignment.get('receiptIds', [])[0];
+        let receiptIds = assignment.get('receiptIds', []);
         return assignmentId in resource.data.get('assignmentIds', [])
           && assignment.status == 'issued' && assignment.amountIssued is int
           && assignment.amountIssued >= 0
-          && exists(/databases/$(database)/documents/requisitions/$(id)/assignments/$(assignmentId)/receipts/$(firstReceipt));
+          && (closedWithoutDryPurchase(assignment)
+            || (receiptIds.size() > 0
+              && exists(/databases/$(database)/documents/requisitions/$(id)/assignments/$(assignmentId)/receipts/$(receiptIds[0]))));
       }
 
       allow update: if canReviewRequisitions()
@@ -525,7 +533,7 @@ service cloud.firestore {
         function advancesPickupInspection(after) {
           let path = inspectionPath(after.latestPickupInspectionId);
           let inspection = getAfter(path).data;
-          return !exists(path)
+          return !('dryPaymentInspectionId' in after) && !exists(path)
             && inspection.stage == 'pickup' && inspection.beanType == 'dry'
             && inspection.requisitionId == id && inspection.assignmentId == assignmentId
             && inspection.inspectedBy == request.auth.uid;
@@ -553,12 +561,14 @@ service cloud.firestore {
             'reconciledRecordedBy','reconciledAt','reconciledReceiptIds',
             'receiptTotalCentavos','cashDifferenceCentavos','cashOverrideBy','cashOverrideReason',
             'dryLineId','dryItemId','agreedQuoteId','agreedQuantityG','agreedPricePerKg',
-            'latestPickupInspectionId'])
+            'latestPickupInspectionId','dryPaymentInspectionId'])
             && (isDryAssignment(data) ? data.dryItemId is string && data.dryLineId is string
               : !('dryLineId' in data))
             && (!('latestPickupInspectionId' in data)
               || (isDryAssignment(data) && data.latestPickupInspectionId is string
                 && data.latestPickupInspectionId.matches('^[^/]{1,120}$')))
+            && (!('dryPaymentInspectionId' in data) ||
+              (isDryAssignment(data) && data.dryPaymentInspectionId == data.latestPickupInspectionId))
             && data.consolidatorId is string && data.consolidatorName is string
             && data.supplierId is string && data.supplierName is string
             && data.assignedAt is timestamp && data.status in ['assigned','issued','reconciled']
@@ -601,6 +611,8 @@ service cloud.firestore {
             && log.action == action && log.newValues.requisitionId == id
             && (action == 'issue_cash'
               ? log.newValues.amountIssued == expectedTotal && log.newValues.cashierName == request.resource.data.issuedByName
+              : action == 'record_no_dry_purchase'
+                ? log.newValues.pickupInspectionId == request.resource.data.dryPaymentInspectionId
               : log.newValues.receiptTotalCentavos == expectedTotal
                 && log.newValues.lineCount == request.resource.data.receiptIds.size() - resource.data.get('receiptIds', []).size());
         }
@@ -616,6 +628,27 @@ service cloud.firestore {
             && after.receiptTotalCentavos == before.get('receiptTotalCentavos', 0)
               + newReceiptCost(ids, n) + newReceiptCost(ids, n + 1) + newReceiptCost(ids, n + 2)
             && hasAssignmentLog('receipts_' + string(ids.size()), 'record_receipts', after.receiptTotalCentavos);
+        }
+        function validDryPaymentBasis(assignment, inspection) {
+          return inspection.stage == 'pickup' && inspection.beanType == 'dry'
+            && inspection.requisitionId == id && inspection.assignmentId == assignmentId
+            && inspection.quoteId == assignment.agreedQuoteId
+            && inspection.supplierId == assignment.supplierId
+            && inspection.replacementRequired == false
+            && inspection.acceptedThroughG is int && inspection.acceptedThroughG >= 0;
+        }
+        function startsDryPayment(before, after) {
+          return isDryAssignment(before) && before.status == 'issued' && after.status == 'issued'
+            && before.get('receiptIds', []).size() == 0
+            && !('dryPaymentInspectionId' in before)
+            && before.get('latestPickupInspectionId', null) is string
+            && after.dryPaymentInspectionId == before.latestPickupInspectionId;
+        }
+        function recordsNoDryPurchase(before, after) {
+          let inspection = get(inspectionPath(before.latestPickupInspectionId)).data;
+          return closedWithoutDryPurchase(after) && validDryPaymentBasis(before, inspection)
+            && inspection.acceptedThroughG == 0
+            && hasAssignmentLog('no_dry_purchase', 'record_no_dry_purchase', 0);
         }
         function balancedOrAuthorized(before, after) {
           let ids = before.get('receiptIds', []);
@@ -638,7 +671,7 @@ service cloud.firestore {
           && assignmentId == parentAfter().lastAssignmentId
           && assignmentId in parentAfter().assignmentIds
           && request.resource.data.status == 'assigned'
-          && !request.resource.data.keys().hasAny(['agreedQuoteId','agreedQuantityG','agreedPricePerKg','latestPickupInspectionId'])
+          && !request.resource.data.keys().hasAny(['agreedQuoteId','agreedQuantityG','agreedPricePerKg','latestPickupInspectionId','dryPaymentInspectionId'])
           && (!isDryAssignment(request.resource.data) || validDryAssignment(request.resource.data))
           && request.resource.data.get('receiptIds', []).size() == 0
           && request.resource.data.get('receiptTotalCentavos', 0) == 0
@@ -670,8 +703,15 @@ service cloud.firestore {
               ? (request.resource.data.acknowledgmentReceiptNo is string && request.resource.data.acknowledgmentReceiptNo.matches('.*[^\\s].*'))
               : request.resource.data.acknowledgmentReceiptNo == null))
           || (resource.data.status == 'issued' && request.resource.data.status == 'issued'
+            && !isDryAssignment(resource.data)
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['receiptIds','receiptTotalCentavos'])
             && recordsReceipts(resource.data, request.resource.data))
+          || (request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'dryPaymentInspectionId','receiptIds','receiptTotalCentavos'])
+            && startsDryPayment(resource.data, request.resource.data)
+            && ((request.resource.data.receiptIds == [resource.data.agreedQuoteId]
+                && recordsReceipts(resource.data, request.resource.data))
+              || recordsNoDryPurchase(resource.data, request.resource.data)))
           || (resource.data.status == 'issued' && request.resource.data.status == 'issued'
             && !('receiptTotalCentavos' in resource.data)
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['receiptTotalCentavos'])
@@ -683,7 +723,8 @@ service cloud.firestore {
             && parentBefore().status == 'purchased'
             && parentAfter().lastAssignmentId == assignmentId
             && parentAfter().revision == parentBefore().revision + 1
-            && request.resource.data.get('receiptIds', []).size() > 0
+            && (request.resource.data.get('receiptIds', []).size() > 0
+              || closedWithoutDryPurchase(resource.data))
             && request.resource.data.reconciledReceiptIds == resource.data.receiptIds
             && request.resource.data.amountReturned is int && request.resource.data.amountReturned >= 0
             && request.resource.data.reconciledByName is string && request.resource.data.reconciledByName.matches('.*[^\\s].*')
@@ -733,7 +774,7 @@ service cloud.firestore {
 
         match /receipts/{receiptId} {
           function validReceipt(data) {
-            return data.keys().hasOnly(['receiptNo','itemId','itemName','quantity','unitPrice','pricingUnit','kind','receivedQuantity','lastReceivingId','deliveryClosed','deliveryCloseNote','deliveryClosedBy','deliveryClosedAt','quoteId'])
+            return data.keys().hasOnly(['receiptNo','itemId','itemName','quantity','unitPrice','pricingUnit','kind','receivedQuantity','lastReceivingId','deliveryClosed','deliveryCloseNote','deliveryClosedBy','deliveryClosedAt','quoteId','pickupInspectionId'])
               && data.receiptNo is string && data.receiptNo.matches('.*[^\\s].*')
               && data.itemId is string && data.itemName is string
               && data.quantity is int && data.quantity > 0
@@ -748,14 +789,22 @@ service cloud.firestore {
                 && data.get('deliveryCloseNote', '') is string && data.deliveryCloseNote.size() > 0 && data.deliveryCloseNote.size() <= 500
                 && data.deliveryClosedBy is string && data.deliveryClosedAt is timestamp));
           }
+          function validPaidDryWeight(data, assignment) {
+            let inspection = get(inspectionPath(data.pickupInspectionId)).data;
+            return validDryPaymentBasis(assignment, inspection)
+              && data.quantity == (inspection.acceptedThroughG < assignment.agreedQuantityG
+                ? inspection.acceptedThroughG : assignment.agreedQuantityG);
+          }
           function validQuoteReceipt(data, assignment) {
             return isDryAssignment(assignment)
               ? isDriedBeans(data.itemId) && assignment.dryItemId == data.itemId
                 && data.quoteId == assignment.agreedQuoteId && receiptId == data.quoteId
                 && data.get('pricingUnit', '') == 'kg'
-                && data.quantity <= assignment.agreedQuantityG
                 && data.unitPrice == assignment.agreedPricePerKg
-              : !('quoteId' in data) &&
+                && data.pickupInspectionId == assignment.latestPickupInspectionId
+                && getAfter(assignmentPath(assignmentId)).data.dryPaymentInspectionId == data.pickupInspectionId
+                && validPaidDryWeight(data, assignment)
+              : !data.keys().hasAny(['quoteId','pickupInspectionId']) &&
                 (data.get('kind', '') == 'wetBeans' || !isDriedBeans(data.itemId));
           }
           allow read: if isStaff();
@@ -1149,6 +1198,10 @@ service cloud.firestore {
         return after.status == 'issued'
           && (data.action == 'issue_cash'
             ? entry == key + 'issue' && before.status == 'assigned'
+            : data.action == 'record_no_dry_purchase'
+              ? entry == key + 'no_dry_purchase' && before.status == 'issued'
+                && !('dryPaymentInspectionId' in before) && closedWithoutDryPurchase(after)
+                && data.newValues.pickupInspectionId == after.dryPaymentInspectionId
             : data.action == 'record_receipts' && before.status == 'issued'
               && entry == key + 'receipts_' + string(after.receiptIds.size())
               && after.receiptIds.size() > before.get('receiptIds', []).size());
@@ -1265,6 +1318,7 @@ service cloud.firestore {
         let previousId = assignment.get('latestPickupInspectionId', null);
         let quote = /databases/$(database)/documents/requisitions/$(data.requisitionId)/assignments/$(data.assignmentId)/quotes/$(data.quoteId);
         return assignment.dryItemId is string && assignment.status in ['assigned','issued']
+          && !('dryPaymentInspectionId' in getAfter(path).data)
           && data.quoteId == assignment.agreedQuoteId && data.supplierId == assignment.supplierId
           && data.consolidatorName == assignment.consolidatorName
           && data.supplierName == getAfter(/databases/$(database)/documents/suppliers/$(data.supplierId)).data.name
@@ -1318,7 +1372,25 @@ service cloud.firestore {
           && validPickupLink(data)
           && !exists(log) && pickupAuditMatches(getAfter(log).data, data, id);
       }
+      function validAccumulatedAcceptance(data, previousId, accepted) {
+        let previous = get(inspectionPath(previousId)).data;
+        return followsReplacementRequest(data, previousId)
+          && previous.acceptedThroughG is int
+          && data.acceptedThroughG == previous.acceptedThroughG + accepted;
+      }
+      function verifiesAcceptedWeight(data) {
+        let accepted = data.outcome in ['accepted', 'partiallyAccepted'] ? data.acceptedWeightG : 0;
+        return data.stage == 'pickup' && data.beanType == 'dry'
+          && data.diff(resource.data).affectedKeys().hasOnly(['acceptedThroughG'])
+          && data.acceptedThroughG is int && data.acceptedThroughG >= 0
+          && data.acceptedThroughG <= 100000000
+          && (resource.data.get('acceptedThroughG', data.acceptedThroughG) == data.acceptedThroughG)
+          && (data.get('previousInspectionId', null) == null
+            ? !('reinspectionOf' in data) && data.acceptedThroughG == accepted
+            : validAccumulatedAcceptance(data, data.previousInspectionId, accepted));
+      }
       allow read: if isStaff();
+      allow update: if isStaff() && verifiesAcceptedWeight(request.resource.data);
       allow create: if isStaff() && validInspection(request.resource.data)
         && (request.resource.data.keys().hasOnly(['supplierId','supplierName','receiptPath',
             'inspectedBy','totalWeightG','defectiveWeightG','grade','inspectedAt','defectRateBps'])

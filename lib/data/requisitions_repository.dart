@@ -5,6 +5,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 
 import '../features/requisitions/requisition_values.dart';
+import '../features/requisitions/dry_payment.dart';
 import '../models/assignment_receipt.dart';
 import '../models/requisition.dart';
 import '../models/requisition_assignment.dart';
@@ -1127,6 +1128,7 @@ class RequisitionsRepository {
     required AppUser actor,
     required String receiptNo,
     required List<AssignmentReceipt> lines,
+    String? pickupInspectionId,
   }) async {
     if (assignment.status != AssignmentStatus.issued) {
       throw StateError('Issue cash before recording receipts.');
@@ -1166,17 +1168,26 @@ class RequisitionsRepository {
         'Receipts changed. Reload the assignment before saving.',
       );
     }
-    if (current.isDryPurchase &&
-        (prior.isNotEmpty ||
-            lines.length != 1 ||
-            current.agreedQuoteId == null ||
-            lines.single.itemId != current.dryItemId ||
-            lines.single.pricingUnit != 'kg' ||
-            lines.single.quantity > current.agreedQuantityG! ||
-            lines.single.unitPrice != current.agreedPricePerKg)) {
-      throw StateError(
-        'Record one dried-bean receipt against the agreed weight and price.',
+    if (current.isDryPurchase) {
+      if (prior.isNotEmpty ||
+          lines.length != 1 ||
+          lines.single.itemId != current.dryItemId ||
+          lines.single.isWetBeans ||
+          lines.single.pricingUnit != 'kg') {
+        throw StateError('Record one receipt for the dried-bean assignment.');
+      }
+      final payment = await _dryPayment(
+        requisitionId,
+        current,
+        pickupInspectionId,
       );
+      if (lines.single.quantity != payment.payableWeightG ||
+          lines.single.unitPrice != payment.unitPrice) {
+        throw StateError(
+          'Use the payable weight and agreed quote price shown on the assignment.',
+        );
+      }
+      await _verifyDryPaymentWeights(payment);
     }
     final oldTotal = receiptTotal(prior);
     final newTotal = oldTotal + receiptTotal(lines);
@@ -1207,12 +1218,14 @@ class RequisitionsRepository {
           pricingUnit: line.pricingUnit,
           kind: line.kind,
           quoteId: current.agreedQuoteId,
+          pickupInspectionId: current.isDryPurchase ? pickupInspectionId : null,
         ),
       );
     }
     batch.update(assignmentRef, {
       'receiptIds': ids,
       'receiptTotalCentavos': newTotal.toInt(),
+      if (current.isDryPurchase) 'dryPaymentInspectionId': pickupInspectionId,
     });
     _assignmentLog(
       batch,
@@ -1229,6 +1242,99 @@ class RequisitionsRepository {
       },
     );
     return batch.commit();
+  }
+
+  Future<DryPayment> _dryPayment(
+    String requisitionId,
+    RequisitionAssignment assignment,
+    String? expectedInspectionId,
+  ) async {
+    if (!assignment.isDryPurchase ||
+        assignment.status != AssignmentStatus.issued ||
+        assignment.receiptIds?.isEmpty != true ||
+        assignment.dryPaymentInspectionId != null) {
+      throw StateError(
+        'This assignment is unavailable for dried-bean payment.',
+      );
+    }
+    if (assignment.latestPickupInspectionId == null) {
+      throw StateError('Record pickup quality inspection before payment.');
+    }
+    if (expectedInspectionId != assignment.latestPickupInspectionId) {
+      throw StateError(
+        'Pickup inspection changed. Review the updated payment amount.',
+      );
+    }
+    final history = await QualityRepository(_firestore).inspections
+        .where('assignmentId', isEqualTo: assignment.id)
+        .get(const GetOptions(source: Source.server));
+    final payment = DryPayment.fromHistory(
+      requisitionId,
+      assignment,
+      history.docs.map((doc) => doc.data()),
+    );
+    if (payment == null) {
+      throw StateError('The pickup inspection history is incomplete.');
+    }
+    if (payment.replacementPending) {
+      throw StateError('Re-inspect the requested replacement before payment.');
+    }
+    return payment;
+  }
+
+  Future<void> _verifyDryPaymentWeights(DryPayment payment) async {
+    // Verify each immutable link independently so older or long histories fit
+    // within Firestore rules' per-request document access limits.
+    final inspections = QualityRepository(_firestore).inspections;
+    var accepted = 0;
+    for (final inspection in payment.inspections) {
+      accepted += eligibleDryWeight(inspection.pickup!.result);
+      if (inspection.acceptedThroughG != accepted) {
+        await inspections.doc(inspection.id).update({
+          'acceptedThroughG': accepted,
+        });
+      }
+    }
+  }
+
+  Future<void> closeDryPurchaseWithoutPayment(
+    String requisitionId,
+    RequisitionAssignment assignment,
+    AppUser actor,
+    String pickupInspectionId,
+  ) async {
+    final assignmentRef = assignments(requisitionId).doc(assignment.id);
+    final current = (await assignmentRef.get()).data();
+    if (current == null) {
+      throw StateError('The purchase assignment is unavailable.');
+    }
+    final payment = await _dryPayment(
+      requisitionId,
+      current,
+      pickupInspectionId,
+    );
+    if (payment.payableWeightG != 0) {
+      throw StateError(
+        'The inspection has accepted beans to record on a receipt.',
+      );
+    }
+    await _verifyDryPaymentWeights(payment);
+    final batch = _firestore.batch()
+      ..update(assignmentRef, {
+        'dryPaymentInspectionId': pickupInspectionId,
+        'receiptTotalCentavos': 0,
+      });
+    _assignmentLog(
+      batch,
+      requisitionId,
+      assignment.id,
+      actor,
+      action: 'record_no_dry_purchase',
+      sequence: 'no_dry_purchase',
+      description: 'Closed dried-bean pickup with no accepted weight or supplier payment.',
+      values: {'pickupInspectionId': pickupInspectionId},
+    );
+    await batch.commit();
   }
 
   void _requireCheckableLegacyReceipts(
@@ -1257,15 +1363,17 @@ class RequisitionsRepository {
       final firstId = assignment.receiptIds?.firstOrNull;
       if (assignment.status == AssignmentStatus.issued &&
           assignment.amountIssued != null &&
-          firstId != null &&
-          await getReceipt(header.id, assignment.id, firstId) != null) {
+          (assignment.closedWithoutDryPurchase ||
+              (firstId != null &&
+                  await getReceipt(header.id, assignment.id, firstId) !=
+                      null))) {
         proof = assignment;
         break;
       }
     }
     if (proof == null) {
       throw StateError(
-        'Record a cash advance and at least one receipt before marking purchasing done.',
+        'Record a cash advance and a receipt or close a rejected dried-bean purchase first.',
       );
     }
     final revision = header.revision + 1;
@@ -1314,7 +1422,7 @@ class RequisitionsRepository {
       throw StateError('The assignment list is incomplete.');
     }
     final lines = await loadReceipts(header.id, currentAssignment);
-    if (lines.isEmpty) {
+    if (lines.isEmpty && !currentAssignment.closedWithoutDryPurchase) {
       throw StateError('Record at least one receipt line first.');
     }
     if (currentAssignment.receiptTotalCentavos == null) {

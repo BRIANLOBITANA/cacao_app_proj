@@ -15,13 +15,6 @@ import '../../../models/requisition_assignment.dart';
 import '../requisition_providers.dart';
 import '../scan_capture_service.dart';
 
-final _pickupInspectionsProvider = StreamProvider.autoDispose
-    .family<List<Inspection>, ({String id, String assignmentId})>(
-      (ref, key) => ref
-          .watch(requisitionsProvider)
-          .watchPickupInspections(key.id, key.assignmentId),
-    );
-
 class PickupInspectionsPanel extends ConsumerWidget {
   const PickupInspectionsPanel({
     super.key,
@@ -98,7 +91,7 @@ class PickupInspectionsPanel extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final key = (id: requisitionId, assignmentId: assignment.id);
-    final history = ref.watch(_pickupInspectionsProvider(key));
+    final history = ref.watch(pickupInspectionsProvider(key));
     final actor = ref.watch(staffProvider).value;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -113,7 +106,7 @@ class PickupInspectionsPanel extends ConsumerWidget {
               const AppAsyncState('Loading pickup history.', loading: true),
           error: (_, _) => AppAsyncState(
             'Could not load pickup history.',
-            retry: () => ref.invalidate(_pickupInspectionsProvider(key)),
+            retry: () => ref.invalidate(pickupInspectionsProvider(key)),
           ),
           data: (inspections) {
             final latestId = assignment.latestPickupInspectionId;

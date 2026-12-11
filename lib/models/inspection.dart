@@ -11,6 +11,7 @@ class Inspection {
     this.receiptPath,
     this.defectRateBps,
     this.pickup,
+    this.acceptedThroughG,
     required this.inspectedBy,
     required this.totalWeightG,
     required this.defectiveWeightG,
@@ -24,6 +25,7 @@ class Inspection {
   final String? receiptPath;
   final int? defectRateBps;
   final PickupInspection? pickup;
+  final int? acceptedThroughG;
   final String inspectedBy;
   final int totalWeightG;
   final int defectiveWeightG;
@@ -41,6 +43,7 @@ class Inspection {
       supplierName: data['supplierName'] as String,
       receiptPath: data['receiptPath'] as String?,
       defectRateBps: data['defectRateBps'] as int?,
+      acceptedThroughG: data['acceptedThroughG'] as int?,
       pickup: data['stage'] == 'pickup' && data['beanType'] == 'dry'
           ? PickupInspection.fromMap(data)
           : null,
@@ -57,6 +60,7 @@ class Inspection {
     'supplierName': supplierName,
     'receiptPath': receiptPath,
     if (defectRateBps != null) 'defectRateBps': defectRateBps,
+    if (acceptedThroughG != null) 'acceptedThroughG': acceptedThroughG,
     'inspectedBy': inspectedBy,
     'totalWeightG': totalWeightG,
     'defectiveWeightG': defectiveWeightG,

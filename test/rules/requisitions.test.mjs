@@ -529,7 +529,10 @@ test('dry quotes require approved sellers, paired signed selection, and receipt 
   await check(commit(buyer.token,...receiveReceipt({quoteId:'original'})),403);
   await check(commit(buyer.token,...receiveReceipt({unitPrice:11000},187000)),403);
   await check(commit(buyer.token,...receiveReceipt({quantity:19000},190000)),403);
-  await check(commit(buyer.token,...receiveReceipt({})));
+  await check(commit(buyer.token,...receiveReceipt({})),403);
+  // A quote-only receipt saved by an earlier version remains valid purchase proof.
+  await check(commit('owner', ...receiveReceipt({}).slice(0, 2)));
+  await check(fetch(db+'/'+purchaseReceipt,{headers:{Authorization:'Bearer '+buyer.token}}));
   await check(commit(buyer.token,write(path,{status:'purchased',revision:5,purchaseProofAssignmentId:'dry'},true),
     actionLog(rid,buyer,'purchase',5)));
   await check(fetch(db+'/'+quote,{headers:{Authorization:'Bearer '+buyer.token}}));
@@ -570,8 +573,8 @@ test('pickup QA requires an agreed dry quote, consistent weights and a linked re
   const result = {
     ...seller,quoteId:'selected',inspectedBy:buyer.uid,
     requisitionId:rid,consolidatorName:'Buyer',stage:'pickup',beanType:'dry',
-    totalWeightG:21000,acceptedWeightG:20000,rejectedWeightG:1000,defectiveWeightG:1000,
-    defectRateBps:476,grade:'A',outcome:'partiallyAccepted',
+    totalWeightG:19000,acceptedWeightG:18000,rejectedWeightG:1000,defectiveWeightG:1000,
+    defectRateBps:526,grade:'B',outcome:'partiallyAccepted',
     moldWeightG:500,insectWeightG:300,moistureIssue:true,foreignMatterWeightG:200,
     replacementRequired:true,notes:'Replace affected beans',
   };
@@ -598,10 +601,10 @@ test('pickup QA requires an agreed dry quote, consistent weights and a linked re
   await check(commit(buyer.token,...append(firstId,{},wetAssignment)),403);
   for (const changes of [
     {quoteId:'other'}, {supplierId:'wrong-seller'}, {inspectedBy:admin.uid},
-    {acceptedWeightG:20001}, {rejectedWeightG:-1}, {outcome:'accepted'}, {defectRateBps:477},
+    {acceptedWeightG:18001}, {rejectedWeightG:-1}, {outcome:'accepted'}, {defectRateBps:527},
     {moldWeightG:-1}, {insectWeightG:301}, {moistureIssue:'false'}, {extra:true},
     {reinspectionOf:'some-other-pickup'}, {receiptId:'selected',receiptPath},
-    {rejectedWeightG:0,defectiveWeightG:0,defectRateBps:0,acceptedWeightG:21000,
+    {rejectedWeightG:0,defectiveWeightG:0,defectRateBps:0,acceptedWeightG:19000,
       moldWeightG:0,insectWeightG:0,foreignMatterWeightG:0,outcome:'accepted'},
   ]) {
     await check(commit(buyer.token,...append(firstId,changes)),403);
@@ -619,17 +622,21 @@ test('pickup QA requires an agreed dry quote, consistent weights and a linked re
   await check(commit(buyer.token,...initial,evidence),403);
   await check(commit(buyer.token,write(qa+firstId,{moldWeightG:0},true)),403);
 
-  // The unchanged quote-based receipt flow can still record a receipt after QA.
-  await check(commit(buyer.token,
-    write(assignment,{receiptIds:['selected'],receiptTotalCentavos:200000},true),
-    write(receiptPath,{receiptNo:'OR-PICKUP',itemId:'beans',itemName:'Beans',
-      quantity:20000,unitPrice:10000,pricingUnit:'kg',quoteId:'selected'}),
+  const verify = (id, grams) => write(qa+id,{acceptedThroughG:grams},true);
+  const pay = (inspectionId, quantity, overrides = {}, total = quantity * 10) => [
+    write(assignment,{receiptIds:['selected'],receiptTotalCentavos:total,
+      dryPaymentInspectionId:inspectionId},true),
+    write(receiptPath,{receiptNo:'OR-PICKUP',itemId:'beans',itemName:'Beans',quantity,
+      unitPrice:10000,pricingUnit:'kg',quoteId:'selected',pickupInspectionId:inspectionId,...overrides}),
     assignmentLog(rid,'dry',buyer,'record_receipts','receipts_1',
-      {receiptNo:'OR-PICKUP',lineCount:1,receiptTotalCentavos:200000}),
-  ));
+      {receiptNo:'OR-PICKUP',lineCount:1,receiptTotalCentavos:total}),
+  ];
+  await check(commit(buyer.token,verify(firstId,19000)),403);
+  await check(commit(buyer.token,verify(firstId,18000)));
+  await check(commit(buyer.token,...pay(firstId,18000)),403);
 
   const replacement = {
-    reinspectionOf:firstId,previousInspectionId:firstId,receiptId:'selected',receiptPath,
+    reinspectionOf:firstId,previousInspectionId:firstId,
     totalWeightG:1000,acceptedWeightG:0,rejectedWeightG:1000,defectiveWeightG:1000,
     defectRateBps:10000,grade:'D',outcome:'rejected',
   };
@@ -648,6 +655,20 @@ test('pickup QA requires an agreed dry quote, consistent weights and a linked re
   await check(commit(buyer.token,...append(finalId,{...accepted,previousInspectionId:firstId})),403);
   await check(commit(buyer.token,...append(finalId,accepted)));
   await check(commit(buyer.token,...append(lateId,{...accepted,previousInspectionId:finalId})),403);
+  await check(commit(buyer.token,...pay(finalId,19000)),403);
+  await check(commit(buyer.token,verify(finalId,19000)),403);
+  await check(commit(buyer.token,verify(replacementId,19000)),403);
+  await check(commit(buyer.token,verify(replacementId,18000)));
+  await check(commit(buyer.token,verify(finalId,20000)),403);
+  await check(commit(buyer.token,verify(finalId,19000)));
+  await check(commit(buyer.token,...pay(firstId,18000)),403);
+  await check(commit(buyer.token,...pay(finalId,20000)),403);
+  await check(commit(buyer.token,...pay(finalId,1000)),403);
+  await check(commit(buyer.token,...pay(finalId,19000,{unitPrice:10001})),403);
+  await check(commit(buyer.token,...pay(finalId,19000,{pickupInspectionId:replacementId})),403);
+  await check(commit(buyer.token,...pay(finalId,19000,{},190001)),403);
+  await check(commit(buyer.token,...pay(finalId,19000)));
+  await check(commit(buyer.token,...pay(finalId,19000)),403);
 
   const headers = {Authorization:'Bearer '+buyer.token};
   for (const doc of [qa+firstId,qa+replacementId,qa+finalId,evidencePath,legacyInspection,
@@ -657,4 +678,41 @@ test('pickup QA requires an agreed dry quote, consistent weights and a linked re
   const supplier = await (await fetch(db+'/'+supplierPath,{headers})).json();
   assert.equal(supplier.fields.lastQualityWriteId.stringValue,finalId);
   await check(fetch(db+'/'+qa+firstId),403);
+});
+
+test('a fully rejected dry pickup closes with no receipt and reconciles the full advance', async () => {
+  const rid = id+'-no-dry-purchase';
+  const path = 'requisitions/'+rid;
+  const assignment = path+'/assignments/dry';
+  const inspectionId = code+'-all-rejected';
+  const inspection = 'inspections/'+inspectionId;
+  await check(commit('owner',
+    write(path,{...header(),requisitionNo:rid,status:'approved',revision:4,
+      assignmentIds:['dry'],openAssignmentCount:1,lastAssignmentId:'dry'}),
+    write(assignment,{consolidatorId:'buyer',consolidatorName:'Buyer',supplierId:'seller',
+      supplierName:'Seller',assignedAt:ts,status:'issued',amountIssued:10000,receiptIds:[],
+      dryLineId:'line',dryItemId:'beans',agreedQuoteId:'quote',agreedQuantityG:1000,
+      agreedPricePerKg:10000,latestPickupInspectionId:inspectionId}),
+    write(inspection,{requisitionId:rid,assignmentId:'dry',quoteId:'quote',supplierId:'seller',
+      stage:'pickup',beanType:'dry',outcome:'rejected',acceptedWeightG:0,
+      totalWeightG:1000,rejectedWeightG:1000,replacementRequired:false}),
+  ));
+  const close = write(assignment,{dryPaymentInspectionId:inspectionId,receiptTotalCentavos:0},true);
+  const audit = assignmentLog(rid,'dry',buyer,'record_no_dry_purchase','no_dry_purchase',
+    {pickupInspectionId:inspectionId});
+  await check(commit(buyer.token,close,audit),403);
+  await check(commit(buyer.token,write(inspection,{acceptedThroughG:0},true)));
+  await check(commit(buyer.token,close),403);
+  await check(commit(buyer.token,close,audit));
+  await check(commit(buyer.token,close,audit),403);
+  await check(commit(buyer.token,write(path,{status:'purchased',revision:5,
+    purchaseProofAssignmentId:'dry'},true),actionLog(rid,buyer,'purchase',5)));
+  const settle = (amountReturned) => [
+    write(assignment,{status:'reconciled',amountReturned,reconciledByName:'Cashier',
+      reconciledRecordedBy:buyer.uid,reconciledAt:ts,reconciledReceiptIds:[],cashDifferenceCentavos:0},true),
+    write(path,{status:'reconciled',revision:6,openAssignmentCount:0,lastAssignmentId:'dry'},true),
+    actionLog(rid,buyer,'reconcile',6),
+  ];
+  await check(commit(buyer.token,...settle(9999)),403);
+  await check(commit(buyer.token,...settle(10000)));
 });

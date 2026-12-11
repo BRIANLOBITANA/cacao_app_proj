@@ -1,13 +1,16 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:cacao_app_prototype/core/staff_session.dart';
 import 'package:cacao_app_prototype/main.dart';
 
 void main() {
-  testWidgets('Cacao app loads splash and login UI elements', (
+  testWidgets('Unconfigured platform cannot enter Home', (
     WidgetTester tester,
   ) async {
     // Build our app and trigger a frame.
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
     await tester.pumpWidget(
       ProviderScope(
         overrides: [authUserProvider.overrideWith((ref) => Stream.value(null))],
@@ -20,7 +23,9 @@ void main() {
     await tester.pump(const Duration(milliseconds: 3500));
 
     // Verify that the title and login elements exist
-    expect(find.text('TSAMSI'), findsOneWidget);
-    expect(find.text('Log in'), findsOneWidget);
+    expect(
+      find.text('This platform is not configured for sign-in.'),
+      findsOneWidget,
+    );
   });
 }

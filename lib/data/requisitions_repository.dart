@@ -20,6 +20,7 @@ import '../models/supplier.dart';
 import 'activity_log_service.dart';
 import 'alerts_repository.dart';
 import 'inventory_repository.dart';
+import '../features/inventory/wet_locations.dart';
 
 typedef RequisitionEntry = ({Requisition requisition, bool pending});
 typedef ReceivingQueueEntry = ({
@@ -960,12 +961,23 @@ class RequisitionsRepository {
     }
     if (saved.isWetBeans &&
         (boxNumber == null ||
-            boxNumber.trim().isEmpty ||
-            boxNumber.trim().length > 120 ||
+            fermentationBoxNumber(boxNumber) == null ||
             ![120, 144, 168].contains(durationHours) ||
             batchCode == null ||
             batchCode.isEmpty)) {
       throw ArgumentError('Choose a fermentation box and 5, 6, or 7 days.');
+    }
+    if (saved.isWetBeans) {
+      final active = await InventoryRepository(_firestore).fermentationBatches
+          .where('status', isEqualTo: FermentationStatus.fermenting.wireValue)
+          .get();
+      if (active.docs.any(
+        (doc) =>
+            fermentationBoxNumber(doc.data().boxNumber) ==
+            fermentationBoxNumber(boxNumber),
+      )) {
+        throw StateError('This fermentation box is in use.');
+      }
     }
     final legacy = await InventoryRepository(_firestore)
         .getStockMovement('purchase_${assignment.id}_${receipt.id}');

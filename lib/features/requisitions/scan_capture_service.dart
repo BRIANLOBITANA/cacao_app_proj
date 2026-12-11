@@ -228,4 +228,14 @@ class ScanCaptureService {
       await txn.delete('forms', where: 'origin = ?', whereArgs: [origin]);
     });
   }
+
+  Future<void> clearLocalDrafts() async {
+    final db = await _db;
+    await db.transaction((txn) async {
+      await txn.delete('pages');
+      await txn.delete('forms');
+    });
+    await db.close();
+    _database = null;
+  }
 }

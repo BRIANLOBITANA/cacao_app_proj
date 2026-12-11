@@ -1,7 +1,9 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/foundation.dart';
 
 import '../models/app_alert.dart';
 import '../models/fermentation_batch.dart';
+import '../models/drying_run.dart';
 import '../models/firestore_enums.dart';
 
 class AlertsRepository {
@@ -9,6 +11,22 @@ class AlertsRepository {
 
   final FirebaseFirestore _firestore;
   final Set<String> _checkedDueBatches = <String>{};
+
+  void clearSession() => _checkedDueBatches.clear();
+
+  Future<void> clearDueDryingAlert(DryingRun run) async {
+    final id = 'drying_due_${run.id}_${run.userId}';
+    _checkedDueBatches.remove(id);
+    final reference = alerts.doc(id);
+    if ((await reference.get()).exists) await reference.delete();
+  }
+
+  Future<void> clearDueFermentationAlert(FermentationBatch batch) async {
+    final id = 'batch_due_${batch.id}_${batch.userId}';
+    _checkedDueBatches.remove(id);
+    final reference = alerts.doc(id);
+    if ((await reference.get()).exists) await reference.delete();
+  }
 
   CollectionReference<AppAlert> get alerts => _firestore
       .collection('alerts')
@@ -120,9 +138,11 @@ class AlertsRepository {
     required String userId,
     required List<FermentationBatch> batches,
     DateTime? now,
+    bool Function()? isActive,
   }) async {
     final currentTime = now ?? DateTime.now();
     for (final batch in batches) {
+      if (isActive?.call() == false) return;
       if (batch.status != FermentationStatus.fermenting) {
         continue;
       }
@@ -131,6 +151,10 @@ class AlertsRepository {
       if (!_checkedDueBatches.add(alertId)) continue;
       try {
         final matches = await alerts.where('userId', isEqualTo: userId).get();
+        if (isActive?.call() == false) {
+          _checkedDueBatches.remove(alertId);
+          return;
+        }
         if (matches.docs.any(
           (doc) =>
               doc.data().type == AlertType.fermentation &&
@@ -140,6 +164,10 @@ class AlertsRepository {
           continue;
         }
         final existing = await alerts.doc(alertId).get();
+        if (isActive?.call() == false) {
+          _checkedDueBatches.remove(alertId);
+          return;
+        }
         if (existing.exists) continue;
         await createAlert(
           id: alertId,
@@ -151,8 +179,49 @@ class AlertsRepository {
           targetType: 'fermentationBatch',
           targetId: batch.id,
         );
-      } catch (_) {
+      } catch (error, stackTrace) {
         _checkedDueBatches.remove(alertId);
+        debugPrint(
+          'Inventory due alert $alertId failed: ${error is FirebaseException ? error.code : error.runtimeType}: $error\n$stackTrace',
+        );
+      }
+    }
+  }
+
+  Future<void> syncDueDryingAlerts({
+    required String userId,
+    required List<DryingRun> runs,
+    DateTime? now,
+  }) async {
+    final current = now ?? DateTime.now();
+    for (final run in runs) {
+      if (run.sourceBatchId == null ||
+          run.userId != userId ||
+          run.status != DryingStatus.drying ||
+          (run.dueAt?.toDate() ??
+                  run.startedAt.toDate().add(const Duration(days: 7)))
+              .isAfter(current)) {
+        continue;
+      }
+      final id = 'drying_due_${run.id}_$userId';
+      if (!_checkedDueBatches.add(id)) continue;
+      try {
+        if ((await alerts.doc(id).get()).exists) continue;
+        await createAlert(
+          id: id,
+          userId: userId,
+          type: AlertType.fermentation,
+          title: 'Sun drying ready',
+          message:
+              'Sun Drying Rack ${run.rackNumber ?? '—'} is ready to move to Fermented Beans Rack.',
+          targetType: 'dryingRun',
+          targetId: run.id,
+        );
+      } catch (error, stack) {
+        _checkedDueBatches.remove(id);
+        debugPrint(
+          'Inventory drying due alert failed: ${error is FirebaseException ? error.code : error.runtimeType}: $error\n$stack',
+        );
       }
     }
   }

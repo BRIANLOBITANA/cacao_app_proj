@@ -114,6 +114,12 @@ test('users can read and update only their own editable profile fields without r
 });
 
 test('alerts are readable, updatable (isRead only), and deletable only by owner', async () => {
+  const absent = 'alerts/batch_due_box2_' + alice.uid;
+  await check(fetch(db + '/' + absent, { headers: { Authorization: 'Bearer ' + alice.token } }), 404);
+  await check(fetch(db + '/' + absent, { headers: { Authorization: 'Bearer ' + bob.token } }), 403);
+  const missingDrying = 'alerts/drying_due_rack1_' + alice.uid;
+  await check(fetch(db + '/' + missingDrying, { headers: { Authorization: 'Bearer ' + alice.token } }), 404);
+  await check(fetch(db + '/' + missingDrying, { headers: { Authorization: 'Bearer ' + bob.token } }), 403);
   const alertPath = 'alerts/alert-' + suffix;
   await check(
     commit(

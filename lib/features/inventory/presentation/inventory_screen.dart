@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:firebase_core/firebase_core.dart';
 
 import '../../../core/theme/app_colors.dart';
 import '../../../core/app_spacing.dart';
@@ -16,7 +17,30 @@ import '../../../models/inventory_item.dart';
 import '../../../models/stock_movement.dart';
 import '../inventory_providers.dart';
 import 'inventory_home_view.dart';
+import 'inventory_components.dart';
+import '../../../models/drying_run.dart';
+import '../../../models/production_run.dart';
+import '../wet_locations.dart';
 import 'inventory_workflows_screen.dart';
+import 'inventory_charts.dart';
+import 'inventory_detail_screens.dart';
+import '../inventory_detail_data.dart';
+
+const inventorySaveTimeout = Duration(seconds: 20);
+
+void logInventorySaveError(String action, Object error, StackTrace stack) {
+  debugPrint(
+    'Inventory $action failed: ${error is FirebaseException ? error.code : error.runtimeType}: $error\n$stack',
+  );
+}
+
+void showInventorySaveError(BuildContext context) {
+  ScaffoldMessenger.of(context).showSnackBar(
+    const SnackBar(
+      content: Text("Couldn't save. Check your connection and try again."),
+    ),
+  );
+}
 
 InventoryRepository inventoryFor(BuildContext context) =>
     ProviderScope.containerOf(
@@ -30,6 +54,23 @@ String staffUid(BuildContext context) => ProviderScope.containerOf(
 String quantity(int value, InventoryUnit unit) => unit == InventoryUnit.g
     ? '${(value / 1000).toStringAsFixed(value % 1000 == 0 ? 0 : 3)} kg'
     : '$value pcs';
+String inventoryMovementLabel(
+  StockMovement movement,
+  FermentationBatch? fermentation,
+) {
+  if (fermentation != null) {
+    return '${fermentationBoxLabel(fermentation.boxNumber)} · ${fermentation.supplier ?? 'Supplier unknown'}';
+  }
+  if (movement.fermentationBatchId != null ||
+      movement.reason.startsWith('Fermentation batch ')) {
+    return 'Fermentation stock movement';
+  }
+  if (movement.productionRunId != null) {
+    return 'Production run ${movement.productionRunId}';
+  }
+  return movement.reason;
+}
+
 int? oneDecimalKgToGrams(String raw) {
   final value = raw.trim();
   if (!RegExp(r'^\d+(?:\.\d)?$').hasMatch(value)) return null;
@@ -67,13 +108,28 @@ void openInventorySheet(BuildContext context, Widget form) =>
     );
 
 class InventoryScreen extends StatelessWidget {
-  const InventoryScreen({super.key, this.catalog, this.batches});
+  const InventoryScreen({
+    super.key,
+    this.catalog,
+    this.batches,
+    this.drying,
+    this.runs,
+    this.movements,
+  });
   final Stream<List<InventoryItem>>? catalog;
   final Stream<List<FermentationBatch>>? batches;
+  final Stream<List<DryingRun>>? drying;
+  final Stream<List<ProductionRun>>? runs;
+  final Stream<List<StockMovement>>? movements;
 
   @override
-  Widget build(BuildContext context) =>
-      InventoryHomeView(catalog: catalog, batches: batches);
+  Widget build(BuildContext context) => InventoryHomeView(
+    catalog: catalog,
+    batches: batches,
+    drying: drying,
+    runs: runs,
+    movements: movements,
+  );
 }
 
 class CatalogList extends StatefulWidget {
@@ -102,22 +158,24 @@ class _CatalogListState extends State<CatalogList> {
     stream: widget.catalog ?? inventoryFor(context).watchCatalog(),
     builder: (context, snapshot) {
       if (snapshot.hasError) {
-        return Center(child: Text('Could not load stock: ${snapshot.error}'));
+        return const EmptyState(
+          message: "Couldn't load stock. Check your connection.",
+        );
       }
       if (!snapshot.hasData) {
-        return const Center(child: CircularProgressIndicator());
+        return const InventoryLoading();
       }
       if (allPages != null) {
         return FutureBuilder(
           future: allPages,
           builder: (context, pages) {
             if (pages.hasError) {
-              return Center(
-                child: Text('Could not load more stock: ${pages.error}'),
+              return const EmptyState(
+                message: "Couldn't load more stock. Try again.",
               );
             }
             if (!pages.hasData) {
-              return const Center(child: CircularProgressIndicator());
+              return const InventoryLoading();
             }
             final current = {
               for (final item in pages.data!.items) item.id: item,
@@ -147,7 +205,10 @@ class _CatalogListState extends State<CatalogList> {
         )
         .toList();
     if (items.isEmpty && !more) {
-      return const Center(child: Text('No matching items'));
+      return const EmptyState(
+        icon: Icons.search_off_outlined,
+        message: 'No matching items.',
+      );
     }
     return ListView.separated(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
@@ -165,9 +226,23 @@ class _CatalogListState extends State<CatalogList> {
         final item = items[index];
         return ListTile(
           contentPadding: const EdgeInsets.symmetric(vertical: 6),
-          title: Text(
-            item.name,
-            style: const TextStyle(fontWeight: FontWeight.w700),
+          title: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  item.name,
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              if (item.variant == InventoryVariant.fermented ||
+                  item.variant == InventoryVariant.fermentedTablea)
+                const BatchTag(code: 'FT')
+              else if (item.variant == InventoryVariant.dried ||
+                  item.variant == InventoryVariant.regularTablea)
+                const BatchTag(code: 'TB'),
+            ],
           ),
           subtitle: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -258,6 +333,67 @@ class _ItemScreenState extends State<ItemScreen> {
   int adjustment = 0;
   bool saving = false;
   final Map<String, Future<FermentationBatch?>> _linkedBatches = {};
+  Future<
+    ({StockTrend trend, List<SourceLot> lots, List<StockMovement> movements})
+  >?
+  _detail;
+  int? _detailQuantity;
+
+  Future<
+    ({StockTrend trend, List<SourceLot> lots, List<StockMovement> movements})
+  >
+  _loadDetail(InventoryItem item) async {
+    final repository = inventoryFor(context);
+    final movements = await repository
+        .loadAllItemMovements(item.id)
+        .timeout(const Duration(seconds: 15));
+    final lots = await repository
+        .remainingItemLots(item, movements)
+        .timeout(const Duration(seconds: 15));
+    return (
+      trend: buildStockTrend(
+        currentQuantity: item.quantityOnHand,
+        movements: movements,
+        now: DateTime.now(),
+      ),
+      lots: lots,
+      movements: movements,
+    );
+  }
+
+  Future<void> _openLot(StockMovement? movement) async {
+    if (movement == null) return;
+    try {
+      final repository = inventoryFor(context);
+      final drying = movement.dryingRunId == null
+          ? null
+          : await repository
+                .getDryingRun(movement.dryingRunId!)
+                .timeout(const Duration(seconds: 10));
+      final batch = movement.fermentationBatchId == null
+          ? null
+          : await repository
+                .getFermentationBatch(movement.fermentationBatchId!)
+                .timeout(const Duration(seconds: 10));
+      if (!mounted || (drying == null && batch == null)) return;
+      open(
+        context,
+        WetBeanLotDetailScreen(
+          repository: repository,
+          batch: batch,
+          drying: drying,
+        ),
+      );
+    } catch (error, stack) {
+      debugPrint('Inventory lot detail failed: $error\n$stack');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text("Couldn't open this lot. Try again.")),
+        );
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) => StreamBuilder<InventoryItem?>(
     stream: inventoryFor(context).watchItem(widget.id),
@@ -265,31 +401,47 @@ class _ItemScreenState extends State<ItemScreen> {
       if (snapshot.hasError) {
         return Scaffold(
           appBar: AppBar(),
-          body: Center(child: Text('${snapshot.error}')),
+          body: const EmptyState(
+            message: "Couldn't load this item. Check your connection.",
+          ),
         );
       }
       if (snapshot.connectionState == ConnectionState.waiting) {
-        return Scaffold(
-          appBar: AppBar(),
-          body: const Center(child: CircularProgressIndicator()),
-        );
+        return Scaffold(appBar: AppBar(), body: const InventoryLoading());
       }
       final item = snapshot.data;
       if (item == null) {
         return Scaffold(
           appBar: AppBar(),
-          body: const Center(child: Text('Item not found')),
+          body: const EmptyState(message: 'Item not found.'),
         );
       }
       final step = item.unit == InventoryUnit.g ? 1000 : 1;
+      if (_detail == null || _detailQuantity != item.quantityOnHand) {
+        _detailQuantity = item.quantityOnHand;
+        _detail = _loadDetail(item);
+      }
       return Scaffold(
         appBar: AppBar(title: Text(item.name)),
         body: ListView(
           padding: const EdgeInsets.all(16),
           children: [
-            Text(
-              '${item.id} · ${item.variant.wireValue.replaceAll('_', ' ')}',
-              style: const TextStyle(color: AppColors.textSecondary),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  '${item.id} · ${item.variant.wireValue.replaceAll('_', ' ')}',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+                if (item.variant == InventoryVariant.fermented ||
+                    item.variant == InventoryVariant.fermentedTablea)
+                  const BatchTag(code: 'FT')
+                else if (item.variant == InventoryVariant.dried ||
+                    item.variant == InventoryVariant.regularTablea)
+                  const BatchTag(code: 'TB'),
+              ],
             ),
             StreamBuilder<({InventoryItem? item, bool pending})>(
               stream: inventoryFor(context).watchItemState(item.id),
@@ -313,39 +465,92 @@ class _ItemScreenState extends State<ItemScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        const Text('On hand'),
-                        Text(
-                          status(item),
-                          style: TextStyle(color: statusColor(item)),
-                        ),
-                      ],
-                    ),
-                    Text(
-                      quantity(item.quantityOnHand, item.unit),
-                      style: const TextStyle(
-                        fontSize: 34,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    LinearProgressIndicator(
-                      value: item.reorderLevel == 0
-                          ? 1
-                          : (item.quantityOnHand / item.reorderLevel)
-                                .clamp(0, 1)
-                                .toDouble(),
-                      color: statusColor(item),
-                    ),
+                    const Text('On hand'),
                     const SizedBox(height: 8),
-                    Text(
-                      'Reorder point ${quantity(item.reorderLevel, item.unit)}',
+                    StockGauge(
+                      quantity: item.quantityOnHand,
+                      reorderPoint: item.reorderLevel,
+                      unit: item.unit == InventoryUnit.g ? 'kg' : 'pcs',
+                      large: true,
                     ),
                   ],
                 ),
               ),
+            ),
+            const SizedBox(height: 14),
+            FutureBuilder<
+              ({
+                StockTrend trend,
+                List<SourceLot> lots,
+                List<StockMovement> movements,
+              })
+            >(
+              future: _detail,
+              builder: (context, detail) {
+                if (detail.hasError) {
+                  return Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        children: [
+                          const Text("Couldn't load stock details."),
+                          TextButton(
+                            onPressed: () =>
+                                setState(() => _detail = _loadDetail(item)),
+                            child: const Text('Try again'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                }
+                if (!detail.hasData) return const SkeletonLoader(lines: 4);
+                final data = detail.data!;
+                final movementById = {
+                  for (final movement in data.movements) movement.id: movement,
+                };
+                final location = item.category == InventoryCategory.bean
+                    ? item.variant == InventoryVariant.fermented
+                          ? 'Fermented Beans Rack'
+                          : 'Storage Rack'
+                    : 'Storage';
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: StockTrendChart(
+                          trend: data.trend,
+                          reorderPoint: item.reorderLevel,
+                          unit: item.unit == InventoryUnit.g ? 'kg' : 'pcs',
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    Text(
+                      'Lots on hand',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    if (data.lots.isEmpty) const Text('No stock on hand.'),
+                    for (final lot in data.lots)
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(lot.supplier),
+                        subtitle: Text(
+                          '${lot.id.startsWith('opening_') ? 'Earlier stock' : 'Received ${lot.receivedAt.toDate().toLocal().toString().substring(0, 10)}'} · $location',
+                        ),
+                        trailing: Text(quantity(lot.quantityG, item.unit)),
+                        onTap:
+                            movementById[lot.id]?.dryingRunId != null ||
+                                movementById[lot.id]?.fermentationBatchId !=
+                                    null
+                            ? () => _openLot(movementById[lot.id])
+                            : null,
+                      ),
+                  ],
+                );
+              },
             ),
             const SizedBox(height: 14),
             Card(
@@ -388,7 +593,11 @@ class _ItemScreenState extends State<ItemScreen> {
                       'Recent movement',
                       style: TextStyle(fontWeight: FontWeight.bold),
                     ),
-                    if (entries.isEmpty) const Text('No movements yet'),
+                    if (entries.isEmpty)
+                      const EmptyState(
+                        icon: Icons.history_outlined,
+                        message: 'No stock changes yet.',
+                      ),
                     for (final movement in entries)
                       FutureBuilder<FermentationBatch?>(
                         future:
@@ -416,9 +625,9 @@ class _ItemScreenState extends State<ItemScreen> {
                           title: Text(
                             '${movement.type == StockMovementType.stockIn ? '+' : '-'}${quantity(movement.quantity, item.unit)} ${movement.fermentationBatchId != null || movement.reason.startsWith('Fermentation batch ')
                                 ? linked.data == null
-                                      ? 'Fermentation batch details unavailable'
-                                      : 'From batch ${linked.data!.displayCode}'
-                                : movement.reason}',
+                                      ? 'Fermentation record details unavailable'
+                                      : 'From ${fermentationBoxLabel(linked.data!.boxNumber)} · ${linked.data!.supplier ?? 'Supplier unknown'}'
+                                : inventoryMovementLabel(movement, null)}',
                           ),
                           subtitle: Text(
                             linked.data == null
@@ -463,17 +672,21 @@ class _ItemScreenState extends State<ItemScreen> {
                         : () async {
                             setState(() => saving = true);
                             try {
-                              final movementId = await inventoryFor(context)
+                              final repository = inventoryFor(context);
+                              final actorId = staffUid(context);
+                              final movementId = await repository
                                   .recordMovement(
                                     item: item,
-                                    userId: staffUid(context),
+                                    userId: actorId,
                                     type: adjustment > 0
                                         ? StockMovementType.stockIn
                                         : StockMovementType.stockOut,
                                     quantity: adjustment.abs(),
                                     reason: 'Manual adjustment',
-                                  );
+                                  )
+                                  .timeout(inventorySaveTimeout);
                               if (context.mounted) {
+                                inventorySuccessHaptic();
                                 setState(() => adjustment = 0);
                                 final messenger = ScaffoldMessenger.of(context);
                                 messenger.showSnackBar(
@@ -483,14 +696,32 @@ class _ItemScreenState extends State<ItemScreen> {
                                       label: 'Undo',
                                       onPressed: () async {
                                         try {
-                                          await inventoryFor(context)
+                                          await repository
                                               .reverseMovement(
                                                 movementId,
-                                                staffUid(context),
-                                              );
-                                        } catch (error) {
+                                                actorId,
+                                              )
+                                              .timeout(inventorySaveTimeout);
+                                          inventorySuccessHaptic();
                                           messenger.showSnackBar(
-                                            SnackBar(content: Text('$error')),
+                                            const SnackBar(
+                                              content: Text(
+                                                'Adjustment undone.',
+                                              ),
+                                            ),
+                                          );
+                                        } catch (error, stack) {
+                                          logInventorySaveError(
+                                            'adjustment undo',
+                                            error,
+                                            stack,
+                                          );
+                                          messenger.showSnackBar(
+                                            const SnackBar(
+                                              content: Text(
+                                                "Couldn't undo. Check your connection and try again.",
+                                              ),
+                                            ),
                                           );
                                         }
                                       },
@@ -498,14 +729,14 @@ class _ItemScreenState extends State<ItemScreen> {
                                   ),
                                 );
                               }
-                            } catch (error) {
+                            } catch (error, stack) {
+                              logInventorySaveError('adjustment', error, stack);
                               if (context.mounted) {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(content: Text('$error')),
-                                );
+                                showInventorySaveError(context);
                               }
+                            } finally {
+                              if (mounted) setState(() => saving = false);
                             }
-                            if (mounted) setState(() => saving = false);
                           },
                     child: const Text('Save adjustment'),
                   ),
@@ -553,20 +784,24 @@ class _MovementHistoryScreenState extends State<MovementHistoryScreen> {
     final token = generation;
     setState(() => loading = true);
     try {
-      final page = await inventoryFor(context).loadItemMovements(
-        widget.item.id,
-        type: filter,
-        after: entries.isEmpty ? null : entries.last,
-      );
+      final page = await inventoryFor(context)
+          .loadItemMovements(
+            widget.item.id,
+            type: filter,
+            after: entries.isEmpty ? null : entries.last,
+          )
+          .timeout(const Duration(seconds: 15));
       if (!mounted || token != generation) return;
       setState(() {
         entries.addAll(page);
         more = page.length == 20;
       });
-    } catch (error) {
+    } catch (error, stack) {
+      logInventorySaveError('history load', error, stack);
       if (mounted && token == generation) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('$error')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text("Couldn't load history. Try again.")),
+        );
       }
     } finally {
       if (mounted && token == generation) setState(() => loading = false);
@@ -611,7 +846,11 @@ class _MovementHistoryScreenState extends State<MovementHistoryScreen> {
               ),
           ],
         ),
-        if (entries.isEmpty && !loading) const Text('No movements found'),
+        if (entries.isEmpty && !loading)
+          const EmptyState(
+            icon: Icons.history_outlined,
+            message: 'No stock changes found.',
+          ),
         for (final movement in entries)
           FutureBuilder<FermentationBatch?>(
             future: linkedBatchId(movement) == null
@@ -633,17 +872,17 @@ class _MovementHistoryScreenState extends State<MovementHistoryScreen> {
               builder: (context, actor) => Card(
                 child: ListTile(
                   title: Text(
-                    '${movement.type == StockMovementType.stockIn ? '+' : '-'}${quantity(movement.quantity, widget.item.unit)} · ${movement.batchCode ?? batch.data?.displayCode ?? (linkedBatchId(movement) == null ? movement.reason : 'Fermentation batch details unavailable')}',
+                    '${movement.type == StockMovementType.stockIn ? '+' : '-'}${quantity(movement.quantity, widget.item.unit)} · ${inventoryMovementLabel(movement, batch.data)}',
                   ),
                   subtitle: Text(
-                    '${actor.data ?? movement.userId} · ${movement.createdAt.toDate().toLocal().toString().substring(0, 16)}\n${batch.data == null ? movement.reason : '${batch.data!.stageAt(DateTime.now())} · ${quantity(batch.data!.displayWeightG, InventoryUnit.g)} · ${batch.data!.startedAt.toDate().toLocal().toString().substring(0, 10)}'}',
+                    '${actor.data ?? movement.userId} · ${movement.createdAt.toDate().toLocal().toString().substring(0, 16)}\n${batch.data == null ? inventoryMovementLabel(movement, null) : '${batch.data!.stageAt(DateTime.now())} · ${quantity(batch.data!.displayWeightG, InventoryUnit.g)} · ${batch.data!.startedAt.toDate().toLocal().toString().substring(0, 10)}'}',
                   ),
                   isThreeLine: true,
                 ),
               ),
             ),
           ),
-        if (loading) const Center(child: CircularProgressIndicator()),
+        if (loading) const InventoryLoading(),
         if (more && !loading)
           TextButton(onPressed: load, child: const Text('Load more')),
       ],
@@ -682,9 +921,21 @@ class SelectItemScreen extends StatelessWidget {
 }
 
 class MovementScreen extends StatefulWidget {
-  const MovementScreen({super.key, required this.item, required this.type});
+  const MovementScreen({
+    super.key,
+    required this.item,
+    required this.type,
+    this.saveMovement,
+  });
   final InventoryItem item;
   final StockMovementType type;
+  final Future<String> Function(
+    InventoryItem item,
+    StockMovementType type,
+    int quantity,
+    String reason,
+  )?
+  saveMovement;
   @override
   State<MovementScreen> createState() => _MovementScreenState();
 }
@@ -716,7 +967,9 @@ class _MovementScreenState extends State<MovementScreen> {
             'Available: ${quantity(widget.item.quantityOnHand, widget.item.unit)}',
           ),
         StreamBuilder<({InventoryItem? item, bool pending})>(
-          stream: inventoryFor(context).watchItemState(widget.item.id),
+          stream: widget.saveMovement == null
+              ? inventoryFor(context).watchItemState(widget.item.id)
+              : Stream.value((item: null, pending: false)),
           builder: (context, state) => state.data?.pending == true
               ? const Text(
                   'Pending sync',
@@ -773,45 +1026,76 @@ class _MovementScreenState extends State<MovementScreen> {
                   }
                   setState(() => saving = true);
                   try {
-                    final movementId = await inventoryFor(context)
-                        .recordMovement(
-                          item: widget.item,
-                          userId: staffUid(context),
-                          type: widget.type,
-                          quantity: count.round(),
-                          reason: reason.text,
-                        );
+                    final repository = widget.saveMovement == null
+                        ? inventoryFor(context)
+                        : null;
+                    final actorId = widget.saveMovement == null
+                        ? staffUid(context)
+                        : null;
+                    final movementId =
+                        await (widget.saveMovement?.call(
+                                  widget.item,
+                                  widget.type,
+                                  count.round(),
+                                  reason.text,
+                                ) ??
+                                repository!.recordMovement(
+                                  item: widget.item,
+                                  userId: actorId!,
+                                  type: widget.type,
+                                  quantity: count.round(),
+                                  reason: reason.text,
+                                ))
+                            .timeout(inventorySaveTimeout);
                     if (context.mounted) {
+                      inventorySuccessHaptic();
                       final messenger = ScaffoldMessenger.of(context);
                       Navigator.pop(context);
                       messenger.showSnackBar(
                         SnackBar(
                           content: const Text('Movement saved'),
-                          action: SnackBarAction(
-                            label: 'Undo',
-                            onPressed: () async {
-                              try {
-                                await inventoryFor(context).reverseMovement(
-                                  movementId,
-                                  staffUid(context),
-                                );
-                              } catch (error) {
-                                messenger.showSnackBar(
-                                  SnackBar(content: Text('$error')),
-                                );
-                              }
-                            },
-                          ),
+                          action: repository == null
+                              ? null
+                              : SnackBarAction(
+                                  label: 'Undo',
+                                  onPressed: () async {
+                                    try {
+                                      await repository
+                                          .reverseMovement(movementId, actorId!)
+                                          .timeout(inventorySaveTimeout);
+                                      inventorySuccessHaptic();
+                                      messenger.showSnackBar(
+                                        const SnackBar(
+                                          content: Text('Movement undone.'),
+                                        ),
+                                      );
+                                    } catch (error, stack) {
+                                      logInventorySaveError(
+                                        'movement undo',
+                                        error,
+                                        stack,
+                                      );
+                                      messenger.showSnackBar(
+                                        const SnackBar(
+                                          content: Text(
+                                            "Couldn't undo. Check your connection and try again.",
+                                          ),
+                                        ),
+                                      );
+                                    }
+                                  },
+                                ),
                         ),
                       );
                     }
-                  } catch (error) {
+                  } catch (error, stack) {
+                    logInventorySaveError('movement', error, stack);
                     if (context.mounted) {
-                      ScaffoldMessenger.of(context)
-                          .showSnackBar(SnackBar(content: Text('$error')));
+                      showInventorySaveError(context);
                     }
+                  } finally {
+                    if (mounted) setState(() => saving = false);
                   }
-                  if (mounted) setState(() => saving = false);
                 },
           child: const Text('Save movement'),
         ),
@@ -885,25 +1169,29 @@ class _CountScreenState extends State<CountScreen> {
                   }
                   setState(() => saving = true);
                   try {
-                    await inventoryFor(context).reconcileCount(
-                      item: widget.item,
-                      userId: staffUid(context),
-                      countedQuantity: count.round(),
-                      investigationNote: investigation.text,
-                    );
+                    await inventoryFor(context)
+                        .reconcileCount(
+                          item: widget.item,
+                          userId: staffUid(context),
+                          countedQuantity: count.round(),
+                          investigationNote: investigation.text,
+                        )
+                        .timeout(inventorySaveTimeout);
                     if (context.mounted) {
+                      inventorySuccessHaptic();
                       ScaffoldMessenger.of(context).showSnackBar(
                         const SnackBar(content: Text('Count reconciled')),
                       );
                       Navigator.pop(context);
                     }
-                  } catch (error) {
+                  } catch (error, stack) {
+                    logInventorySaveError('count', error, stack);
                     if (context.mounted) {
-                      ScaffoldMessenger.of(context)
-                          .showSnackBar(SnackBar(content: Text('$error')));
+                      showInventorySaveError(context);
                     }
+                  } finally {
+                    if (mounted) setState(() => saving = false);
                   }
-                  if (mounted) setState(() => saving = false);
                 },
           child: const Text('Reconcile count'),
         ),
@@ -931,7 +1219,9 @@ class _ScanScreenState extends State<ScanScreen> {
     if (opening || value.trim().isEmpty) return;
     setState(() => opening = true);
     try {
-      final item = await inventoryFor(context).getInventoryItem(value.trim());
+      final item = await inventoryFor(context)
+          .getInventoryItem(value.trim())
+          .timeout(const Duration(seconds: 10));
       if (!mounted) return;
       if (item == null) {
         ScaffoldMessenger.of(context)
@@ -939,10 +1229,12 @@ class _ScanScreenState extends State<ScanScreen> {
       } else {
         open(context, ItemScreen(id: item.id));
       }
-    } catch (error) {
+    } catch (error, stack) {
+      logInventorySaveError('scan lookup', error, stack);
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('$error')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text("Couldn't find this item. Try again.")),
+        );
       }
     }
     if (mounted) setState(() => opening = false);
@@ -1033,7 +1325,7 @@ class _BatchScreenState extends State<BatchScreen> {
             ? 'Discrepancies'
             : widget.activeOnly
             ? 'Fermenting'
-            : 'Batches',
+            : 'Fermentation',
       ),
       actions: [
         if (!widget.discrepancies)
@@ -1050,7 +1342,7 @@ class _BatchScreenState extends State<BatchScreen> {
         : FloatingActionButton.extended(
             onPressed: () =>
                 openInventorySheet(context, const StartBatchScreen()),
-            label: const Text('Start batch'),
+            label: const Text('Start fermentation'),
             icon: const Icon(Icons.add),
           ),
     body: StreamBuilder<List<FermentationBatch>>(
@@ -1058,21 +1350,27 @@ class _BatchScreenState extends State<BatchScreen> {
           ? inventoryFor(context).watchActiveBatches()
           : inventoryFor(context).watchAllBatches(),
       builder: (context, snapshot) {
-        if (snapshot.hasError) return Center(child: Text('${snapshot.error}'));
+        if (snapshot.hasError) {
+          return const EmptyState(
+            message:
+                "Couldn't load fermentation records. Check your connection.",
+          );
+        }
         if (!snapshot.hasData) {
-          return const Center(child: CircularProgressIndicator());
+          return const InventoryLoading();
         }
         if (allPages != null) {
           return FutureBuilder<List<FermentationBatch>>(
             future: allPages,
             builder: (context, pages) {
               if (pages.hasError) {
-                return Center(
-                  child: Text('Could not load more batches: ${pages.error}'),
+                return const EmptyState(
+                  message:
+                      "Couldn't load more fermentation records. Try again.",
                 );
               }
               if (!pages.hasData) {
-                return const Center(child: CircularProgressIndicator());
+                return const InventoryLoading();
               }
               final current = {
                 for (final batch in pages.data!) batch.id: batch,
@@ -1114,18 +1412,15 @@ class _BatchScreenState extends State<BatchScreen> {
       );
     }
     if (batches.isEmpty && !more) {
-      return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(widget.discrepancies ? 'No discrepancies' : 'No batches yet'),
-            TextButton(
-              onPressed: () =>
-                  openInventorySheet(context, const StartBatchScreen()),
-              child: const Text('Start fermentation'),
-            ),
-          ],
-        ),
+      return EmptyState(
+        icon: Icons.all_inbox_outlined,
+        message: widget.discrepancies
+            ? 'No discrepancies.'
+            : 'No beans fermenting yet.',
+        actionLabel: widget.discrepancies ? null : 'Start fermentation',
+        onAction: widget.discrepancies
+            ? null
+            : () => openInventorySheet(context, const StartBatchScreen()),
       );
     }
     return ListView(
@@ -1146,7 +1441,7 @@ class _BatchScreenState extends State<BatchScreen> {
                   allPages = inventoryFor(context)
                       .loadBatches(activeOnly: widget.activeOnly),
             ),
-            child: const Text('Load more batches'),
+            child: const Text('Load more fermentation records'),
           ),
       ],
     );
@@ -1154,7 +1449,8 @@ class _BatchScreenState extends State<BatchScreen> {
 }
 
 class StartBatchScreen extends ConsumerStatefulWidget {
-  const StartBatchScreen({super.key});
+  const StartBatchScreen({super.key, this.batches});
+  final Stream<List<FermentationBatch>>? batches;
   @override
   ConsumerState<StartBatchScreen> createState() => _StartBatchScreenState();
 }
@@ -1192,7 +1488,7 @@ class _StartBatchScreenState extends ConsumerState<StartBatchScreen> {
       padding: const EdgeInsets.all(16),
       children: [
         const Text(
-          'For a requisition purchase, start the batch here, then record its delivery under the purchase receipt and select this batch.',
+          'For a requisition purchase, start fermentation here, then record the delivery under the purchase receipt and select this fermentation record.',
         ),
         InventoryQuantityField(
           controller: weight,
@@ -1205,7 +1501,6 @@ class _StartBatchScreenState extends ConsumerState<StartBatchScreen> {
         for (final (controller, label) in [
           (supplier, 'Supplier'),
           (purchase, 'Purchase receipt reference'),
-          (box, 'Fermentation box number'),
         ])
           TextField(
             controller: controller,
@@ -1213,6 +1508,40 @@ class _StartBatchScreenState extends ConsumerState<StartBatchScreen> {
             maxLength: 120,
             decoration: InputDecoration(labelText: label),
           ),
+        Text(
+          'Choose a fermentation box',
+          style: Theme.of(context).textTheme.titleMedium,
+        ),
+        StreamBuilder<List<FermentationBatch>>(
+          stream: widget.batches ?? inventoryFor(context).watchActiveBatches(),
+          builder: (context, snapshot) {
+            if (snapshot.hasError) {
+              return const Text('Could not load boxes. Try again.');
+            }
+            if (!snapshot.hasData) return const SkeletonLoader(lines: 1);
+            final occupied = {
+              for (final batch in snapshot.data!)
+                if (batch.status == FermentationStatus.fermenting)
+                  fermentationBoxNumber(batch.boxNumber),
+            };
+            return Row(
+              children: [
+                for (final number in ['1', '2'])
+                  Expanded(
+                    child: ChoiceCard(
+                      icon: Icons.all_inbox_outlined,
+                      title: 'Box $number',
+                      subtitle: occupied.contains(number) ? 'In use' : 'Free',
+                      selected: box.text == number,
+                      onTap: occupied.contains(number)
+                          ? () {}
+                          : () => setState(() => box.text = number),
+                    ),
+                  ),
+              ],
+            );
+          },
+        ),
         for (final (controller, label) in [
           (expected, 'Weight on purchase receipt (kg)'),
         ])
@@ -1287,48 +1616,68 @@ class _StartBatchScreenState extends ConsumerState<StartBatchScreen> {
                     final startedAt = DateTime.now();
                     final batchCode = await ref
                         .read(batchCodesProvider)
-                        .next(startedAt: startedAt);
-                    await repository.startBatch(
-                      userId: actorId,
-                      supplier: supplier.text,
-                      purchaseRef: purchase.text,
-                      boxNumber: box.text,
-                      purchaseWeightG: purchased,
-                      wetWeightG: received,
-                      durationHours: duration,
-                      startedAt: startedAt,
-                      batchCode: batchCode,
-                      scheduleNotification: (id, endsAt) async {
-                        try {
-                          await ref
+                        .next(startedAt: startedAt)
+                        .timeout(inventorySaveTimeout);
+                    await repository
+                        .startBatch(
+                          userId: actorId,
+                          supplier: supplier.text,
+                          purchaseRef: purchase.text,
+                          boxNumber: box.text,
+                          purchaseWeightG: purchased,
+                          wetWeightG: received,
+                          durationHours: duration,
+                          startedAt: startedAt,
+                          batchCode: batchCode,
+                          scheduleNotification: (id, endsAt) async {
+                            try {
+                              await ref
+                                  .read(fermentationNotificationsProvider)
+                                  .schedule(
+                                    id,
+                                    fermentationBoxLabel(box.text),
+                                    endsAt,
+                                    userId: actorId,
+                                  );
+                            } catch (error, stack) {
+                              logInventorySaveError(
+                                'fermentation reminder',
+                                error,
+                                stack,
+                              );
+                              if (context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                    content: Text(
+                                      'The reminder could not be scheduled.',
+                                    ),
+                                  ),
+                                );
+                              }
+                            }
+                          },
+                          cancelNotification: ref
                               .read(fermentationNotificationsProvider)
-                              .schedule(id, batchCode, endsAt);
-                        } catch (_) {
-                          if (context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text(
-                                  'The reminder could not be scheduled.',
-                                ),
-                              ),
-                            );
-                          }
-                        }
-                      },
-                      cancelNotification: ref
-                          .read(fermentationNotificationsProvider)
-                          .cancel,
-                    );
-                    if (context.mounted) Navigator.pop(context);
-                  } catch (error) {
+                              .cancel,
+                        )
+                        .timeout(inventorySaveTimeout);
                     if (context.mounted) {
-                      ScaffoldMessenger.of(context)
-                          .showSnackBar(SnackBar(content: Text('$error')));
+                      inventorySuccessHaptic();
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('Fermentation started.')),
+                      );
+                      Navigator.pop(context);
                     }
+                  } catch (error, stack) {
+                    logInventorySaveError('fermentation start', error, stack);
+                    if (context.mounted) {
+                      showInventorySaveError(context);
+                    }
+                  } finally {
+                    if (mounted) setState(() => saving = false);
                   }
-                  if (mounted) setState(() => saving = false);
                 },
-          child: const Text('Start batch'),
+          child: const Text('Start fermentation'),
         ),
       ],
     ),
@@ -1345,7 +1694,7 @@ class CompleteBatchScreen extends ConsumerStatefulWidget {
 
 class _CompleteBatchScreenState extends ConsumerState<CompleteBatchScreen> {
   final weight = TextEditingController();
-  String? destinationId;
+  String? rackNumber;
   bool saving = false;
   @override
   void dispose() {
@@ -1355,118 +1704,184 @@ class _CompleteBatchScreenState extends ConsumerState<CompleteBatchScreen> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(widget.batch.displayCode)),
-    body: ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        StreamBuilder<({FermentationBatch? batch, bool pending})>(
-          stream: inventoryFor(context).watchBatchState(widget.batch.id),
-          builder: (context, snapshot) => snapshot.data?.pending == true
-              ? const Text(
-                  'Pending sync',
-                  style: TextStyle(color: AppColors.warning),
-                )
-              : const SizedBox.shrink(),
-        ),
-        Text(
-          'Wet weight ${quantity(widget.batch.wetWeightG, InventoryUnit.g)}',
-        ),
-        Text(
-          '${widget.batch.stageAt(DateTime.now())} · ${quantity(widget.batch.displayWeightG, InventoryUnit.g)} · ${widget.batch.startedAt.toDate().toLocal().toString().substring(0, 10)}',
-        ),
-        Text('Ends ${widget.batch.endsAt.toDate().toLocal()}'),
-        const SizedBox(height: 12),
-        StreamBuilder<List<InventoryItem>>(
-          stream: inventoryFor(context).watchCatalog(),
-          builder: (context, snapshot) {
-            final items =
-                snapshot.data
-                    ?.where(
-                      (item) =>
-                          item.category == InventoryCategory.bean &&
-                          item.variant == InventoryVariant.fermented &&
-                          item.unit == InventoryUnit.g,
-                    )
-                    .toList() ??
-                [];
-            return DropdownButtonFormField<String>(
-              initialValue: items.any((item) => item.id == destinationId)
-                  ? destinationId
-                  : null,
-              decoration: const InputDecoration(
-                labelText: 'Fermented bean item',
-              ),
-              items: [
-                for (final item in items)
-                  DropdownMenuItem(value: item.id, child: Text(item.name)),
-              ],
-              onChanged: (value) => setState(() => destinationId = value),
+    appBar: AppBar(title: const Text('Move to sun drying')),
+    body: StreamBuilder<List<InventoryItem>>(
+      stream: inventoryFor(context).watchCatalog(),
+      builder: (context, stock) => StreamBuilder<List<DryingRun>>(
+        stream: inventoryFor(context).watchDryingRuns(),
+        builder: (context, runs) {
+          if (stock.hasError || runs.hasError) {
+            return const Center(
+              child: Text('Could not load the drying racks. Try again.'),
             );
-          },
-        ),
-        const SizedBox(height: 12),
-        InventoryQuantityField(
-          controller: weight,
-          label: 'Final weight',
-          unit: 'kg',
-          onChanged: (_) => setState(() {}),
-        ),
-        if (oneDecimalKgToGrams(weight.text) != null)
-          Text(
-            'Weight lost ${((widget.batch.wetWeightG - oneDecimalKgToGrams(weight.text)!) / 1000).toStringAsFixed(1)} kg',
-          ),
-        const SizedBox(height: 18),
-        FilledButton(
-          onPressed: saving
-              ? null
-              : () async {
-                  final grams = oneDecimalKgToGrams(weight.text) ?? 0;
-                  if (destinationId == null ||
-                      grams <= 0 ||
-                      grams > widget.batch.wetWeightG) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text('Select an item and valid final weight.'),
+          }
+          if (!stock.hasData || !runs.hasData) {
+            return const Padding(
+              padding: EdgeInsets.all(16),
+              child: SkeletonLoader(),
+            );
+          }
+          final options =
+              stock.data!
+                  .where(
+                    (item) =>
+                        item.category == InventoryCategory.bean &&
+                        item.variant == InventoryVariant.fermented &&
+                        item.unit == InventoryUnit.g,
+                  )
+                  .toList()
+                ..sort((a, b) => a.name.compareTo(b.name));
+          final destination =
+              options
+                  .where((i) => i.name.toLowerCase() == 'fermented beans')
+                  .firstOrNull ??
+              options.firstOrNull;
+          final occupied = {
+            for (final run in runs.data!)
+              if (run.status == DryingStatus.drying && run.rackNumber != null)
+                run.rackNumber!: run,
+          };
+          final available = [
+            '1',
+            '2',
+          ].where((rack) => !occupied.containsKey(rack)).toList();
+          final selected = available.contains(rackNumber)
+              ? rackNumber
+              : available.firstOrNull;
+          final grams = oneDecimalKgToGrams(weight.text);
+          return ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'From ${fermentationBoxLabel(widget.batch.boxNumber)} · ${widget.batch.supplier ?? 'Supplier unknown'}',
+                        style: Theme.of(context).textTheme.titleMedium,
                       ),
-                    );
-                    return;
-                  }
-                  setState(() => saving = true);
-                  try {
-                    final repository = inventoryFor(context);
-                    final actorId = staffUid(context);
-                    final destination = await repository.getInventoryItem(
-                      destinationId!,
-                    );
-                    if (destination == null) {
-                      throw StateError('Destination item no longer exists.');
-                    }
-                    await repository.completeBatch(
-                      batchId: widget.batch.id,
-                      source: widget.batch,
-                      destination: destination,
-                      userId: actorId,
-                      finalWeightG: grams,
-                    );
-                    try {
-                      await ref
-                          .read(fermentationNotificationsProvider)
-                          .cancel(widget.batch.id);
-                    } catch (_) {
-                      // Completion is already saved if cancelling a device reminder fails.
-                    }
-                    if (context.mounted) Navigator.pop(context);
-                  } catch (error) {
-                    if (context.mounted) {
-                      ScaffoldMessenger.of(context)
-                          .showSnackBar(SnackBar(content: Text('$error')));
-                    }
-                  }
-                  if (mounted) setState(() => saving = false);
-                },
-          child: const Text('Complete batch'),
-        ),
-      ],
+                      Text(
+                        '${quantity(widget.batch.wetWeightG, InventoryUnit.g)} wet beans',
+                      ),
+                      const SizedBox(height: 12),
+                      StageTracker(
+                        stage: BeanStage.fermentation,
+                        startedAt: widget.batch.startedAt.toDate(),
+                        dueAt: widget.batch.endsAt.toDate(),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                'To Sun Drying Rack',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              for (final rack in ['1', '2'])
+                ChoiceCard(
+                  icon: Icons.wb_sunny_outlined,
+                  title: 'Sun Drying Rack $rack',
+                  subtitle: occupied[rack] == null ? 'Free' : 'In use',
+                  selected: selected == rack,
+                  onTap: occupied[rack] == null
+                      ? () => setState(() => rackNumber = rack)
+                      : () {},
+                ),
+              const SizedBox(height: 12),
+              InventoryQuantityField(
+                controller: weight,
+                label: 'Weight after fermentation',
+                unit: 'kg',
+                onChanged: (_) => setState(() {}),
+              ),
+              if (grams != null)
+                Text(
+                  '${quantity(widget.batch.wetWeightG, InventoryUnit.g)} → ${quantity(grams, InventoryUnit.g)} · lost ${quantity(widget.batch.wetWeightG - grams, InventoryUnit.g)}',
+                ),
+              if (destination == null)
+                const Text(
+                  'Fermented Beans Rack stock item is missing. Ask an administrator to add it.',
+                ),
+              const SizedBox(height: 16),
+              FilledButton(
+                onPressed: saving || selected == null || destination == null
+                    ? null
+                    : () async {
+                        if (grams == null ||
+                            grams <= 0 ||
+                            grams > widget.batch.wetWeightG) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text(
+                                'Enter a weight up to the wet weight.',
+                              ),
+                            ),
+                          );
+                          return;
+                        }
+                        setState(() => saving = true);
+                        try {
+                          final actorId = staffUid(context);
+                          final runId = await inventoryFor(context)
+                              .moveBatchToDrying(
+                                source: widget.batch,
+                                destination: destination,
+                                rackNumber: selected,
+                                afterFermentationG: grams,
+                                userId: actorId,
+                              )
+                              .timeout(const Duration(seconds: 20));
+                          try {
+                            final notifications = ref.read(
+                              fermentationNotificationsProvider,
+                            );
+                            await notifications.cancel(widget.batch.id);
+                            await notifications.scheduleDrying(
+                              runId,
+                              selected,
+                              DateTime.now().add(const Duration(days: 7)),
+                              userId: actorId,
+                            );
+                          } catch (error) {
+                            debugPrint(
+                              'Inventory drying reminder failed: $error',
+                            );
+                          }
+                          if (context.mounted) {
+                            inventorySuccessHaptic();
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text('Beans moved to sun drying.'),
+                              ),
+                            );
+                            Navigator.pop(context);
+                          }
+                        } catch (error, stack) {
+                          debugPrint(
+                            'Inventory fermentation move failed: ${error is FirebaseException ? error.code : error.runtimeType}: $error\n$stack',
+                          );
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text(
+                                  "Couldn't save. Check your connection and try again.",
+                                ),
+                              ),
+                            );
+                          }
+                        } finally {
+                          if (mounted) setState(() => saving = false);
+                        }
+                      },
+                child: const Text('Move to sun drying'),
+              ),
+            ],
+          );
+        },
+      ),
     ),
   );
 }
@@ -1480,12 +1895,12 @@ class ReportsScreen extends StatelessWidget {
       stream: inventoryFor(context).watchCatalog(),
       builder: (context, snapshot) {
         if (snapshot.hasError) {
-          return Center(
-            child: Text('Could not load report: ${snapshot.error}'),
+          return const EmptyState(
+            message: "Couldn't load the report. Check your connection.",
           );
         }
         if (!snapshot.hasData) {
-          return const Center(child: CircularProgressIndicator());
+          return const InventoryLoading();
         }
         final items = snapshot.data!;
         final grams = items
@@ -1534,12 +1949,12 @@ class InventorySettingsScreen extends StatelessWidget {
       ).read(inventoryUsersRepositoryProvider).getUser(staffUid(context)),
       builder: (context, snapshot) {
         if (snapshot.hasError) {
-          return Center(
-            child: Text('Could not load settings: ${snapshot.error}'),
+          return const EmptyState(
+            message: "Couldn't load Inventory settings. Check your connection.",
           );
         }
         if (!snapshot.hasData) {
-          return const Center(child: CircularProgressIndicator());
+          return const InventoryLoading();
         }
         if (snapshot.data!.role != UserRole.admin) {
           return Column(
@@ -1666,94 +2081,127 @@ class _AddItemScreenState extends State<AddItemScreen> {
           decoration: const InputDecoration(labelText: 'Name'),
         ),
         const SizedBox(height: 12),
-        DropdownButtonFormField<InventoryCategory>(
-          initialValue: category,
-          decoration: const InputDecoration(labelText: 'Category'),
-          items: [
-            for (final value in InventoryCategory.values)
-              DropdownMenuItem(value: value, child: Text(value.wireValue)),
-          ],
-          onChanged: (value) => setState(() {
-            category = value!;
-            variant = switch (category) {
-              InventoryCategory.bean => InventoryVariant.dried,
-              InventoryCategory.tablea => InventoryVariant.regularTablea,
-              InventoryCategory.packaging => InventoryVariant.pouch,
-            };
-            unit = category == InventoryCategory.bean
-                ? InventoryUnit.g
-                : InventoryUnit.pcs;
-            sizeG = null;
-            stickerProduct = null;
-          }),
-        ),
+        Text('Category', style: Theme.of(context).textTheme.titleMedium),
+        const SizedBox(height: 8),
+        for (final value in InventoryCategory.values) ...[
+          ChoiceCard(
+            icon: switch (value) {
+              InventoryCategory.bean => Icons.spa_outlined,
+              InventoryCategory.tablea => Icons.grid_view_rounded,
+              InventoryCategory.packaging => Icons.inventory_2_outlined,
+            },
+            title: switch (value) {
+              InventoryCategory.bean => 'Beans',
+              InventoryCategory.tablea => 'Tablea',
+              InventoryCategory.packaging => 'Packaging and stickers',
+            },
+            subtitle: switch (value) {
+              InventoryCategory.bean => 'Stored by weight',
+              InventoryCategory.tablea => 'Finished packs',
+              InventoryCategory.packaging => 'Pouches and labels',
+            },
+            selected: category == value,
+            onTap: () => setState(() {
+              category = value;
+              variant = switch (value) {
+                InventoryCategory.bean => InventoryVariant.dried,
+                InventoryCategory.tablea => InventoryVariant.regularTablea,
+                InventoryCategory.packaging => InventoryVariant.pouch,
+              };
+              unit = value == InventoryCategory.bean
+                  ? InventoryUnit.g
+                  : InventoryUnit.pcs;
+              sizeG = value == InventoryCategory.bean ? null : 120;
+              stickerProduct = null;
+            }),
+          ),
+          const SizedBox(height: 8),
+        ],
         const SizedBox(height: 12),
-        DropdownButtonFormField<InventoryVariant>(
-          key: ValueKey('variant-${category.wireValue}'),
-          initialValue: variant,
-          decoration: const InputDecoration(labelText: 'Variant'),
-          items: [
-            for (final value in InventoryVariant.values.where(
-              (value) => category == InventoryCategory.bean
-                  ? value == InventoryVariant.dried ||
-                        value == InventoryVariant.fermented
-                  : category == InventoryCategory.tablea
-                  ? value == InventoryVariant.regularTablea ||
-                        value == InventoryVariant.fermentedTablea
-                  : value == InventoryVariant.pouch ||
-                        value == InventoryVariant.sticker,
-            ))
-              DropdownMenuItem(value: value, child: Text(value.wireValue)),
-          ],
-          onChanged: (value) => setState(() {
-            variant = value!;
-            stickerProduct = null;
-          }),
-        ),
+        Text('Type', style: Theme.of(context).textTheme.titleMedium),
+        const SizedBox(height: 8),
+        for (final value in InventoryVariant.values.where(
+          (value) => category == InventoryCategory.bean
+              ? value == InventoryVariant.dried ||
+                    value == InventoryVariant.fermented
+              : category == InventoryCategory.tablea
+              ? value == InventoryVariant.regularTablea ||
+                    value == InventoryVariant.fermentedTablea
+              : value == InventoryVariant.pouch ||
+                    value == InventoryVariant.sticker,
+        )) ...[
+          ChoiceCard(
+            icon: switch (value) {
+              InventoryVariant.dried => Icons.dry_outlined,
+              InventoryVariant.fermented => Icons.shelves,
+              InventoryVariant.regularTablea => Icons.grid_view_rounded,
+              InventoryVariant.fermentedTablea => Icons.grid_view_rounded,
+              InventoryVariant.pouch => Icons.inventory_2_outlined,
+              InventoryVariant.sticker => Icons.label_outline,
+            },
+            title: switch (value) {
+              InventoryVariant.dried => 'Dried beans · TB',
+              InventoryVariant.fermented => 'Fermented beans · FT',
+              InventoryVariant.regularTablea => 'Tablea · TB',
+              InventoryVariant.fermentedTablea => 'Fermented tablea · FT',
+              InventoryVariant.pouch => 'Pouch',
+              InventoryVariant.sticker => 'Sticker',
+            },
+            subtitle: category == InventoryCategory.bean
+                ? 'Stored on the rack'
+                : category == InventoryCategory.tablea
+                ? 'Finished product'
+                : 'Used when packing tablea',
+            selected: variant == value,
+            onTap: () => setState(() {
+              variant = value;
+              stickerProduct = value == InventoryVariant.sticker
+                  ? InventoryVariant.regularTablea
+                  : null;
+            }),
+          ),
+          const SizedBox(height: 8),
+        ],
         const SizedBox(height: 12),
-        DropdownButtonFormField<InventoryUnit>(
-          key: ValueKey(category),
-          initialValue: unit,
-          decoration: const InputDecoration(labelText: 'Unit'),
-          items: [
-            for (final value in InventoryUnit.values)
-              DropdownMenuItem(value: value, child: Text(value.wireValue)),
-          ],
-          onChanged: (value) => setState(() => unit = value!),
-        ),
+        Text('Counted in ${unit == InventoryUnit.g ? 'kg' : 'pieces'}'),
         if (category == InventoryCategory.tablea ||
             (category == InventoryCategory.packaging &&
                 (variant == InventoryVariant.pouch ||
                     variant == InventoryVariant.sticker))) ...[
           const SizedBox(height: 12),
-          DropdownButtonFormField<int>(
-            initialValue: sizeG,
-            decoration: const InputDecoration(labelText: 'Product size'),
-            items: const [
-              DropdownMenuItem(value: 75, child: Text('75 g')),
-              DropdownMenuItem(value: 120, child: Text('120 g')),
-            ],
-            onChanged: (value) => setState(() => sizeG = value),
-          ),
+          Text('Product size', style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 8),
+          for (final size in [120, 75]) ...[
+            ChoiceCard(
+              icon: Icons.grid_view_rounded,
+              title: '$size g',
+              subtitle: 'Packs of $size grams',
+              selected: sizeG == size,
+              onTap: () => setState(() => sizeG = size),
+            ),
+            const SizedBox(height: 8),
+          ],
         ],
         if (variant == InventoryVariant.sticker &&
             category == InventoryCategory.packaging) ...[
           const SizedBox(height: 12),
-          DropdownButtonFormField<InventoryVariant>(
-            initialValue: stickerProduct,
-            decoration: const InputDecoration(labelText: 'Sticker product'),
-            items: const [
-              DropdownMenuItem(
-                value: InventoryVariant.regularTablea,
-                child: Text('Tablea'),
-              ),
-              DropdownMenuItem(
-                value: InventoryVariant.fermentedTablea,
-                child: Text('Fermented Tablea'),
-              ),
-            ],
-            onChanged: (value) => setState(() => stickerProduct = value),
-          ),
+          Text('Sticker for', style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 8),
+          for (final product in [
+            InventoryVariant.regularTablea,
+            InventoryVariant.fermentedTablea,
+          ]) ...[
+            ChoiceCard(
+              icon: Icons.label_outline,
+              title: product == InventoryVariant.regularTablea
+                  ? 'Tablea · TB'
+                  : 'Fermented tablea · FT',
+              subtitle: 'Use on matching packs',
+              selected: stickerProduct == product,
+              onTap: () => setState(() => stickerProduct = product),
+            ),
+            const SizedBox(height: 8),
+          ],
         ],
         const SizedBox(height: 12),
         TextField(
@@ -1806,30 +2254,39 @@ class _AddItemScreenState extends State<AddItemScreen> {
                   }
                   setState(() => saving = true);
                   try {
-                    await inventoryFor(context).createItem(
-                      InventoryItem(
-                        id: id,
-                        name: name.text.trim(),
-                        category: category,
-                        variant: variant,
-                        unit: unit,
-                        quantityOnHand: 0,
-                        reorderLevel: level.round(),
-                        sizeG: sizedProduct ? sizeG : null,
-                        productVariant: variant == InventoryVariant.sticker
-                            ? stickerProduct
-                            : null,
-                      ),
-                      userId: staffUid(context),
-                    );
-                    if (context.mounted) Navigator.pop(context);
-                  } catch (error) {
+                    await inventoryFor(context)
+                        .createItem(
+                          InventoryItem(
+                            id: id,
+                            name: name.text.trim(),
+                            category: category,
+                            variant: variant,
+                            unit: unit,
+                            quantityOnHand: 0,
+                            reorderLevel: level.round(),
+                            sizeG: sizedProduct ? sizeG : null,
+                            productVariant: variant == InventoryVariant.sticker
+                                ? stickerProduct
+                                : null,
+                          ),
+                          userId: staffUid(context),
+                        )
+                        .timeout(inventorySaveTimeout);
                     if (context.mounted) {
-                      ScaffoldMessenger.of(context)
-                          .showSnackBar(SnackBar(content: Text('$error')));
+                      inventorySuccessHaptic();
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('Item created.')),
+                      );
+                      Navigator.pop(context);
                     }
+                  } catch (error, stack) {
+                    logInventorySaveError('item create', error, stack);
+                    if (context.mounted) {
+                      showInventorySaveError(context);
+                    }
+                  } finally {
+                    if (mounted) setState(() => saving = false);
                   }
-                  if (mounted) setState(() => saving = false);
                 },
           child: const Text('Create item'),
         ),
@@ -1895,20 +2352,29 @@ class _ReorderScreenState extends State<ReorderScreen> {
                   }
                   setState(() => saving = true);
                   try {
-                    await inventoryFor(context).updateReorderLevel(
-                      widget.item.id,
-                      amount.round(),
-                      itemName: widget.item.name,
-                      userId: staffUid(context),
-                    );
-                    if (context.mounted) Navigator.pop(context);
-                  } catch (error) {
+                    await inventoryFor(context)
+                        .updateReorderLevel(
+                          widget.item.id,
+                          amount.round(),
+                          itemName: widget.item.name,
+                          userId: staffUid(context),
+                        )
+                        .timeout(inventorySaveTimeout);
                     if (context.mounted) {
-                      ScaffoldMessenger.of(context)
-                          .showSnackBar(SnackBar(content: Text('$error')));
+                      inventorySuccessHaptic();
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('Reorder point saved.')),
+                      );
+                      Navigator.pop(context);
                     }
+                  } catch (error, stack) {
+                    logInventorySaveError('reorder point', error, stack);
+                    if (context.mounted) {
+                      showInventorySaveError(context);
+                    }
+                  } finally {
+                    if (mounted) setState(() => saving = false);
                   }
-                  if (mounted) setState(() => saving = false);
                 },
           child: const Text('Save reorder point'),
         ),

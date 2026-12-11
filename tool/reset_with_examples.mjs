@@ -113,14 +113,6 @@ for(const [index,id,qty,type] of [['0','dried',3000,'out'],['1','pack120',15,'ou
   put(`stockMovements/${productionIds[Number(index)]}`,{itemId:id,itemName:name,userId:actor,type,quantity:qty,
     reason:'Production run example_tablea120',receiptPath:null,productionRunId:'example_tablea120',createdAt:stamp(-4)});
 }
-const batch=(id,supplier,box,wet,offset,duration,status,final)=>put(`fermentationBatches/${id}`,{
-  userId:actor,supplier,purchaseRef:`EX-${id}`,boxNumber:box,wetWeightG:wet,
-  purchaseWeightG:wet,varianceG:0,startedAt:stamp(offset),durationHours:duration*24,
-  endsAt:stamp(offset+duration),status,finalWeightG:final??null,
-  completedAt:status==='done'?stamp(offset+duration):null,stockMovementId:null,batchCode:`EX-${id}`});
-batch('box1','Juan Dela Cruz','1',8200,-3,7,'fermenting');
-batch('box2','Maria Santos','2',6400,-9,7,'fermenting');
-batch('box3','Pedro Reyes','3',11000,-20,7,'done',5800);
 const day=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Manila',year:'numeric',month:'2-digit',day:'2-digit'}).format(dates.now).replaceAll('/','-');
 const reqs=[['01','draft','pack120',100],['02','submitted','sttb120',180],['03','approved','dried',18000],
  ['04','purchased','wet',12000],['05','purchased','pack75',100],['06','reconciled','pack120',50]];
@@ -147,8 +139,7 @@ for(const [seq,status,itemId,qty] of reqs){
     put(r,{receiptNo:`RCPT-EX-${seq}`,itemId,itemName:item[1],quantity:qty,unitPrice:200,
       pricingUnit:item[4]==='g'?'kg':'pcs',...(itemId==='wet'?{kind:'wetBeans'}:{}),receivedQuantity:received,
       lastReceivingId:'arrival'});
-    put(`${r}/receivings/arrival`,{quantity:received,recordedBy:actor,receivedAt:stamp(-1),note:'Fictional delivery.',
-      ...(itemId==='wet'?{fermentationBatchId:'box1'}:{})});
+    put(`${r}/receivings/arrival`,{quantity:received,recordedBy:actor,receivedAt:stamp(-1),note:'Fictional delivery.'});
   }
 }
 put('stockCounts/example_pack120',{itemId:'pack120',userId:actor,countedAt:stamp(-2),systemQuantity:82,
@@ -166,8 +157,6 @@ for(let m=0;m<3;m++){const dt=new Date(dates.now);dt.setUTCMonth(dt.getUTCMonth(
 }
 put(`alerts/example_low_${actor}`,{userId:actor,type:'low_stock',title:'Packaging 120 g is low',
   message:'80 pieces left. Create a requisition?',targetType:'inventoryItem',targetId:'pack120',isRead:false,createdAt:stamp(0)});
-put(`alerts/example_due_${actor}`,{userId:actor,type:'fermentation',title:'Fermentation ready',
-  message:'Box 2 is ready to check.',targetType:'fermentationBatch',targetId:'box2',isRead:false,createdAt:stamp(0)});
 put('activityLogs/example_reset',{userId:actor,action:'example_seed',entityType:'inventoryItem',entityId:'pack120',
   oldValues:null,newValues:null,description:'Fictional examples loaded for training.',createdAt:stamp(0)});
 const backupDir=join(process.env.USERPROFILE,'.codex','backups',`cacao-reset-${new Date().toISOString().replaceAll(':','-')}`);

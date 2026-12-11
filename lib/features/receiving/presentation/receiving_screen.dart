@@ -12,6 +12,9 @@ import '../../../data/requisitions_repository.dart';
 import '../../requisitions/requisition_providers.dart';
 import '../../requisitions/requisition_values.dart';
 import '../../inventory/inventory_providers.dart';
+import '../../inventory/wet_locations.dart';
+import '../../../models/fermentation_batch.dart';
+import '../../../models/firestore_enums.dart';
 
 class ReceivingScreen extends ConsumerWidget {
   const ReceivingScreen({super.key});
@@ -77,8 +80,9 @@ class ReceivingScreen extends ConsumerWidget {
 }
 
 class ReceivingDetailScreen extends ConsumerStatefulWidget {
-  const ReceivingDetailScreen(this.entry, {super.key});
+  const ReceivingDetailScreen(this.entry, {super.key, this.batches});
   final ReceivingQueueEntry entry;
+  final Stream<List<FermentationBatch>>? batches;
 
   @override
   ConsumerState<ReceivingDetailScreen> createState() => _ReceivingDetailState();
@@ -120,7 +124,7 @@ class _ReceivingDetailState extends ConsumerState<ReceivingDetailScreen> {
           ? await ref.read(batchCodesProvider).next(startedAt: startedAt)
           : null;
     } catch (error) {
-      appMessage('Could not prepare a fermentation batch: $error');
+      appMessage('Could not prepare the fermentation record: $error');
       if (mounted) setState(() => _submitting = false);
       return;
     }
@@ -147,8 +151,9 @@ class _ReceivingDetailState extends ConsumerState<ReceivingDetailScreen> {
               try {
                 await notifications.schedule(
                   batchId,
-                  code,
+                  fermentationBoxLabel(_box.text),
                   startedAt.add(Duration(days: _days)),
+                  userId: actor.uid,
                 );
               } catch (error) {
                 appMessage(
@@ -264,13 +269,97 @@ class _ReceivingDetailState extends ConsumerState<ReceivingDetailScreen> {
                     ),
                   ),
                   if (receipt.isWetBeans) ...[
-                    TextField(
-                      controller: _box,
-                      onChanged: (_) => setState(() {}),
-                      maxLength: 120,
-                      decoration: const InputDecoration(
-                        labelText: 'Fermentation box number',
-                      ),
+                    Text(
+                      'Choose a fermentation box',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    StreamBuilder<List<FermentationBatch>>(
+                      stream:
+                          widget.batches ??
+                          ref.read(inventoryProvider).watchActiveBatches(),
+                      builder: (context, snapshot) {
+                        if (snapshot.hasError) {
+                          return const Text('Could not load boxes. Try again.');
+                        }
+                        if (!snapshot.hasData) {
+                          return const LinearProgressIndicator();
+                        }
+                        final active = snapshot.data!
+                            .where(
+                              (batch) =>
+                                  batch.status == FermentationStatus.fermenting,
+                            )
+                            .toList();
+                        return Row(
+                          children: [
+                            for (final number in ['1', '2'])
+                              Expanded(
+                                child: Padding(
+                                  padding: const EdgeInsets.all(4),
+                                  child: Card(
+                                    child: InkWell(
+                                      onTap:
+                                          active.any(
+                                            (batch) =>
+                                                fermentationBoxNumber(
+                                                  batch.boxNumber,
+                                                ) ==
+                                                number,
+                                          )
+                                          ? null
+                                          : () => setState(
+                                              () => _box.text = number,
+                                            ),
+                                      child: ConstrainedBox(
+                                        constraints: const BoxConstraints(
+                                          minHeight: 80,
+                                        ),
+                                        child: Padding(
+                                          padding: const EdgeInsets.all(12),
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              Text(
+                                                'Box $number',
+                                                style: Theme.of(context)
+                                                    .textTheme
+                                                    .titleMedium,
+                                              ),
+                                              Text(() {
+                                                final occupant = active
+                                                    .where(
+                                                      (batch) =>
+                                                          fermentationBoxNumber(
+                                                            batch.boxNumber,
+                                                          ) ==
+                                                          number,
+                                                    )
+                                                    .firstOrNull;
+                                                if (occupant == null) {
+                                                  return _box.text == number
+                                                      ? 'Free · selected'
+                                                      : 'Free';
+                                                }
+                                                final days = occupant.endsAt
+                                                    .toDate()
+                                                    .difference(DateTime.now())
+                                                    .inDays;
+                                                return days <= 0
+                                                    ? 'In use · due now'
+                                                    : 'In use · $days days left';
+                                              }()),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        );
+                      },
                     ),
                     Wrap(
                       spacing: 8,
@@ -296,7 +385,7 @@ class _ReceivingDetailState extends ConsumerState<ReceivingDetailScreen> {
                         return DropdownButtonFormField<String>(
                           initialValue: _batchId,
                           decoration: const InputDecoration(
-                            labelText: 'Fermentation batch, if wet beans',
+                            labelText: 'Link a fermentation record',
                           ),
                           items: [
                             const DropdownMenuItem(
@@ -306,7 +395,9 @@ class _ReceivingDetailState extends ConsumerState<ReceivingDetailScreen> {
                             for (final batch in available)
                               DropdownMenuItem(
                                 value: batch.id,
-                                child: Text(batch.displayCode),
+                                child: Text(
+                                  '${fermentationBoxLabel(batch.boxNumber)} · ${batch.supplier ?? 'Supplier unknown'}',
+                                ),
                               ),
                           ],
                           onChanged: (value) =>
@@ -348,7 +439,7 @@ class _ReceivingDetailState extends ConsumerState<ReceivingDetailScreen> {
                   const Text('No individual deliveries recorded.'),
                 for (final event in events)
                   Text(
-                    '${quantityLabel(event.quantity, receipt.pricingUnit)} · ${event.receivedAt.toDate().toLocal()} · ${event.recordedBy}${event.note.isEmpty ? '' : ' · ${event.note}'}${event.fermentationBatchId == null ? '' : ' · Fermentation ${event.fermentationBatchId}'}',
+                    '${quantityLabel(event.quantity, receipt.pricingUnit)} · ${event.receivedAt.toDate().toLocal()} · ${event.recordedBy}${event.note.isEmpty ? '' : ' · ${event.note}'}${event.fermentationBatchId == null ? '' : ' · Linked to fermentation'}',
                   ),
               ],
             ),

@@ -1,16 +1,21 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/foundation.dart';
 
 import '../models/fermentation_batch.dart';
 import '../models/inventory_item.dart';
 import '../models/stock_movement.dart';
 import '../models/stock_count.dart';
 import '../models/production_run.dart';
+import '../models/requisition.dart';
 import '../models/drying_run.dart';
 import '../models/assignment_receipt.dart';
 import '../models/firestore_enums.dart';
 import 'activity_log_service.dart';
 import 'alerts_repository.dart';
 import '../features/inventory/product_match.dart';
+import '../features/inventory/wet_locations.dart';
+import '../features/inventory/production_planning.dart';
+import '../features/inventory/today_tasks.dart';
 
 class InventoryRepository {
   const InventoryRepository(this._firestore);
@@ -116,6 +121,13 @@ class InventoryRepository {
     if (after != null) query = query.startAfter([after.createdAt, after.id]);
     final page = await query.get();
     return page.docs.map((doc) => doc.data()).toList();
+  }
+
+  Future<List<StockMovement>> loadAllItemMovements(String itemId) async {
+    final snapshot = await stockMovements
+        .where('itemId', isEqualTo: itemId)
+        .get();
+    return snapshot.docs.map((doc) => doc.data()).toList();
   }
 
   Stream<List<FermentationBatch>> watchAllBatches() => fermentationBatches
@@ -461,149 +473,385 @@ class InventoryRepository {
     await write.commit();
   }
 
-  Future<String> recordProductionRun({
-    required String userId,
-    required InventoryItem beans,
-    required int beansG,
-    required InventoryItem pouches,
-    required int pouchCount,
-    required InventoryItem stickers,
-    required int stickerCount,
-    required InventoryItem tablea,
-    required int tableaCount,
+  Future<List<SourceLot>> previewProductionLots(
+    InventoryItem beans,
+    int takeG,
+  ) async {
+    final movements = await loadAllItemMovements(beans.id);
+    return remainingItemLots(beans, movements, takeG: takeG);
+  }
+
+  Future<List<SourceLot>> remainingItemLots(
+    InventoryItem item,
+    List<StockMovement> movements, {
+    int? takeG,
   }) async {
-    final mismatch = productionMismatch(
-      tablea: tablea,
-      pouches: pouches,
-      stickers: stickers,
-      tableaCount: tableaCount,
-      pouchCount: pouchCount,
-      stickerCount: stickerCount,
-    );
-    if (mismatch != null) throw ArgumentError(mismatch);
-    if (beans.category != InventoryCategory.bean ||
-        beans.variant != InventoryVariant.dried ||
-        beans.unit != InventoryUnit.g ||
-        pouches.variant != InventoryVariant.pouch ||
-        pouches.unit != InventoryUnit.pcs ||
-        stickers.variant != InventoryVariant.sticker ||
-        stickers.unit != InventoryUnit.pcs ||
-        tablea.category != InventoryCategory.tablea ||
-        tablea.unit != InventoryUnit.pcs ||
-        {beans.id, pouches.id, stickers.id, tablea.id}.length != 4 ||
-        beansG <= 0 ||
-        pouchCount <= 0 ||
-        stickerCount <= 0 ||
-        tableaCount <= 0 ||
-        beansG > beans.quantityOnHand ||
-        pouchCount > pouches.quantityOnHand ||
-        stickerCount > stickers.quantityOnHand) {
-      throw ArgumentError(
-        'Select valid items and quantities within available stock.',
-      );
-    }
-    final runRef = productionRuns.doc();
-    final ids = [
-      '${runRef.id}_beans',
-      '${runRef.id}_pouches',
-      '${runRef.id}_stickers',
-      '${runRef.id}_tablea',
-    ];
-    final now = Timestamp.now();
-    final write = _firestore.batch();
-    final run = ProductionRun(
-      id: runRef.id,
-      userId: userId,
-      createdAt: now,
-      driedBeanItemId: beans.id,
-      driedBeanWeightG: beansG,
-      pouchItemId: pouches.id,
-      pouchCount: pouchCount,
-      stickerItemId: stickers.id,
-      stickerCount: stickerCount,
-      tableaItemId: tablea.id,
-      tableaCount: tableaCount,
-      movementIds: ids,
-    );
-    write.set(runRef, run);
-    final lines = [
-      (beans, beansG, StockMovementType.stockOut),
-      (pouches, pouchCount, StockMovementType.stockOut),
-      (stickers, stickerCount, StockMovementType.stockOut),
-      (tablea, tableaCount, StockMovementType.stockIn),
-    ];
-    for (var i = 0; i < lines.length; i++) {
-      final (item, amount, type) = lines[i];
-      write.set(
-        stockMovements.doc(ids[i]),
-        StockMovement(
-          id: ids[i],
-          itemId: item.id,
-          itemName: item.name,
-          userId: userId,
-          type: type,
-          quantity: amount,
-          reason: 'Production run ${runRef.id}',
-          productionRunId: runRef.id,
-          createdAt: now,
-        ),
-      );
-      write.update(inventoryItems.doc(item.id), {
-        'quantityOnHand': FieldValue.increment(
-          type == StockMovementType.stockIn ? amount : -amount,
-        ),
-        'lastMovementId': ids[i],
-      });
-      final balance =
-          item.quantityOnHand +
-          (type == StockMovementType.stockIn ? amount : -amount);
-      if (balance <= item.reorderLevel) {
-        AlertsRepository(_firestore).addToBatch(
-          write,
-          userId: userId,
-          type: AlertType.lowStock,
-          title: balance == 0
-              ? 'Out of stock: ${item.name}'
-              : 'Low stock: ${item.name}',
-          message:
-              '${item.name} is at ${_formatQty(balance, item.unit)} '
-              '(reorder level ${_formatQty(item.reorderLevel, item.unit)}).',
-          targetType: 'inventoryItem',
-          targetId: item.id,
-          createdAt: now,
-        );
+    if (item.quantityOnHand <= 0) return const [];
+    final suppliers = <String, String>{};
+    for (final movement in movements.where(
+      (m) => m.type == StockMovementType.stockIn,
+    )) {
+      try {
+        if (movement.dryingRunId != null) {
+          suppliers[movement.id] =
+              (await getDryingRun(movement.dryingRunId!))?.supplier ??
+              'Supplier unavailable';
+        } else if (movement.fermentationBatchId != null) {
+          suppliers[movement.id] =
+              (await getFermentationBatch(movement.fermentationBatchId!))
+                  ?.supplier ??
+              'Supplier unavailable';
+        } else if (movement.receiptPath != null) {
+          final parts = movement.receiptPath!.split('/');
+          if (parts.length >= 4) {
+            final assignment = await _firestore
+                .doc(parts.take(4).join('/'))
+                .get();
+            suppliers[movement.id] =
+                assignment.data()?['supplierName'] as String? ??
+                'Supplier unavailable';
+          }
+        }
+      } catch (error) {
+        debugPrint('Inventory lot supplier lookup failed: $error');
       }
     }
+    return allocateFifoLots(
+      itemId: item.id,
+      currentQuantityG: item.quantityOnHand,
+      takeG: takeG ?? item.quantityOnHand,
+      movements: movements,
+      suppliers: suppliers,
+    );
+  }
+
+  Future<String> suggestProductionCode(
+    InventoryVariant variant,
+    DateTime now,
+  ) async {
+    if (variant != InventoryVariant.fermented &&
+        variant != InventoryVariant.dried) {
+      throw ArgumentError('Choose fermented or dried beans.');
+    }
+    final day = manilaTime(now);
+    final prefix = variant == InventoryVariant.fermented ? 'FT' : 'TB';
+    final date =
+        '${day.year.toString().padLeft(4, '0')}-${day.month.toString().padLeft(2, '0')}-${day.day.toString().padLeft(2, '0')}';
+    final start = DateTime.utc(
+      day.year,
+      day.month,
+      day.day,
+    ).subtract(const Duration(hours: 8));
+    final end = start.add(const Duration(days: 1));
+    final snapshot = await productionRuns
+        .where('createdAt', isGreaterThanOrEqualTo: Timestamp.fromDate(start))
+        .where('createdAt', isLessThan: Timestamp.fromDate(end))
+        .get();
+    var largest = 0;
+    for (final doc in snapshot.docs) {
+      final code = doc.data().batchCode;
+      if (code != null && code.startsWith('$prefix-$date-')) {
+        final number =
+            int.tryParse(code.substring('$prefix-$date-'.length)) ?? 0;
+        if (number > largest) largest = number;
+      }
+    }
+    return '$prefix-$date-${(largest + 1).toString().padLeft(2, '0')}';
+  }
+
+  Future<String> startProductionRun({
+    required String userId,
+    required InventoryItem beans,
+    required int takeG,
+    required String batchCode,
+    String? requisitionId,
+  }) async {
+    if (requisitionId != null) {
+      final linked = await _firestore
+          .collection('requisitions')
+          .doc(requisitionId)
+          .get();
+      if (!linked.exists ||
+          ['cancelled', 'denied'].contains(linked.data()?['status'])) {
+        throw StateError('Choose an active requisition.');
+      }
+    }
+    if (beans.category != InventoryCategory.bean ||
+        beans.unit != InventoryUnit.g ||
+        ![
+          InventoryVariant.fermented,
+          InventoryVariant.dried,
+        ].contains(beans.variant) ||
+        takeG <= 0 ||
+        takeG > beans.quantityOnHand) {
+      throw ArgumentError('Choose beans and a weight within the rack balance.');
+    }
+    final current = await getInventoryItem(beans.id);
+    if (current == null || current.quantityOnHand < takeG) {
+      throw StateError(
+        'The rack balance changed. Check the amount and try again.',
+      );
+    }
+    final lots = await previewProductionLots(current, takeG);
+    final now = DateTime.now();
+    final code = batchCode;
+    final runRef = productionRuns.doc(code);
+    final movementId = '${runRef.id}_beans';
+    final stamp = Timestamp.fromDate(now);
+    final write = _firestore.batch();
+    write.set(
+      runRef,
+      ProductionRun(
+        id: runRef.id,
+        userId: userId,
+        createdAt: stamp,
+        driedBeanItemId: beans.id,
+        driedBeanWeightG: takeG,
+        pouchItemId: '',
+        pouchCount: 0,
+        stickerItemId: '',
+        stickerCount: 0,
+        tableaItemId: '',
+        tableaCount: 0,
+        movementIds: [movementId],
+        status: 'in_progress',
+        batchCode: code,
+        beanVariant: beans.variant.wireValue,
+        sourceLots: lots,
+        requisitionId: requisitionId?.trim().isEmpty == true
+            ? null
+            : requisitionId?.trim(),
+      ),
+    );
+    write.set(
+      stockMovements.doc(movementId),
+      StockMovement(
+        id: movementId,
+        itemId: beans.id,
+        itemName: beans.name,
+        userId: userId,
+        type: StockMovementType.stockOut,
+        quantity: takeG,
+        reason: 'Production run ${runRef.id}',
+        productionRunId: runRef.id,
+        createdAt: stamp,
+      ),
+    );
+    write.update(inventoryItems.doc(beans.id), {
+      'quantityOnHand': FieldValue.increment(-takeG),
+      'lastMovementId': movementId,
+    });
     ActivityLogService(_firestore).addToBatch(
       write,
       userId: userId,
-      action: 'produce',
+      action: 'start',
       entityType: 'productionRun',
       entityId: runRef.id,
-      description: 'Produced $tableaCount pieces of ${tablea.name}.',
+      description:
+          'Started production run $code with ${_formatQty(takeG, InventoryUnit.g)} beans.',
+      createdAt: stamp,
+    );
+    final remaining = current.quantityOnHand - takeG;
+    if (remaining <= current.reorderLevel) {
+      AlertsRepository(_firestore).addToBatch(
+        write,
+        userId: userId,
+        type: AlertType.lowStock,
+        title: remaining == 0
+            ? 'Out of stock: ${current.name}'
+            : 'Low stock: ${current.name}',
+        message:
+            '${current.name} is at ${_formatQty(remaining, current.unit)}.',
+        targetType: 'inventoryItem',
+        targetId: current.id,
+        createdAt: stamp,
+      );
+    }
+    await write.commit();
+    return code;
+  }
+
+  Future<void> finishProductionRun({
+    required ProductionRun run,
+    required String userId,
+    required Map<int, ProductionOutput> outputs,
+    required List<InventoryItem> catalog,
+  }) async {
+    if (run.status != 'in_progress' ||
+        run.userId != userId ||
+        outputs.keys.any((size) => size != 120 && size != 75)) {
+      throw ArgumentError('Choose an active production run.');
+    }
+    final count120 = outputs[120]?.count ?? 0;
+    final count75 = outputs[75]?.count ?? 0;
+    if (count120 < 0 ||
+        count75 < 0 ||
+        count120 + count75 == 0 ||
+        expectedFinishedWeightG(count120, count75) > run.driedBeanWeightG) {
+      throw ArgumentError('Finished packs weigh more than the beans taken.');
+    }
+    InventoryItem? find(String id) =>
+        catalog.where((item) => item.id == id).firstOrNull;
+    final usedIds = <String>{};
+    for (final size in [120, 75]) {
+      final output = outputs[size];
+      if (output == null || output.count == 0) continue;
+      final tablea = find(output.tableaItemId);
+      final pouch = find(output.pouchItemId);
+      final sticker = find(output.stickerItemId);
+      if (tablea == null ||
+          pouch == null ||
+          sticker == null ||
+          tablea.sizeG != size ||
+          pouch.sizeG != size ||
+          sticker.sizeG != size ||
+          tablea.variant.wireValue !=
+              (run.beanVariant == 'fermented'
+                  ? 'fermented_tablea'
+                  : 'regular_tablea') ||
+          productionMismatch(
+                tablea: tablea,
+                pouches: pouch,
+                stickers: sticker,
+                tableaCount: output.count,
+                pouchCount: output.count,
+                stickerCount: output.count,
+              ) !=
+              null ||
+          pouch.quantityOnHand < output.count ||
+          sticker.quantityOnHand < output.count ||
+          !usedIds.add(tablea.id) ||
+          !usedIds.add(pouch.id) ||
+          !usedIds.add(sticker.id)) {
+        throw ArgumentError('Check the product and packaging for each size.');
+      }
+    }
+    final now = Timestamp.now();
+    final ids = <String>['${run.id}_beans'];
+    final write = _firestore.batch();
+    for (final size in [120, 75]) {
+      final output = outputs[size];
+      if (output == null || output.count == 0) continue;
+      for (final (suffix, itemId, type) in [
+        ('pouch', output.pouchItemId, StockMovementType.stockOut),
+        ('sticker', output.stickerItemId, StockMovementType.stockOut),
+        ('tablea', output.tableaItemId, StockMovementType.stockIn),
+      ]) {
+        final item = find(itemId)!;
+        final movementId = '${run.id}_$suffix$size';
+        ids.add(movementId);
+        write.set(
+          stockMovements.doc(movementId),
+          StockMovement(
+            id: movementId,
+            itemId: item.id,
+            itemName: item.name,
+            userId: userId,
+            type: type,
+            quantity: output.count,
+            reason: 'Production run ${run.id}',
+            productionRunId: run.id,
+            createdAt: now,
+          ),
+        );
+        write.update(inventoryItems.doc(item.id), {
+          'quantityOnHand': FieldValue.increment(
+            type == StockMovementType.stockIn ? output.count : -output.count,
+          ),
+          'lastMovementId': movementId,
+        });
+        final remaining =
+            item.quantityOnHand +
+            (type == StockMovementType.stockIn ? output.count : -output.count);
+        if (remaining <= item.reorderLevel) {
+          AlertsRepository(_firestore).addToBatch(
+            write,
+            userId: userId,
+            type: AlertType.lowStock,
+            title: remaining == 0
+                ? 'Out of stock: ${item.name}'
+                : 'Low stock: ${item.name}',
+            message: '${item.name} is at ${_formatQty(remaining, item.unit)}.',
+            targetType: 'inventoryItem',
+            targetId: item.id,
+            createdAt: now,
+          );
+        }
+      }
+    }
+    write.update(productionRuns.doc(run.id), {
+      'status': 'done',
+      'finishedAt': now,
+      'outputs': {
+        '120':
+            (outputs[120] ??
+                    const ProductionOutput(
+                      count: 0,
+                      tableaItemId: '',
+                      pouchItemId: '',
+                      stickerItemId: '',
+                    ))
+                .toMap(),
+        '75':
+            (outputs[75] ??
+                    const ProductionOutput(
+                      count: 0,
+                      tableaItemId: '',
+                      pouchItemId: '',
+                      stickerItemId: '',
+                    ))
+                .toMap(),
+      },
+      'pouchCount': count120 + count75,
+      'stickerCount': count120 + count75,
+      'tableaCount': count120 + count75,
+      'movementIds': ids,
+    });
+    ActivityLogService(_firestore).addToBatch(
+      write,
+      userId: userId,
+      action: 'complete',
+      entityType: 'productionRun',
+      entityId: run.id,
+      description:
+          'Finished production run ${run.batchCode ?? run.id}: ${count120 + count75} packs.',
       createdAt: now,
     );
     await write.commit();
-    return runRef.id;
   }
 
-  Future<String> startDryingRun({
+  Future<String> moveBatchToDrying({
+    required FermentationBatch source,
+    required InventoryItem destination,
+    required String rackNumber,
+    required int afterFermentationG,
     required String userId,
-    required InventoryItem fermented,
-    required int inputG,
   }) async {
-    if (fermented.category != InventoryCategory.bean ||
-        fermented.variant != InventoryVariant.fermented ||
-        fermented.unit != InventoryUnit.g ||
-        inputG <= 0 ||
-        inputG > fermented.quantityOnHand) {
+    if (source.status != FermentationStatus.fermenting ||
+        afterFermentationG <= 0 ||
+        afterFermentationG > source.wetWeightG ||
+        !['1', '2'].contains(rackNumber) ||
+        destination.category != InventoryCategory.bean ||
+        destination.variant != InventoryVariant.fermented ||
+        destination.unit != InventoryUnit.g) {
       throw ArgumentError(
-        'Select fermented beans and an available input weight.',
+        'Choose an available drying rack and a valid weight.',
       );
+    }
+    final active = await dryingRuns.where('status', isEqualTo: 'drying').get();
+    if (active.docs.any((doc) => doc.data().rackNumber == rackNumber)) {
+      throw StateError('Sun Drying Rack $rackNumber is in use.');
     }
     final runRef = dryingRuns.doc();
     final now = Timestamp.now();
+    final due = Timestamp.fromDate(now.toDate().add(const Duration(days: 7)));
     final write = _firestore.batch();
+    write.update(fermentationBatches.doc(source.id), {
+      'status': FermentationStatus.done.wireValue,
+      'finalWeightG': afterFermentationG,
+      'completedAt': now,
+      'dryingRunId': runRef.id,
+    });
     write.set(
       runRef,
       DryingRun(
@@ -611,22 +859,124 @@ class InventoryRepository {
         userId: userId,
         status: DryingStatus.drying,
         startedAt: now,
-        fermentedItemId: fermented.id,
-        inputWeightG: inputG,
+        dueAt: due,
+        sourceBatchId: source.id,
+        rackNumber: rackNumber,
+        supplier: source.supplier,
+        wetWeightG: source.wetWeightG,
+        fermentedItemId: destination.id,
+        inputWeightG: afterFermentationG,
       ),
     );
     ActivityLogService(_firestore).addToBatch(
       write,
       userId: userId,
-      action: 'start',
-      entityType: 'dryingRun',
-      entityId: runRef.id,
+      action: 'move',
+      entityType: 'fermentationBatch',
+      entityId: source.id,
       description:
-          'Started drying ${_formatQty(inputG, InventoryUnit.g)} of ${fermented.name}.',
+          'Moved beans from Fermentation Box ${source.boxNumber ?? '—'} to Sun Drying Rack $rackNumber.',
       createdAt: now,
     );
     await write.commit();
+    if (userId == source.userId) {
+      try {
+        await AlertsRepository(_firestore)
+            .clearDueFermentationAlert(source)
+            .timeout(const Duration(seconds: 3));
+      } catch (error) {
+        debugPrint('Inventory old fermentation alert could not clear: $error');
+      }
+    }
     return runRef.id;
+  }
+
+  Future<void> moveDryingToRack({
+    required DryingRun run,
+    required InventoryItem destination,
+    required int afterDryingG,
+    required String userId,
+  }) async {
+    if (run.sourceBatchId == null ||
+        run.status != DryingStatus.drying ||
+        destination.id != run.fermentedItemId ||
+        destination.category != InventoryCategory.bean ||
+        destination.variant != InventoryVariant.fermented ||
+        destination.unit != InventoryUnit.g ||
+        afterDryingG <= 0 ||
+        afterDryingG > run.inputWeightG) {
+      throw ArgumentError('Enter a valid weight for Fermented Beans Rack.');
+    }
+    final now = Timestamp.now();
+    final movementId = '${run.id}_output';
+    final write = _firestore.batch();
+    write.update(dryingRuns.doc(run.id), {
+      'status': DryingStatus.done.wireValue,
+      'completedAt': now,
+      'outputWeightG': afterDryingG,
+      'movementIds': [movementId],
+    });
+    write.set(
+      stockMovements.doc(movementId),
+      StockMovement(
+        id: movementId,
+        itemId: destination.id,
+        itemName: destination.name,
+        userId: userId,
+        type: StockMovementType.stockIn,
+        quantity: afterDryingG,
+        reason: 'Drying run ${run.id}',
+        dryingRunId: run.id,
+        createdAt: now,
+      ),
+    );
+    write.update(inventoryItems.doc(destination.id), {
+      'quantityOnHand': FieldValue.increment(afterDryingG),
+      'lastMovementId': movementId,
+    });
+    ActivityLogService(_firestore).addToBatch(
+      write,
+      userId: userId,
+      action: 'complete',
+      entityType: 'dryingRun',
+      entityId: run.id,
+      description:
+          'Moved ${_formatQty(afterDryingG, InventoryUnit.g)} to Fermented Beans Rack.',
+      createdAt: now,
+    );
+    await write.commit();
+    if (userId == run.userId) {
+      try {
+        await AlertsRepository(_firestore)
+            .clearDueDryingAlert(run)
+            .timeout(const Duration(seconds: 3));
+      } catch (error) {
+        debugPrint('Inventory old drying alert could not clear: $error');
+      }
+    }
+  }
+
+  Future<void> extendDrying({
+    required DryingRun run,
+    required int extraDays,
+    required String note,
+  }) async {
+    if (run.sourceBatchId == null ||
+        run.status != DryingStatus.drying ||
+        extraDays < 1 ||
+        extraDays > 7 ||
+        note.trim().isEmpty ||
+        note.trim().length > 250) {
+      throw ArgumentError('Choose 1 to 7 extra days and add a rain note.');
+    }
+    final due =
+        run.dueAt?.toDate() ??
+        run.startedAt.toDate().add(const Duration(days: 7));
+    await dryingRuns.doc(run.id).update({
+      'dueAt': Timestamp.fromDate(due.add(Duration(days: extraDays))),
+      'rainExtensionDays': run.rainExtensionDays + extraDays,
+      'rainNote': note.trim(),
+    });
   }
 
   Future<void> completeDryingRun({
@@ -636,7 +986,8 @@ class InventoryRepository {
     required int outputG,
     required String userId,
   }) async {
-    if (run.status != DryingStatus.drying ||
+    if (run.sourceBatchId != null ||
+        run.status != DryingStatus.drying ||
         run.fermentedItemId != fermented.id ||
         fermented.variant != InventoryVariant.fermented ||
         dried.variant != InventoryVariant.dried ||
@@ -711,6 +1062,19 @@ class InventoryRepository {
     Future<void> Function(String id, DateTime endsAt)? scheduleNotification,
     Future<void> Function(String id)? cancelNotification,
   }) async {
+    if (fermentationBoxNumber(boxNumber) == null) {
+      throw ArgumentError('Choose Fermentation Box 1 or 2.');
+    }
+    final occupied = await fermentationBatches
+        .where('status', isEqualTo: FermentationStatus.fermenting.wireValue)
+        .get();
+    if (occupied.docs.any(
+      (doc) =>
+          fermentationBoxNumber(doc.data().boxNumber) ==
+          fermentationBoxNumber(boxNumber),
+    )) {
+      throw StateError('Fermentation Box $boxNumber is in use.');
+    }
     final invalidDetails = [
       supplier,
       purchaseRef,
@@ -765,80 +1129,6 @@ class InventoryRepository {
     } catch (_) {
       await cancelNotification?.call(reference.id);
       rethrow;
-    }
-  }
-
-  Future<void> completeBatch({
-    required String batchId,
-    required InventoryItem destination,
-    required String userId,
-    required int finalWeightG,
-    required FermentationBatch source,
-  }) async {
-    if (finalWeightG <= 0 ||
-        destination.category != InventoryCategory.bean ||
-        destination.variant != InventoryVariant.fermented ||
-        destination.unit != InventoryUnit.g) {
-      throw ArgumentError(
-        'Select fermented beans in grams and enter a positive weight.',
-      );
-    }
-    if (source.id != batchId ||
-        source.status != FermentationStatus.fermenting) {
-      throw StateError('Batch is already complete or missing.');
-    }
-    {
-      final batchReference = fermentationBatches.doc(batchId);
-      final now = Timestamp.now();
-      final movement = stockMovements.doc();
-      final write = _firestore.batch();
-      write.set(
-        movement,
-        StockMovement(
-          id: movement.id,
-          itemId: destination.id,
-          itemName: destination.name,
-          userId: userId,
-          type: StockMovementType.stockIn,
-          quantity: finalWeightG,
-          reason: 'Fermentation batch $batchId',
-          batchCode: source.batchCode,
-          fermentationBatchId: batchId,
-          createdAt: now,
-        ),
-      );
-      write.update(inventoryItems.doc(destination.id), {
-        'quantityOnHand': FieldValue.increment(finalWeightG),
-        'lastMovementId': movement.id,
-      });
-      write.update(batchReference, {
-        'status': FermentationStatus.done.wireValue,
-        'finalWeightG': finalWeightG,
-        'completedAt': now,
-        'stockMovementId': movement.id,
-      });
-      ActivityLogService(_firestore).addToBatch(
-        write,
-        userId: userId,
-        action: 'complete',
-        entityType: 'fermentationBatch',
-        entityId: batchId,
-        description:
-            'Completed ${source.displayCode}, Done, ${_formatQty(finalWeightG, InventoryUnit.g)}, ${source.startedAt.toDate().toLocal().toString().substring(0, 10)} into ${destination.name}.',
-        createdAt: now,
-      );
-      final alert = AlertsRepository(_firestore).buildAlert(
-        userId: source.userId,
-        type: AlertType.fermentation,
-        title: 'Fermentation batch completed',
-        message:
-            '${source.displayCode}, Done, ${_formatQty(finalWeightG, InventoryUnit.g)}, started ${source.startedAt.toDate().toLocal().toString().substring(0, 10)}. Added to ${destination.name}.',
-        targetType: 'inventoryItem',
-        targetId: destination.id,
-        createdAt: now,
-      );
-      write.set(AlertsRepository(_firestore).alerts.doc(alert.id), alert);
-      await write.commit();
     }
   }
 
@@ -967,8 +1257,14 @@ class InventoryRepository {
       .map((s) => s.docs.map((d) => d.data()).toList());
 
   Stream<List<StockCount>> watchMonthlyCounts(DateTime month) {
-    final start = DateTime(month.year, month.month);
-    final end = DateTime(month.year, month.month + 1);
+    final start = DateTime.utc(
+      month.year,
+      month.month,
+    ).subtract(const Duration(hours: 8));
+    final end = DateTime.utc(
+      month.year,
+      month.month + 1,
+    ).subtract(const Duration(hours: 8));
     return stockCounts
         .where('countedAt', isGreaterThanOrEqualTo: Timestamp.fromDate(start))
         .where('countedAt', isLessThan: Timestamp.fromDate(end))
@@ -976,12 +1272,40 @@ class InventoryRepository {
         .map((snapshot) => snapshot.docs.map((doc) => doc.data()).toList());
   }
 
+  Stream<List<StockCount>> watchCountsSince(DateTime start) => stockCounts
+      .where('countedAt', isGreaterThanOrEqualTo: Timestamp.fromDate(start))
+      .snapshots()
+      .map((snapshot) => snapshot.docs.map((doc) => doc.data()).toList());
+
   Stream<List<ProductionRun>> watchProductionRuns({int limit = 50}) =>
       productionRuns
           .orderBy('createdAt', descending: true)
           .limit(limit)
           .snapshots()
           .map((s) => s.docs.map((d) => d.data()).toList());
+  Stream<List<ProductionRun>> watchActiveProductionRuns() => productionRuns
+      .where('status', isEqualTo: 'in_progress')
+      .snapshots()
+      .map((s) => s.docs.map((d) => d.data()).toList());
+  Stream<List<Requisition>> watchRecentRequisitions() => _firestore
+      .collection('requisitions')
+      .withConverter<Requisition>(
+        fromFirestore: Requisition.fromFirestore,
+        toFirestore: (value, _) => value.toFirestore(),
+      )
+      .orderBy('createdAt', descending: true)
+      .limit(50)
+      .snapshots()
+      .map(
+        (s) => s.docs
+            .map((d) => d.data())
+            .where(
+              (r) =>
+                  r.status != RequisitionStatus.cancelled &&
+                  r.status != RequisitionStatus.denied,
+            )
+            .toList(),
+      );
   Stream<List<DryingRun>> watchDryingRuns({int limit = 50}) => dryingRuns
       .orderBy('startedAt', descending: true)
       .limit(limit)

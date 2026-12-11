@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../models/fermentation_batch.dart';
 import '../../models/firestore_enums.dart';
+import '../../features/inventory/wet_locations.dart';
 import '../app_spacing.dart';
 import 'status_badge.dart';
 
@@ -38,7 +39,7 @@ class InventoryBatchCard extends StatelessWidget {
               children: [
                 Expanded(
                   child: Text(
-                    batch.displayCode,
+                    '${fermentationBoxLabel(batch.boxNumber)} · ${batch.supplier ?? 'Supplier unknown'}',
                     style: Theme.of(context).textTheme.titleLarge,
                   ),
                 ),
@@ -54,10 +55,12 @@ class InventoryBatchCard extends StatelessWidget {
             ),
             AppSpacing.smallGap,
             Text(
-              '$weight kg Â· Started ${batch.startedAt.toDate().toLocal().toString().substring(0, 10)}',
+              '$weight kg · Started ${batch.startedAt.toDate().toLocal().toString().substring(0, 10)}',
             ),
             if (batch.supplier != null) ...[
-              Text('${batch.supplier} · Box ${batch.boxNumber ?? '—'}'),
+              Text(
+                '${batch.supplier} · ${fermentationBoxLabel(batch.boxNumber)}',
+              ),
               Text('Receipt ${batch.purchaseRef ?? '—'}'),
             ],
             if (batch.purchaseWeightG != null && batch.varianceG != null) ...[
@@ -75,7 +78,7 @@ class InventoryBatchCard extends StatelessWidget {
             AppSpacing.smallGap,
             Text(
               stage == 'Ready'
-                  ? 'Ready to complete'
+                  ? 'Ready to move to sun drying'
                   : stage == 'Done'
                   ? 'Completed'
                   : '${remaining.inDays}d ${remaining.inHours.remainder(24)}h left',
@@ -90,7 +93,7 @@ class InventoryBatchCard extends StatelessWidget {
                 width: double.infinity,
                 child: FilledButton(
                   onPressed: onComplete,
-                  child: const Text('Complete batch'),
+                  child: const Text('Move to sun drying'),
                 ),
               ),
             ],

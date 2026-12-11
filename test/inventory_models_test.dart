@@ -113,6 +113,37 @@ void main() {
         ).movementIds,
         ['a', 'b'],
       );
+      final startedRun = ProductionRun(
+        id: 'FT-2026-12-11-01',
+        userId: 'staff',
+        createdAt: now,
+        driedBeanItemId: 'ft',
+        driedBeanWeightG: 3000,
+        pouchItemId: '',
+        pouchCount: 0,
+        stickerItemId: '',
+        stickerCount: 0,
+        tableaItemId: '',
+        tableaCount: 0,
+        movementIds: const ['beans'],
+        status: 'in_progress',
+        batchCode: 'FT-2026-12-11-01',
+        beanVariant: 'fermented',
+        sourceLots: [
+          SourceLot(
+            id: 'lot1',
+            receivedAt: now,
+            supplier: 'Juan',
+            quantityG: 3000,
+          ),
+        ],
+      );
+      final restoredRun = ProductionRun.fromFirestore(
+        LocalSnapshot(startedRun.id, startedRun.toFirestore()),
+      );
+      expect(restoredRun.status, 'in_progress');
+      expect(restoredRun.sourceLots.single.supplier, 'Juan');
+      expect(restoredRun.batchCode, 'FT-2026-12-11-01');
 
       final drying = DryingRun(
         id: 'dry',

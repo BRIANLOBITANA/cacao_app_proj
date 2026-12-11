@@ -12,6 +12,7 @@ const stamp = { timestampValue: '2026-12-10T01:00:00Z' };
 function encode(value) {
   if (value === null) return { nullValue: 'NULL_VALUE' };
   if (value?.timestampValue) return value;
+  if (Array.isArray(value)) return { arrayValue: { values: value.map(encode) } };
   if (typeof value === 'string') return { stringValue: value };
   if (typeof value === 'number') return { integerValue: String(value) };
   if (typeof value === 'boolean') return { booleanValue: value };
@@ -94,42 +95,78 @@ test('batch codes and demo marker are accepted; malformed labels and workflow wr
   assert.equal(seeded.status, 200, await seeded.text());
   const started = await commit(idToken, [write(`fermentationBatches/${batchId}`, valid)]);
   assert.equal(started.status, 200, await started.text());
+  // Legacy example records already in Firestore carry this code. New client
+  // creates still require FB codes, but the officer must be able to finish one.
+  valid.batchCode = 'EX-box2';
+  const legacy = await commit('owner', [write(`fermentationBatches/${batchId}`, valid)]);
+  assert.equal(legacy.status, 200, await legacy.text());
 
-  function completion() {
-    const movementId = randomUUID();
-    const batchPath = root + `fermentationBatches/${batchId}`;
-    const itemPath = root + `inventoryItems/${itemId}`;
-    return [
-      write(`stockMovements/${movementId}`, {
-        itemId, itemName: 'Fermented beans', userId: localId,
-        type: 'in', quantity: 4000, reason: `Fermentation batch ${batchId}`,
-        batchCode: valid.batchCode, fermentationBatchId: batchId, createdAt: stamp,
-      }),
-      { update: { name: itemPath, fields: { lastMovementId: encode(movementId) } },
-        updateMask: { fieldPaths: ['lastMovementId'] },
-        updateTransforms: [{ fieldPath: 'quantityOnHand', increment: encode(4000) }] },
-      { update: { name: batchPath, fields: {
-        status: encode('done'), finalWeightG: encode(4000),
-        completedAt: encode(stamp), stockMovementId: encode(movementId),
-      } }, updateMask: { fieldPaths: ['status', 'finalWeightG', 'completedAt', 'stockMovementId'] } },
-      write(`activityLogs/${randomUUID()}`, {
-        userId: localId, action: 'complete', entityType: 'fermentationBatch',
-        entityId: batchId, description: 'Completed fermentation batch', createdAt: stamp,
-      }),
-      write(`alerts/${randomUUID()}`, {
-        userId: localId, type: 'fermentation', title: 'Batch completed',
-        message: 'Fermented beans updated', targetType: 'inventoryItem', targetId: itemId,
-        isRead: false, createdAt: stamp,
-      }),
-    ];
-  }
-  const first = await commit(idToken, completion());
-  assert.equal(first.status, 200, await first.text());
-  const repeated = await commit(idToken, completion());
+  const directStock = await commit(idToken, [{ update: {
+    name: root + `fermentationBatches/${batchId}`,
+    fields: {status: encode('done'), finalWeightG: encode(4000),
+      completedAt: encode(stamp), stockMovementId: encode('bypass')},
+  }, updateMask: {fieldPaths: ['status', 'finalWeightG', 'completedAt', 'stockMovementId']} }]);
+  assert.equal(directStock.status, 403, await directStock.text());
+
+  const runId = randomUUID();
+  const move = await commit(idToken, [
+    { update: { name: root + `fermentationBatches/${batchId}`,
+      fields: {status: encode('done'), finalWeightG: encode(4000),
+        completedAt: encode(stamp), dryingRunId: encode(runId)} },
+      updateMask: {fieldPaths: ['status', 'finalWeightG', 'completedAt', 'dryingRunId']} },
+    write(`dryingRuns/${runId}`, {userId: localId, status: 'drying',
+      startedAt: stamp, dueAt: {timestampValue: '2026-12-17T01:00:00Z'},
+      sourceBatchId: batchId, rackNumber: '1', wetWeightG: 5000,
+      fermentedItemId: itemId, inputWeightG: 4000,
+      movementIds: [], rainExtensionDays: 0}),
+  ]);
+  assert.equal(move.status, 200, await move.text());
+  const before = await fetch(`${db}/inventoryItems/${itemId}`, {
+    headers: { Authorization: `Bearer ${idToken}` },
+  });
+  assert.equal((await before.json()).fields.quantityOnHand.integerValue, '0');
+
+  const extended = await commit(idToken, [{ update: {
+    name: root + `dryingRuns/${runId}`,
+    fields: {dueAt: encode({timestampValue: '2026-12-19T01:00:00Z'}),
+      rainExtensionDays: encode(2), rainNote: encode('Two rainy days')},
+  }, updateMask: {fieldPaths: ['dueAt', 'rainExtensionDays', 'rainNote']} }]);
+  assert.equal(extended.status, 200, await extended.text());
+  const backwards = await commit(idToken, [{ update: {
+    name: root + `dryingRuns/${runId}`,
+    fields: {dueAt: encode({timestampValue: '2026-12-18T01:00:00Z'}),
+      rainExtensionDays: encode(1), rainNote: encode('Trying to shorten')},
+  }, updateMask: {fieldPaths: ['dueAt', 'rainExtensionDays', 'rainNote']} }]);
+  assert.equal(backwards.status, 403, await backwards.text());
+
+  const movementId = `${runId}_output`;
+  const finish = () => [
+    { update: {name: root + `dryingRuns/${runId}`, fields: {
+      status: encode('done'), completedAt: encode(stamp),
+      outputWeightG: encode(3000), movementIds: encode([movementId]),
+    }}, updateMask: {fieldPaths: ['status', 'completedAt', 'outputWeightG', 'movementIds']} },
+    write(`stockMovements/${movementId}`, {itemId, itemName: 'Fermented beans',
+      userId: localId, type: 'in', quantity: 3000,
+      reason: `Drying run ${runId}`, dryingRunId: runId, createdAt: stamp}),
+    { update: { name: root + `inventoryItems/${itemId}`,
+      fields: {lastMovementId: encode(movementId)} },
+      updateMask: {fieldPaths: ['lastMovementId']},
+      updateTransforms: [{fieldPath: 'quantityOnHand', increment: encode(3000)}] },
+  ];
+  const finished = await commit(idToken, finish());
+  assert.equal(finished.status, 200, await finished.text());
+  const changedMovement = await commit(idToken, [{ update: {
+    name: root + `stockMovements/${movementId}`,
+    fields: { reason: encode('Edited after save') },
+  }, updateMask: { fieldPaths: ['reason'] } }]);
+  assert.equal(changedMovement.status, 403);
+  const deletedMovement = await commit(idToken, [{ delete: root + `stockMovements/${movementId}` }]);
+  assert.equal(deletedMovement.status, 403);
+  const repeated = await commit(idToken, finish());
   assert.equal(repeated.status, 403);
   const item = await fetch(`${db}/inventoryItems/${itemId}`, {
     headers: { Authorization: `Bearer ${idToken}` },
   });
   assert.equal(item.status, 200);
-  assert.equal((await item.json()).fields.quantityOnHand.integerValue, '4000');
+  assert.equal((await item.json()).fields.quantityOnHand.integerValue, '3000');
 });

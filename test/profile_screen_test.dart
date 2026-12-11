@@ -3,6 +3,8 @@ import 'dart:typed_data';
 
 import 'package:cacao_app_prototype/core/app_providers.dart';
 import 'package:cacao_app_prototype/core/staff_session.dart';
+import 'package:cacao_app_prototype/core/security/lock_service.dart';
+import 'package:cacao_app_prototype/core/security/pin_service.dart';
 import 'package:cacao_app_prototype/core/widgets/app_feedback.dart';
 import 'package:cacao_app_prototype/data/users_repository.dart';
 import 'package:cacao_app_prototype/features/profile/presentation/profile_screen.dart';
@@ -51,9 +53,21 @@ class _FakeAuth extends Fake implements FirebaseAuth {
   bool signedOut = false;
 
   @override
+  Stream<User?> authStateChanges() => Stream.value(null);
+
+  @override
+  User? get currentUser => null;
+
+  @override
   Future<void> signOut() async {
     signedOut = true;
   }
+}
+
+class _FakeLockService extends LockService {
+  _FakeLockService(FirebaseAuth auth) : super(auth, PinService());
+  @override
+  Future<void> signOut() => auth.signOut();
 }
 
 void main() {
@@ -113,6 +127,7 @@ void main() {
           staffProvider.overrideWith((_) => Stream.value(sampleUser)),
           usersRepositoryProvider.overrideWithValue(repo),
           authProvider.overrideWithValue(auth),
+          lockServiceProvider.overrideWith((_) => _FakeLockService(auth)),
         ],
         child: MaterialApp(
           scaffoldMessengerKey: appMessenger,

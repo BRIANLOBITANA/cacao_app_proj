@@ -12,6 +12,7 @@ import '../requisition_providers.dart';
 import '../requisition_values.dart';
 import 'requisition_detail_screen.dart';
 import 'requisition_form_screen.dart';
+import 'purchasing_reminders_screen.dart';
 
 class RequisitionListScreen extends ConsumerStatefulWidget {
   const RequisitionListScreen({super.key});
@@ -32,8 +33,28 @@ class _ListState extends ConsumerState<RequisitionListScreen> {
     final rows = ref.watch(listProvider(status));
     final canCreate = actor.role == UserRole.procurementOfficer;
     final ready = canCreate ? ref.watch(deviceReadyProvider) : null;
+    void create({RequisitionTriggerType? trigger}) => Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => RequisitionFormScreen(initialTrigger: trigger),
+      ),
+    );
     return Scaffold(
-      appBar: AppBar(title: const Text('Requisitions')),
+      appBar: AppBar(
+        title: const Text('Requisitions'),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.event_note_outlined),
+            tooltip: 'Purchasing reminders',
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => const PurchasingRemindersScreen(),
+              ),
+            ),
+          ),
+        ],
+      ),
       body: SafeArea(
         child: Padding(
           padding: AppSpacing.page,
@@ -113,17 +134,23 @@ class _ListState extends ConsumerState<RequisitionListScreen> {
                 ),
               ),
               if (canCreate)
-                ElevatedButton.icon(
-                  icon: const Icon(Icons.add),
-                  label: const Text('Create requisition'),
-                  onPressed: ready?.hasValue != true
-                      ? null
-                      : () => Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => const RequisitionFormScreen(),
-                          ),
-                        ),
+                Wrap(
+                  spacing: AppSpacing.small,
+                  children: [
+                    ElevatedButton.icon(
+                      icon: const Icon(Icons.add),
+                      label: const Text('Create requisition'),
+                      onPressed: ready?.hasValue == true ? create : null,
+                    ),
+                    OutlinedButton(
+                      onPressed: ready?.hasValue == true
+                          ? () => create(
+                              trigger: RequisitionTriggerType.urgentRequest,
+                            )
+                          : null,
+                      child: const Text('Urgent request'),
+                    ),
+                  ],
                 ),
             ],
           ),

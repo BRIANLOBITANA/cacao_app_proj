@@ -23,6 +23,7 @@ import 'features/suppliers/presentation/suppliers_screen.dart';
 import 'features/forecast/presentation/forecast_screen.dart';
 import 'features/receiving/presentation/receiving_screen.dart';
 import 'features/requisitions/presentation/purchasing_queue_screen.dart';
+import 'features/requisitions/purchasing_planning_providers.dart';
 
 /// Entry point of the Cacao Cooperative Flutter application.
 ///
@@ -122,6 +123,7 @@ class StaffGate extends ConsumerWidget {
               );
             }
             if (staff.hasValue && staff.value != null && !staff.hasError) {
+              ref.watch(purchasingPlanningRefreshProvider);
               return const HomeScreen();
             }
             return Scaffold(

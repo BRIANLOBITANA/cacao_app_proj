@@ -11,6 +11,7 @@ import '../../../core/widgets/app_feedback.dart';
 import '../../../core/widgets/app_list_row.dart';
 import '../../../core/widgets/status_badge.dart';
 import '../../../data/requisitions_repository.dart';
+import '../../../data/weekly_purchasing.dart';
 import '../../../models/firestore_enums.dart';
 import '../requisition_pdf.dart';
 import '../requisition_providers.dart';
@@ -321,7 +322,12 @@ class _DetailState extends ConsumerState<RequisitionDetailScreen> {
                   title: const Text('History and documents'),
                   childrenPadding: AppSpacing.inset,
                   children: [
-                    _LinkedAlerts(id: h.id),
+                    if (h.triggerType ==
+                            RequisitionTriggerType.weeklySchedule &&
+                        h.triggerSourceId != null)
+                      Text(_weeklySourceLabel(h.triggerSourceId!))
+                    else
+                      _LinkedAlerts(id: h.id),
                     _ReviewHistory(id: h.id),
                     _ActivityHistory(id: h.id),
                   ],
@@ -398,6 +404,15 @@ class _ReviewHistory extends ConsumerStatefulWidget {
   final RequisitionReview? after;
   @override
   ConsumerState<_ReviewHistory> createState() => _ReviewHistoryState();
+}
+
+String _weeklySourceLabel(String sourceId) {
+  final start = int.tryParse(sourceId.split('-').last);
+  if (start == null) return 'Linked weekly purchasing reminder';
+  final week = manilaCalendarTime(
+    DateTime.fromMillisecondsSinceEpoch(start, isUtc: true),
+  );
+  return 'Weekly purchasing reminder · Week of ${dateLabel(week)}';
 }
 
 class _LinkedAlerts extends ConsumerWidget {

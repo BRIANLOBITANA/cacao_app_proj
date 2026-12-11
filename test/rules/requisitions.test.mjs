@@ -64,6 +64,93 @@ before(async () => {
 
 });
 
+test('lean alerts validate demand and link one officer-created draft', async () => {
+  const month = '2099-11';
+  const forecast = 'forecasts/' + month;
+  const alert = 'stockpileAlerts/' + month;
+  const draftId = id.replace(/0001$/, '0401');
+  const draft = 'requisitions/' + draftId;
+  const plan = (demand, season = 'lean') =>
+    write(forecast, {expectedDemandG:demand,seasonType:season}, true);
+  const serverTime = (operation, field) => ({
+    ...operation, updateTransforms:[{fieldPath:field,setToServerValue:'REQUEST_TIME'}],
+  });
+  const newAlert = shortfall => serverTime(write(alert,{
+    status:'active',message:'Lean-season supply shortfall for ' + month,shortfallG:shortfall,
+  }), 'createdAt');
+  await check(commit('owner',write(forecast,{
+    calculatedSupplyG:8000,predictedSupplyG:8000,source:'calculated',generatedAt:ts,
+  })));
+  await check(commit(buyer.token,plan(10000)),403);
+  await check(commit(admin.token,plan(0)),403);
+  await check(commit(admin.token,plan(10000,'normal')));
+  await check(commit(buyer.token,newAlert(2000)),403);
+  await check(commit(admin.token,plan(10000)));
+  await check(commit(buyer.token,newAlert(1999)),403);
+  await check(commit(buyer.token,newAlert(2000)));
+  await check(commit(buyer.token,newAlert(2000)),403);
+  await check(fetch(db+'/'+alert),403);
+  await check(fetch(db+'/'+draft,{headers:{Authorization:'Bearer '+buyer.token}}),404);
+  await check(commit(buyer.token,write(alert,{requisitionId:draftId},true)),403);
+
+  const newDraft = write(draft,{...header(),requisitionNo:draftId,
+    triggerType:'lean_season_stockpile',triggerSourceId:month});
+  const audit = write('activityLogs/'+draftId+'_create_1',{
+    action:'create',entityType:'requisition',entityId:draftId,userId:buyer.uid,
+    description:'Created draft',createdAt:ts,oldValues:null,newValues:null,
+  });
+  await check(commit(buyer.token,newDraft,audit),403);
+  await check(commit(buyer.token,newDraft,audit,write(alert,{requisitionId:draftId},true)));
+  await check(commit(buyer.token,write(draft,{triggerType:'urgent_request',revision:2},true)),403);
+  await check(commit(buyer.token,serverTime(write(alert,{
+    status:'resolved',resolvedBy:buyer.uid,
+  },true),'resolvedAt')),403);
+  await check(commit(buyer.token,serverTime(write(alert,{
+    status:'acknowledged',acknowledgedBy:buyer.uid,
+  },true),'acknowledgedAt')));
+  await check(commit(manager.token,serverTime(write(alert,{
+    status:'resolved',resolvedBy:manager.uid,
+  },true),'resolvedAt')));
+});
+
+test('weekly reminders use the current Manila week and can link one draft', async () => {
+  const hour = 3600000;
+  const weekLength = 7 * 24 * hour;
+  const now = Date.now();
+  const manila = new Date(now + 8 * hour);
+  const start = Date.UTC(manila.getUTCFullYear(),manila.getUTCMonth(),manila.getUTCDate())
+    - ((manila.getUTCDay()+6)%7)*24*hour - 8*hour;
+  const weekId = 'week-'+start;
+  const path = 'weeklyPurchaseReminders/'+weekId;
+  const create = (id, time) => ({
+    ...write('weeklyPurchaseReminders/'+id,{weekStart:{timestampValue:new Date(time).toISOString()}}),
+    updateTransforms:[{fieldPath:'createdAt',setToServerValue:'REQUEST_TIME'}],
+  });
+  await check(commit(buyer.token,create('week-'+(start+weekLength),start+weekLength)),403);
+  await check(commit(buyer.token,create('week-'+(start-weekLength),start-weekLength)),403);
+  await check(commit(buyer.token,create('incorrect-id',start)),403);
+  if (now < start + 9*hour) {
+    await check(commit(buyer.token,create(weekId,start)),403);
+    return;
+  }
+  await check(commit(buyer.token,create(weekId,start)));
+  await check(commit(buyer.token,create(weekId,start)),403);
+
+  const draftId = id.replace(/0001$/, '0402');
+  const draft = 'requisitions/'+draftId;
+  const link = write(path,{requisitionId:draftId},true);
+  const newDraft = write(draft,{...header(),requisitionNo:draftId,
+    triggerType:'weekly_schedule',triggerSourceId:weekId});
+  const audit = write('activityLogs/'+draftId+'_create_1',{
+    action:'create',entityType:'requisition',entityId:draftId,userId:buyer.uid,
+    description:'Created weekly draft',createdAt:ts,oldValues:null,newValues:null,
+  });
+  await check(commit(buyer.token,link),403);
+  await check(commit(buyer.token,newDraft,audit),403);
+  await check(commit(buyer.token,newDraft,audit,link));
+  await check(commit(buyer.token,write(path,{requisitionId:id},true)),403);
+});
+
 test('wet pickup links the purchase, validates pod math and grade, and writes the supplier and audit atomically', async () => {
   const rid = id+'-wet-pickup';
   const reqPath = 'requisitions/'+rid;

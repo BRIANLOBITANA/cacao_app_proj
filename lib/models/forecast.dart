@@ -27,6 +27,11 @@ class Forecast {
   final Timestamp generatedAt;
   final int? actualSupplyG;
 
+  int get shortfallG =>
+      seasonType == SeasonType.lean && (expectedDemandG ?? 0) > predictedSupplyG
+      ? expectedDemandG! - predictedSupplyG
+      : 0;
+
   factory Forecast.fromFirestore(
     DocumentSnapshot<Map<String, dynamic>> snapshot, [
     SnapshotOptions? options,

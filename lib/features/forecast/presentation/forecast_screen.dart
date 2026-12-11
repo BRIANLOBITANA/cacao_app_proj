@@ -12,6 +12,7 @@ import '../../../models/firestore_enums.dart';
 import '../../../models/forecast.dart';
 import '../../../models/harvest_record.dart';
 import '../domain/harvest_forecast_calculator.dart';
+import 'edit_planning_demand_dialog.dart';
 import 'edit_prediction_dialog.dart';
 import 'harvest_record_entry_screen.dart';
 
@@ -43,6 +44,14 @@ Future<void> _saveManual(String month, int grams, String? note) async =>
       adjustmentNote: note,
     );
 
+Future<void> _savePlanningDemand(
+  String month,
+  int grams,
+  SeasonType season,
+) async {
+  await _repository.setPlanningDemand(month, grams, season);
+}
+
 Widget _buildRecordEntry(BuildContext context) =>
     const HarvestRecordEntryScreen();
 
@@ -54,6 +63,7 @@ class ForecastScreen extends StatefulWidget {
     this.loadStaffProfile = _loadStaffProfile,
     this.saveCalculated = _saveCalculated,
     this.saveManual = _saveManual,
+    this.savePlanningDemand = _savePlanningDemand,
     this.now = DateTime.now,
     this.recordEntryBuilder = _buildRecordEntry,
   });
@@ -64,6 +74,8 @@ class ForecastScreen extends StatefulWidget {
   final Future<ForecastBaselineUpdate> Function(String month, int grams)
   saveCalculated;
   final Future<void> Function(String month, int grams, String? note) saveManual;
+  final Future<void> Function(String month, int grams, SeasonType season)
+  savePlanningDemand;
   final DateTime Function() now;
   final WidgetBuilder recordEntryBuilder;
 
@@ -215,6 +227,30 @@ class _ForecastScreenState extends State<ForecastScreen> {
     ).showSnackBar(const SnackBar(content: Text('Manual prediction saved.')));
   }
 
+  Future<void> _editPlanningDemand(_OutlookMonth month) async {
+    final stored = month.stored!;
+    final saved = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => EditPlanningDemandDialog(
+        month: _monthLabel(context, month.periodMonth),
+        initialWeight: stored.expectedDemandG == null
+            ? ''
+            : _kilogramValue(stored.expectedDemandG!),
+        initialSeason:
+            stored.seasonType ??
+            switch (month.calculation.season) {
+              HarvestSeason.lean => SeasonType.lean,
+              HarvestSeason.peak => SeasonType.peak,
+              _ => SeasonType.normal,
+            },
+        save: (grams, season) =>
+            widget.savePlanningDemand(month.periodMonth, grams, season),
+      ),
+    );
+    if (saved == true && mounted) _refresh();
+  }
+
   void _refresh() {
     final nextOutlook = _calculateOutlook();
     setState(() {
@@ -286,6 +322,11 @@ class _ForecastScreenState extends State<ForecastScreen> {
                             profile.data?.role == UserRole.admin
                         ? _editPrediction
                         : null,
+                    onPlan:
+                        profile.connectionState == ConnectionState.done &&
+                            profile.data?.role == UserRole.admin
+                        ? _editPlanningDemand
+                        : null,
                   ),
                 );
               },
@@ -304,12 +345,14 @@ class _OutlookPreview extends StatelessWidget {
     required this.saving,
     required this.onSave,
     this.onEdit,
+    this.onPlan,
   });
 
   final _Outlook outlook;
   final bool saving;
   final VoidCallback onSave;
   final void Function(_OutlookMonth)? onEdit;
+  final void Function(_OutlookMonth)? onPlan;
 
   @override
   Widget build(BuildContext context) {
@@ -349,6 +392,9 @@ class _OutlookPreview extends StatelessWidget {
               month: month,
               showEdit: onEdit != null && month.stored != null,
               onEdit: saving ? null : () => onEdit?.call(month),
+              onPlan: onPlan != null && month.stored != null && !saving
+                  ? () => onPlan!(month)
+                  : null,
             );
             if (constraints.maxWidth < minRowWidth * scale) {
               return Column(
@@ -377,11 +423,17 @@ class _OutlookPreview extends StatelessWidget {
 }
 
 class _MonthCard extends StatelessWidget {
-  const _MonthCard({required this.month, required this.showEdit, this.onEdit});
+  const _MonthCard({
+    required this.month,
+    required this.showEdit,
+    this.onEdit,
+    this.onPlan,
+  });
 
   final _OutlookMonth month;
   final bool showEdit;
   final VoidCallback? onEdit;
+  final VoidCallback? onPlan;
 
   @override
   Widget build(BuildContext context) {
@@ -428,10 +480,19 @@ class _MonthCard extends StatelessWidget {
             ),
           ],
           if (seasonLabel != null) Text(seasonLabel, style: _detailStyle),
+          if (month.stored?.expectedDemandG case final demand?)
+            Text('Planned demand: ${_kilograms(demand)}', style: _detailStyle),
+          if (month.stored?.seasonType case final season?)
+            Text('Purchasing season: ${season.name}', style: _detailStyle),
           if (month.calculation.isLowConfidence)
             const Text('Low confidence', style: _detailStyle),
           if (showEdit)
             TextButton(onPressed: onEdit, child: const Text('Edit prediction')),
+          if (onPlan != null)
+            TextButton(
+              onPressed: onPlan,
+              child: const Text('Set purchasing demand'),
+            ),
         ],
       ),
     );

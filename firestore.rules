@@ -13,6 +13,9 @@
 // stored separately, and each save advances the purchase, seller and audit records.
 // Accepted weight can be verified from the original inspection through each
 // replacement. New dry receipts link the verified tip and finalize the assignment.
+// stockpileAlerts/{forecastMonth} records the lean-season shortfall and review.
+// weeklyPurchaseReminders/{week-start-millis} records the Manila purchase week.
+// Each planning source may link to one newly created requisition draft.
 rules_version = '2';
 
 service cloud.firestore {
@@ -205,6 +208,11 @@ service cloud.firestore {
           'predictedSupplyG', 'source', 'adjustedBy', 'adjustmentNote'])
         && adjustedBy is string && adjustedBy.size() <= 128 && isOwner(adjustedBy)
         && (note == null || (note is string && note.size() <= 250));
+    }
+    function validForecastPlanningUpdate(before, after) {
+      return after.diff(before).affectedKeys().hasOnly(['expectedDemandG', 'seasonType'])
+        && after.expectedDemandG is int && after.expectedDemandG > 0
+        && after.seasonType in ['lean', 'normal', 'peak'];
     }
     function validCount(data, id) {
       let difference = data.countedQuantity - data.systemQuantity;
@@ -410,7 +418,7 @@ service cloud.firestore {
 
     function validHeader(data) {
       return data.keys().hasOnly(['requisitionNo','triggerType','preparedBy','preparedByName',
-        'notes','createdAt','status','itemIds','revision','assignmentIds','openAssignmentCount','lastAssignmentId','purchaseProofAssignmentId'])
+        'notes','createdAt','status','itemIds','revision','assignmentIds','openAssignmentCount','lastAssignmentId','purchaseProofAssignmentId','triggerSourceId'])
         && data.notes is string && data.createdAt is timestamp
         && data.preparedBy is string && data.preparedByName is string
         && data.itemIds is list && data.itemIds.size() > 0
@@ -420,7 +428,27 @@ service cloud.firestore {
         && data.get('assignmentIds', []).toSet().size() == data.get('assignmentIds', []).size()
         && data.get('openAssignmentCount', 0) is int && data.get('openAssignmentCount', 0) >= 0
         && data.get('lastAssignmentId', '') is string
+        && (!('triggerSourceId' in data) || (data.triggerSourceId is string
+          && data.triggerSourceId.matches('^[a-z0-9-]{1,40}$')
+          && data.triggerType in ['lean_season_stockpile','weekly_schedule']))
         && data.triggerType in ['low_stock_alert','urgent_request','lean_season_stockpile','weekly_schedule'];
+    }
+
+    function sourceLinksDraft(data, id) {
+      let sourceId = data.triggerSourceId;
+      let collection = data.triggerType == 'weekly_schedule' ? 'weeklyPurchaseReminders' : 'stockpileAlerts';
+      let path = /databases/$(database)/documents/$(collection)/$(sourceId);
+      return get(path).data.get('requisitionId', null) == null
+        && getAfter(path).data.requisitionId == id;
+    }
+
+    function draftLinksSource(data, sourceId, triggerType) {
+      let id = data.requisitionId;
+      let path = /databases/$(database)/documents/requisitions/$(id);
+      let draft = getAfter(path).data;
+      return id is string && !exists(path) && draft.preparedBy == request.auth.uid
+        && draft.status == 'draft' && draft.triggerSourceId == sourceId
+        && draft.triggerType == triggerType;
     }
 
     function logged(id, action, version) {
@@ -471,9 +499,11 @@ service cloud.firestore {
         && request.resource.data.preparedBy == request.auth.uid
         && request.resource.data.preparedByName == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.name
         && request.resource.data.status == 'draft' && request.resource.data.revision == 1
+        && (!('triggerSourceId' in request.resource.data) || sourceLinksDraft(request.resource.data, id))
         && logged(id, 'create', 1);
       allow update: if resource.data.status == 'draft' && officer()
         && validHeader(request.resource.data)
+        && (!('triggerSourceId' in resource.data) || request.resource.data.triggerType == resource.data.triggerType)
         && request.resource.data.revision == resource.data.get('revision', 0) + 1
         && ((request.resource.data.status == 'draft' && request.resource.data.diff(resource.data)
               .affectedKeys().hasOnly(['notes','triggerType','itemIds','revision']))
@@ -1608,12 +1638,76 @@ service cloud.firestore {
       allow update: if isStaff() && validForecastMonth(month)
         && validForecast(request.resource.data)
         && (validForecastRecalculation(resource.data, request.resource.data)
-          || (isAdmin() && validManualForecastOverride(resource.data, request.resource.data)));
+          || (isAdmin() && (validManualForecastOverride(resource.data, request.resource.data)
+            || validForecastPlanningUpdate(resource.data, request.resource.data))));
+    }
+
+    match /stockpileAlerts/{month} {
+      function validStockpileAlert(data) {
+        return data.keys().hasOnly(['message','shortfallG','status','createdAt',
+            'acknowledgedBy','acknowledgedAt','resolvedBy','resolvedAt','requisitionId'])
+          && data.message is string && data.message.size() > 0 && data.message.size() <= 180
+          && data.shortfallG is int && data.shortfallG > 0 && data.createdAt is timestamp
+          && data.status in ['active','acknowledged','resolved']
+          && (!('requisitionId' in data) || data.requisitionId == null || data.requisitionId is string)
+          && (data.status == 'active' || (data.acknowledgedBy is string && data.acknowledgedAt is timestamp))
+          && (data.status != 'resolved' || (data.resolvedBy is string && data.resolvedAt is timestamp));
+      }
+      function matchesLeanForecast(data) {
+        let forecast = get(/databases/$(database)/documents/forecasts/$(month)).data;
+        return forecast.seasonType == 'lean'
+          && data.shortfallG == forecast.expectedDemandG - forecast.predictedSupplyG
+          && data.message == 'Lean-season supply shortfall for ' + month;
+      }
+      allow read: if isStaff();
+      allow create: if isStaff() && validForecastMonth(month)
+        && validStockpileAlert(request.resource.data)
+        && request.resource.data.keys().hasOnly(['message','shortfallG','status','createdAt'])
+        && request.resource.data.status == 'active' && request.resource.data.createdAt == request.time
+        && matchesLeanForecast(request.resource.data);
+      allow update: if isStaff() && validStockpileAlert(request.resource.data)
+        && ((resource.data.status == 'active' && request.resource.data.status == 'acknowledged'
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','acknowledgedBy','acknowledgedAt'])
+              && request.resource.data.acknowledgedBy == request.auth.uid
+              && request.resource.data.acknowledgedAt == request.time)
+          || (resource.data.status == 'acknowledged' && request.resource.data.status == 'resolved'
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','resolvedBy','resolvedAt'])
+              && request.resource.data.resolvedBy == request.auth.uid && request.resource.data.resolvedAt == request.time)
+          || (officer() && resource.data.status in ['active','acknowledged']
+              && resource.data.get('requisitionId', null) == null
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['requisitionId'])
+              && draftLinksSource(request.resource.data, month, 'lean_season_stockpile')));
+      allow delete: if false;
+    }
+
+    match /weeklyPurchaseReminders/{reminder} {
+      function validReminder(data) {
+        return data.keys().hasOnly(['weekStart','createdAt','requisitionId'])
+          && data.weekStart is timestamp && data.createdAt is timestamp
+          && (!('requisitionId' in data) || data.requisitionId is string);
+      }
+      function isDue(weekStart) {
+        let start = weekStart.toMillis();
+        // Manila Monday 00:00 is Sunday 16:00 UTC, 88 hours after Thursday's epoch.
+        return start % 604800000 == 316800000
+          && reminder == 'week-' + string(start)
+          && request.time >= weekStart + duration.value(9, 'h')
+          && request.time < weekStart + duration.value(7, 'd');
+      }
+      allow read: if isStaff();
+      allow create: if isStaff() && validReminder(request.resource.data)
+        && !('requisitionId' in request.resource.data) && request.resource.data.createdAt == request.time
+        && isDue(request.resource.data.weekStart);
+      allow update: if officer() && validReminder(request.resource.data)
+        && !('requisitionId' in resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['requisitionId'])
+        && draftLinksSource(request.resource.data, reminder, 'weekly_schedule');
+      allow delete: if false;
     }
     // Firestore grants access if any matching rule allows it.
     // Exclude the protected collections and everything beneath them.
     match /{collection}/{document=**} {
-      allow read, write: if !(collection in ['users', 'settings', 'usernames', 'activityLogs', 'alerts', 'deviceCodes', 'requisitions', 'scans', 'stockMovements', 'inventoryItems', 'fermentationBatches', 'stockCounts', 'productionRuns', 'dryingRuns', 'forecasts', 'consolidators', 'cashiers', 'storageBatches', 'suppliers', 'inspections'])
+      allow read, write: if !(collection in ['users', 'settings', 'usernames', 'activityLogs', 'alerts', 'deviceCodes', 'requisitions', 'scans', 'stockMovements', 'inventoryItems', 'fermentationBatches', 'stockCounts', 'productionRuns', 'dryingRuns', 'forecasts', 'consolidators', 'cashiers', 'storageBatches', 'suppliers', 'inspections', 'stockpileAlerts', 'weeklyPurchaseReminders'])
                          && isStaff();
     }
   }

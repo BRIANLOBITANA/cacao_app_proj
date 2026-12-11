@@ -260,17 +260,29 @@ class RequisitionsRepository {
     required RequisitionTriggerType trigger,
     required String notes,
     required List<RequisitionItem> lines,
+    String? triggerSourceId,
   }) {
     _requireOfficer(actor);
     _validateLines(lines);
     final ref = requisitions.doc(number);
     final batch = _firestore.batch();
+    if (triggerSourceId != null) {
+      final collection = switch (trigger) {
+        RequisitionTriggerType.leanSeasonStockpile => 'stockpileAlerts',
+        RequisitionTriggerType.weeklySchedule => 'weeklyPurchaseReminders',
+        _ => throw StateError('This trigger does not support a linked source.'),
+      };
+      batch.update(_firestore.collection(collection).doc(triggerSourceId), {
+        'requisitionId': ref.id,
+      });
+    }
     batch.set(
       ref,
       Requisition(
         id: ref.id,
         requisitionNo: number,
         triggerType: trigger,
+        triggerSourceId: triggerSourceId,
         preparedBy: actor.uid,
         preparedByName: actor.name,
         notes: notes,
@@ -301,6 +313,9 @@ class RequisitionsRepository {
     final header = original.header;
     if (header.status != RequisitionStatus.draft) {
       throw StateError('Only drafts can be edited.');
+    }
+    if (header.triggerSourceId != null && trigger != header.triggerType) {
+      throw StateError('The trigger is linked to a planning record.');
     }
     final old = {for (final line in original.lines) line.id: line};
     final batch = _firestore.batch();

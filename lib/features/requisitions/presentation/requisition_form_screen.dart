@@ -37,9 +37,17 @@ class _FormLine {
 }
 
 class RequisitionFormScreen extends ConsumerStatefulWidget {
-  const RequisitionFormScreen({super.key, this.original, this.initialItemId});
+  const RequisitionFormScreen({
+    super.key,
+    this.original,
+    this.initialItemId,
+    this.initialTrigger,
+    this.triggerSourceId,
+  });
   final SavedRequisition? original;
   final String? initialItemId;
+  final RequisitionTriggerType? initialTrigger;
+  final String? triggerSourceId;
   @override
   ConsumerState<RequisitionFormScreen> createState() => _FormState();
 }
@@ -49,6 +57,7 @@ class _FormState extends ConsumerState<RequisitionFormScreen> {
   late final notes = TextEditingController(text: widget.original?.header.notes);
   late RequisitionTriggerType? trigger =
       widget.original?.header.triggerType ??
+      widget.initialTrigger ??
       (widget.initialItemId == null
           ? null
           : RequisitionTriggerType.lowStockAlert);
@@ -157,6 +166,7 @@ class _FormState extends ConsumerState<RequisitionFormScreen> {
               trigger: trigger!,
               notes: notes.text.trim(),
               lines: items,
+              triggerSourceId: widget.triggerSourceId,
             )
           : repo.editDraft(original, actor, trigger!, notes.text.trim(), items);
       unawaited(
@@ -377,7 +387,11 @@ class _FormState extends ConsumerState<RequisitionFormScreen> {
                         ],
                         validator: (v) =>
                             v == null ? 'Select a trigger type.' : null,
-                        onChanged: (v) => setState(() => trigger = v),
+                        onChanged:
+                            widget.triggerSourceId != null ||
+                                widget.original?.header.triggerSourceId != null
+                            ? null
+                            : (v) => setState(() => trigger = v),
                       ),
                       AppSpacing.gap,
                       AppFormField(

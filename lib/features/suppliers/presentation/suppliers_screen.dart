@@ -252,23 +252,26 @@ class _RecentInspections extends StatelessWidget {
               child: ListTile(
                 title: Text(entry.inspection.supplierName),
                 subtitle: Text(
-                  '${entry.inspection.pickup == null ? '' : 'Dried-bean pickup · '}'
+                  '${entry.inspection.wetPickup != null
+                      ? 'Wet-bean pickup · '
+                      : entry.inspection.pickup == null
+                      ? ''
+                      : 'Dried-bean pickup · '}'
                   '${_formatDate(entry.inspection.inspectedAt.toDate())} Â· '
                   '${formatKg(entry.inspection.defectiveWeightG)} of '
                   '${formatKg(entry.inspection.totalWeightG)} kg defective '
                   '(${formatDefectPercent(entry.inspection.defectiveWeightG, entry.inspection.totalWeightG)})'
                   '${entry.pendingSync ? ' Â· Pending sync' : ''}',
                 ),
-                onTap: entry.inspection.pickup == null
+                onTap: entry.inspection.pickupRequisitionId == null
                     ? null
                     : () {
-                        final pickup = entry.inspection.pickup!;
                         Navigator.push(
                           context,
                           MaterialPageRoute<void>(
                             builder: (_) => RequisitionAssignmentScreen(
-                              pickup.requisitionId,
-                              pickup.assignmentId,
+                              entry.inspection.pickupRequisitionId!,
+                              entry.inspection.pickupAssignmentId!,
                             ),
                           ),
                         );

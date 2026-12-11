@@ -95,16 +95,19 @@ class QualityRepository {
 
   /// Grade cutoffs from the `settings` documents. A missing, unreadable or
   /// non-numeric setting falls back to its default (0.05, 0.10, 0.15).
-  Future<GradeCutoffs> loadGradeCutoffs() async {
+  Future<GradeCutoffs> loadGradeCutoffs({Transaction? transaction}) async {
+    double? numericValue(Map<String, dynamic>? data) {
+      final value = data?['value'];
+      return value is num ? value.toDouble() : null;
+    }
+
     Future<double?> read(SettingKey key) async {
+      final ref = _firestore.collection('settings').doc(key.wireValue);
+      if (transaction != null) {
+        return numericValue((await transaction.get(ref)).data());
+      }
       try {
-        final snapshot = await _firestore
-            .collection('settings')
-            .doc(key.wireValue)
-            .get()
-            .timeout(serverWait);
-        final value = snapshot.data()?['value'];
-        return value is num ? value.toDouble() : null;
+        return numericValue((await ref.get().timeout(serverWait)).data());
       } catch (_) {
         return null;
       }

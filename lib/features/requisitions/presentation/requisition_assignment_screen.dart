@@ -20,6 +20,7 @@ import '../requisition_providers.dart';
 import '../requisition_values.dart';
 import 'pickup_inspections_panel.dart';
 import 'supplier_quotes_panel.dart';
+import 'wet_pickup_inspections_panel.dart';
 
 class RequisitionAssignmentScreen extends ConsumerStatefulWidget {
   const RequisitionAssignmentScreen(this.id, this.assignmentId, {super.key});
@@ -366,6 +367,21 @@ class _AssignmentState extends ConsumerState<RequisitionAssignmentScreen> {
                 final canReceipt =
                     a.status == AssignmentStatus.issued &&
                     header?.status != RequisitionStatus.reconciled;
+                final wetLine = requested?.lines
+                    .where(
+                      (line) =>
+                          line.isWetBeans && line.itemId == wetBeansItemId,
+                    )
+                    .firstOrNull;
+                final wetReceipts =
+                    receipts.value
+                        ?.where(
+                          (receipt) =>
+                              receipt.isWetBeans &&
+                              receipt.itemId == wetBeansItemId,
+                        )
+                        .toList() ??
+                    const <AssignmentReceipt>[];
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -405,6 +421,19 @@ class _AssignmentState extends ConsumerState<RequisitionAssignmentScreen> {
                       ),
                       AppSpacing.gap,
                     ],
+                    if (!a.isDryPurchase &&
+                        (a.wetPickupInspectionId != null ||
+                            wetLine != null ||
+                            wetReceipts.isNotEmpty))
+                      WetPickupInspectionsPanel(
+                        requisitionId: widget.id,
+                        assignment: a,
+                        wetLineId: wetLine?.id,
+                        wetReceipts: wetReceipts,
+                        canRecord:
+                            header?.status == RequisitionStatus.approved ||
+                            header?.status == RequisitionStatus.purchased,
+                      ),
                     Text(switch (a.status) {
                       AssignmentStatus.assigned =>
                         a.isDryPurchase && a.agreedQuoteId == null

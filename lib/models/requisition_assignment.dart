@@ -33,6 +33,7 @@ class RequisitionAssignment {
     this.agreedQuantityG,
     this.latestPickupInspectionId,
     this.dryPaymentInspectionId,
+    this.wetPickupInspectionId,
   });
 
   final String id;
@@ -64,6 +65,7 @@ class RequisitionAssignment {
   final int? agreedQuantityG;
   final String? latestPickupInspectionId;
   final String? dryPaymentInspectionId;
+  final String? wetPickupInspectionId;
 
   bool get isDryPurchase => dryItemId != null;
   bool get closedWithoutDryPurchase =>
@@ -113,6 +115,7 @@ class RequisitionAssignment {
       agreedQuantityG: data['agreedQuantityG'] as int?,
       latestPickupInspectionId: data['latestPickupInspectionId'] as String?,
       dryPaymentInspectionId: data['dryPaymentInspectionId'] as String?,
+      wetPickupInspectionId: data['wetPickupInspectionId'] as String?,
     );
   }
 
@@ -150,5 +153,7 @@ class RequisitionAssignment {
       'latestPickupInspectionId': latestPickupInspectionId,
     if (dryPaymentInspectionId != null)
       'dryPaymentInspectionId': dryPaymentInspectionId,
+    if (wetPickupInspectionId != null)
+      'wetPickupInspectionId': wetPickupInspectionId,
   };
 }

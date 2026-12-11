@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 
 import 'firestore_enums.dart';
 import 'pickup_inspection.dart';
+import 'wet_pickup_inspection.dart';
 
 class Inspection {
   const Inspection({
@@ -11,6 +12,7 @@ class Inspection {
     this.receiptPath,
     this.defectRateBps,
     this.pickup,
+    this.wetPickup,
     this.acceptedThroughG,
     required this.inspectedBy,
     required this.totalWeightG,
@@ -25,6 +27,11 @@ class Inspection {
   final String? receiptPath;
   final int? defectRateBps;
   final PickupInspection? pickup;
+  final WetPickupInspection? wetPickup;
+  String? get pickupRequisitionId =>
+      pickup?.requisitionId ?? wetPickup?.requisitionId;
+  String? get pickupAssignmentId =>
+      pickup?.assignmentId ?? wetPickup?.assignmentId;
   final int? acceptedThroughG;
   final String inspectedBy;
   final int totalWeightG;
@@ -47,6 +54,9 @@ class Inspection {
       pickup: data['stage'] == 'pickup' && data['beanType'] == 'dry'
           ? PickupInspection.fromMap(data)
           : null,
+      wetPickup: data['stage'] == 'pickup' && data['beanType'] == 'wet'
+          ? WetPickupInspection.fromMap(data)
+          : null,
       inspectedBy: data['inspectedBy'] as String,
       totalWeightG: data['totalWeightG'] as int,
       defectiveWeightG: data['defectiveWeightG'] as int,
@@ -67,5 +77,6 @@ class Inspection {
     'grade': grade.wireValue,
     'inspectedAt': inspectedAt,
     ...?pickup?.toFirestore(),
+    ...?wetPickup?.toFirestore(),
   };
 }

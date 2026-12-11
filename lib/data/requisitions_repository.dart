@@ -16,6 +16,7 @@ import '../models/purchase_receiving.dart';
 import '../models/pickup_inspection.dart';
 import '../models/fermentation_batch.dart';
 import '../models/inspection.dart';
+import '../models/wet_pickup_inspection.dart';
 
 import '../models/firestore_enums.dart';
 import '../models/app_user.dart';
@@ -27,6 +28,7 @@ import 'alerts_repository.dart';
 import 'inventory_repository.dart';
 import 'inspection_write_plan.dart';
 import 'quality_repository.dart';
+import 'suppliers_repository.dart';
 
 typedef RequisitionEntry = ({Requisition requisition, bool pending});
 typedef ReceivingQueueEntry = ({
@@ -748,16 +750,17 @@ class RequisitionsRepository {
   Stream<List<Inspection>> watchPickupInspections(
     String requisitionId,
     String assignmentId,
-  ) => QualityRepository(_firestore).inspections
-      .where('assignmentId', isEqualTo: assignmentId)
-      .orderBy('inspectedAt', descending: true)
-      .snapshots()
-      .map(
-        (snapshot) => [
-          for (final doc in snapshot.docs)
-            if (doc.data().pickup?.requisitionId == requisitionId) doc.data(),
-        ],
-      );
+  ) =>
+      QualityRepository(_firestore).inspections
+          .where('assignmentId', isEqualTo: assignmentId)
+          .orderBy('inspectedAt', descending: true)
+          .snapshots()
+          .map(
+            (snapshot) => [
+              for (final doc in snapshot.docs)
+                if (doc.data().pickupRequisitionId == requisitionId) doc.data(),
+            ],
+          );
 
   Future<Uint8List?> loadPickupAcknowledgment(String inspectionId) async {
     final snapshot = await _pickupAcknowledgment(inspectionId).get();
@@ -905,6 +908,112 @@ class RequisitionsRepository {
           'dataBase64': base64Encode(signature),
         });
       }
+    });
+  }
+
+  Future<void> recordWetPickupInspection(
+    String requisitionId,
+    RequisitionAssignment assignment,
+    AppUser actor,
+    WetPickupWeights weights, {
+    String? wetLineId,
+    String? receiptId,
+  }) async {
+    final error = weights.validate();
+    if (error != null) throw ArgumentError(error);
+    if ((wetLineId == null) == (receiptId == null)) {
+      throw ArgumentError('Select a wet-bean request line or receipt.');
+    }
+
+    final assignmentRef = assignments(requisitionId).doc(assignment.id);
+    final quality = QualityRepository(_firestore);
+    final inspectionRef = quality.inspections.doc();
+    final logRef = ActivityLogService(_firestore).collection
+        .doc('pickup_${inspectionRef.id}');
+    await _firestore.runTransaction((transaction) async {
+      final current = (await transaction.get(assignmentRef)).data();
+      final header = (await transaction.get(requisitions.doc(requisitionId)))
+          .data();
+      if (current == null ||
+          current.isDryPurchase ||
+          current.status == AssignmentStatus.reconciled ||
+          current.supplierId != assignment.supplierId ||
+          header == null ||
+          (header.status != RequisitionStatus.approved &&
+              header.status != RequisitionStatus.purchased) ||
+          header.assignmentIds?.contains(current.id) == false) {
+        throw StateError('The wet purchase assignment is unavailable.');
+      }
+      if (current.wetPickupInspectionId != null) {
+        throw StateError('Pickup QA is already recorded for this assignment.');
+      }
+      if (current.supplierId.trim().isEmpty ||
+          current.supplierId == SuppliersRepository.walkInId) {
+        throw StateError(
+          'Pickup QA requires a named supplier so the grade is attributed to the right farm.',
+        );
+      }
+
+      String? receiptPath;
+      if (receiptId != null) {
+        final receiptRef = receipts(requisitionId, current.id).doc(receiptId);
+        final receipt = (await transaction.get(receiptRef)).data();
+        if (receipt?.isWetBeans != true ||
+            receipt?.itemId != wetBeansItemId ||
+            current.receiptIds?.contains(receiptId) == false) {
+          throw StateError('Select a wet-bean receipt from this assignment.');
+        }
+        receiptPath = receiptRef.path;
+      } else {
+        final line = (await transaction.get(
+          items(requisitionId).doc(wetLineId),
+        )).data();
+        if (line?.isWetBeans != true ||
+            line?.itemId != wetBeansItemId ||
+            header.itemIds?.contains(wetLineId) == false) {
+          throw StateError('Select a wet-bean line from this requisition.');
+        }
+      }
+
+      final supplierRef = _firestore
+          .collection('suppliers')
+          .doc(current.supplierId);
+      final supplierSnapshot = await transaction.get(supplierRef);
+      if (!supplierSnapshot.exists) {
+        throw StateError('The farmer’s supplier record is unavailable.');
+      }
+      final supplier = Supplier.fromFirestore(supplierSnapshot);
+      final cutoffs = await quality.loadGradeCutoffs(transaction: transaction);
+      // An inspection updates this supplier document, causing a concurrent
+      // transaction to retry and read the current set of grading samples.
+      final recent = await quality.recentSamples(supplier.id, serverOnly: true);
+      final now = DateTime.now();
+      final plan = planInspection(
+        inspectionId: inspectionRef.id,
+        activityLogId: logRef.id,
+        supplier: supplier,
+        inspectedBy: actor.uid,
+        totalWeightG: weights.totalWeightG,
+        defectiveWeightG: weights.defectiveWeightG,
+        inspectedAt: now,
+        now: now,
+        existingRecent: recent,
+        cutoffs: cutoffs,
+        receiptPath: receiptPath,
+        wetPickup: WetPickupInspection(
+          requisitionId: requisitionId,
+          assignmentId: current.id,
+          consolidatorName: current.consolidatorName,
+          weights: weights,
+          wetLineId: wetLineId,
+          receiptId: receiptId,
+        ),
+      );
+      transaction
+        ..set(inspectionRef, plan.inspection)
+        ..update(assignmentRef, {'wetPickupInspectionId': inspectionRef.id})
+        ..update(supplierRef, plan.supplierSummary)
+        ..set(logRef, plan.activityLog);
     });
   }
 

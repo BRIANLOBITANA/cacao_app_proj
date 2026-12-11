@@ -74,21 +74,21 @@ Preconditions for this set. Regular farmer Maya Test Farm and wet assignment exi
 
 | Case | Set | Input or action | Expected result |
 | --- | --- | --- | --- |
-| F04-V01 | Valid | 30 kg good pods, 2 kg defective, 8 kg beans | Pending clarification. Extracted weight drives payment and defect rate |
-| F04-V02 | Valid | 24 kg good, 0 kg defective, 6 kg beans | Pending clarification. Extracted weight drives payment and defect rate |
-| F04-V03 | Valid | hidden 1 kg moved from good to defective | Pending clarification. Extracted weight drives payment and defect rate |
-| F04-V04 | Valid | two valid farmer deliveries | Pending clarification. Extracted weight drives payment and defect rate |
-| F04-V05 | Valid | valid 0 percent defects | Pending clarification. Extracted weight drives payment and defect rate |
-| F04-I01 | Invalid | negative defective weight | Pending clarification. Defective weight cannot be negative; no operational write |
-| F04-I02 | Invalid | defects exceed total pods | Pending clarification. Defective weight exceeds total; no operational write |
-| F04-I03 | Invalid | zero extracted beans | Pending clarification. Extracted bean weight must be positive; no operational write |
-| F04-I04 | Invalid | blank supplier | Pending clarification. Select regular supplier; no operational write |
+| F04-V01 | Valid | 30 kg good pods, 2 kg defective, 8 kg beans | Record 32 kg of pods and 8 kg of extracted beans. The defect rate is 6.25%. |
+| F04-V02 | Valid | 24 kg good, 0 kg defective, 6 kg beans | Record 24 kg of pods and 6 kg of extracted beans. The defect rate is 0%. |
+| F04-V03 | Valid | Hidden 1 kg moved from initially good pods in F04-V01 | Record 29 kg good and 3 kg defective after opening. The total remains 32 kg and the defect rate is 9.37%. |
+| F04-V04 | Valid | Two farmer deliveries on distinct assignments | Record both inspections and pool the defective and total weights across the latest five inspections for the supplier. |
+| F04-V05 | Valid | Valid 0 percent defects | Record the inspection and apply the configured grade cutoff to the zero defect rate. |
+| F04-I01 | Invalid | Negative defective weight | Reject the inspection. |
+| F04-I02 | Invalid | Hidden defects exceed initially good pod weight | Reject the inspection. |
+| F04-I03 | Invalid | Zero extracted beans | Reject the inspection. Extracted bean weight must be positive and fit within the remaining good pods. |
+| F04-I04 | Invalid | Blank or anonymous supplier | Require a named supplier on the assignment to attribute the grade to a farmer. |
 | F04-I05 | Invalid | payment before weights | Pending clarification. Record weights first; no operational write |
-| F04-E01 | Edge | zero hidden defects | Pending clarification. Retain zero hidden-defect weight |
-| F04-E02 | Edge | all pods defective | Pending clarification. Reject zero extracted beans when all pods are defective |
-| F04-E03 | Edge | 0.001 kg beans | Pending clarification. Accept 0.001 kg if supported by the weighing precision |
-| F04-E04 | Edge | duplicate purchase reference | Pending clarification. Reject duplicate purchase reference |
-| F04-E05 | Edge | weight with three decimal places | Pending clarification. Reject three decimal places if entry precision is kilograms to 0.1 |
+| F04-E01 | Edge | Zero hidden defects | Retain zero hidden-defect weight. |
+| F04-E02 | Edge | All pods defective | Reject the inspection because no positive bean weight fits within the remaining good pods. |
+| F04-E03 | Edge | 0.001 kg beans | Record exactly 1 g if adjusted good pod weight is at least 1 g. |
+| F04-E04 | Edge | Duplicate pickup on the same assignment | Reject a second inspection and keep the original record. |
+| F04-E05 | Edge | Weight precision | Store integer grams. Accept up to three decimal places in kilograms. |
 
 ## Dried-bean quote checks
 

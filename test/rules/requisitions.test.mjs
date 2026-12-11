@@ -63,6 +63,89 @@ before(async () => {
   await check(commit('owner',write('deviceCodes/' + code,{registeredBy:buyer.uid,createdAt:ts})));
 
 });
+
+test('wet pickup links the purchase, validates pod math and grade, and writes the supplier and audit atomically', async () => {
+  const rid = id+'-wet-pickup';
+  const reqPath = 'requisitions/'+rid;
+  const assignment = reqPath+'/assignments/before-receipt';
+  const receipted = reqPath+'/assignments/receipted';
+  const dry = reqPath+'/assignments/dry';
+  const seller = {supplierId:'farmer-'+code,supplierName:'Maya Test Farm'};
+  const supplier = 'suppliers/'+seller.supplierId;
+  const wet = {itemId:'wet_cacao_beans_purchase',itemName:'Wet cacao beans',kind:'wetBeans',pricingUnit:'kg'};
+  const assigned = {...seller,consolidatorId:'buyer',consolidatorName:'Buyer',assignedAt:ts,
+    status:'issued',receiptIds:[]};
+  const receiptPath = receipted+'/receipts/wet';
+  await check(commit('owner',
+    write(reqPath,{...header(),requisitionNo:rid,status:'purchased',itemIds:['line'],
+      assignmentIds:['before-receipt','receipted','dry']}),
+    write(reqPath+'/items/line',{...wet,quantityRequested:5000,estimatedUnitPrice:20000}),
+    write(supplier,{name:seller.supplierName,isRegular:true}),
+    write(assignment,assigned),
+    write(receipted,{...assigned,receiptIds:['wet']}),
+    write(dry,{...assigned,dryLineId:'dry',dryItemId:'beans'}),
+    write(receiptPath,{...wet,quantity:5000,unitPrice:20000,receiptNo:'OR-WET-QA'}),
+    write('settings/grade_a_max_defect',{value:{doubleValue:0.04}}),
+    write('settings/grade_b_max_defect',{value:{doubleValue:0.09}}),
+    write('settings/grade_c_max_defect',{value:{doubleValue:0.14}}),
+  ));
+  const first = {
+    ...seller,requisitionId:rid,consolidatorName:'Buyer',stage:'pickup',beanType:'wet',
+    inspectedBy:buyer.uid,inspectedAt:ts,wetLineId:'line',receiptPath:null,
+    goodPodWeightG:30000,defectivePodWeightG:2000,hiddenDefectWeightG:1000,
+    extractedBeanWeightG:8000,totalWeightG:32000,defectiveWeightG:3000,
+    defectRateBps:937,grade:'C',
+  };
+  const firstId = code+'-wet-qa';
+  const firstPath = 'inspections/'+firstId;
+  function save(inspectionId, path, {patch = {}, second = false} = {}) {
+    const data = {...first,assignmentId:path.split('/').at(-1),...patch};
+    if (second) delete data.wetLineId;
+    const auditFields = ['requisitionId','assignmentId','supplierId','totalWeightG','defectiveWeightG',
+      'grade','defectRateBps','goodPodWeightG','defectivePodWeightG','hiddenDefectWeightG','extractedBeanWeightG'];
+    return [
+      write('inspections/'+inspectionId,data),
+      write(path,{wetPickupInspectionId:inspectionId},true),
+      write(supplier,{lastQualityWriteId:inspectionId,currentGrade:second ? 'B' : 'C',
+        defectRateBps:second ? 535 : 937,defectSampleCount:second ? 2 : 1,lastInspectionAt:ts},true),
+      write('activityLogs/pickup_'+inspectionId,{userId:buyer.uid,entityId:inspectionId,
+        entityType:'Inspection',action:'create',description:'Recorded wet-bean pickup QA',createdAt:ts,
+        newValues:Object.fromEntries(auditFields.map(key=>[key,data[key]]))}),
+    ];
+  }
+  const firstWrites = save(firstId,assignment);
+  for (const missing of firstWrites.keys()) {
+    await check(commit(buyer.token,...firstWrites.filter((_,index)=>index !== missing)),403);
+  }
+  await check(commit(buyer.token,...save(firstId,dry)),403);
+  for (const patch of [
+    {hiddenDefectWeightG:30001}, {hiddenDefectWeightG:-1}, {goodPodWeightG:-1},
+    {defectivePodWeightG:-1}, {extractedBeanWeightG:0}, {extractedBeanWeightG:29001},
+    {totalWeightG:33000}, {defectiveWeightG:2000}, {defectRateBps:938}, {grade:'B'},
+    {wetLineId:'other'}, {supplierId:'walkin'}, {consolidatorName:'Other'},
+    {inspectedBy:manager.uid}, {receiptId:'wet',receiptPath},
+  ]) {
+    await check(commit(buyer.token,...save(firstId,assignment,{patch})),403);
+  }
+  await check(commit(buyer.token,...firstWrites));
+  await check(commit(buyer.token,...save(code+'-wet-duplicate',assignment)),403);
+  await check(commit(buyer.token,write(firstPath,{extractedBeanWeightG:9000},true)),403);
+  await check(commit('owner', ...['a','b','c'].map(grade => ({
+    delete: root+'settings/grade_'+grade+'_max_defect',
+  }))));
+  const secondId = code+'-wet-receipt-qa';
+  const second = {second:true,patch:{receiptId:'wet',receiptPath,
+    goodPodWeightG:24000,defectivePodWeightG:0,hiddenDefectWeightG:0,extractedBeanWeightG:6000,
+    totalWeightG:24000,defectiveWeightG:0,defectRateBps:0,grade:'A'}};
+  await check(commit(buyer.token,...save(secondId,receipted,{...second,
+    patch:{...second.patch,receiptPath:assignment+'/receipts/wet'}})),403);
+  await check(commit(buyer.token,...save(secondId,receipted,second)));
+  const headers = {Authorization:'Bearer '+buyer.token};
+  for (const doc of [firstPath,'inspections/'+secondId,'activityLogs/pickup_'+secondId,receiptPath]) {
+    await check(fetch(db+'/'+doc,{headers}));
+  }
+  await check(fetch(db+'/'+firstPath),403);
+});
 test('admin manages assignment names and staff can read them', async () => {
   const consolidator = 'consolidators/' + code + '-directory';
   const cashier = 'cashiers/' + code + '-directory';

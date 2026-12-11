@@ -1,6 +1,8 @@
 import 'package:cacao_app_prototype/data/inventory_repository.dart';
+import 'package:cacao_app_prototype/data/quality_repository.dart';
 import 'package:cacao_app_prototype/data/requisitions_repository.dart';
 import 'package:cacao_app_prototype/data/users_repository.dart';
+import 'package:cacao_app_prototype/models/wet_pickup_inspection.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -13,7 +15,7 @@ void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
   testWidgets(
-    'receives wet and dry beans and records their physical locations',
+    'records wet pickup QA, then receives wet and dry beans and completes fermentation',
     (tester) async {
       final app = await Firebase.initializeApp(
         name: 'receiving-test',
@@ -54,7 +56,7 @@ void main() {
         },
         'suppliers/$supplierId': {
           'name': str('Example receiving supplier'),
-          'isRegular': {'booleanValue': false},
+          'isRegular': {'booleanValue': true},
         },
         for (final id in [dryItem, fermentedItem])
           'inventoryItems/$id': {
@@ -110,12 +112,72 @@ void main() {
       final assignment = (await repo.getAssignment(headerId, assignmentId))!;
       final wet = (await repo.getReceipt(headerId, assignmentId, 'wet'))!;
       final dry = (await repo.getReceipt(headerId, assignmentId, 'dry'))!;
+      const weights = WetPickupWeights(
+        goodPodWeightG: 30000,
+        defectivePodWeightG: 2000,
+        hiddenDefectWeightG: 1000,
+        extractedBeanWeightG: 8000,
+      );
+      await expectLater(
+        repo.recordWetPickupInspection(
+          headerId,
+          assignment,
+          actor,
+          weights,
+          receiptId: dry.id,
+        ),
+        throwsStateError,
+      );
+      await repo.recordWetPickupInspection(
+        headerId,
+        assignment,
+        actor,
+        weights,
+        receiptId: wet.id,
+      );
+      final inspected = (await repo.getAssignment(headerId, assignmentId))!;
+      final inspectionId = inspected.wetPickupInspectionId!;
+      final inspection = (await QualityRepository(db)
+          .getInspection(inspectionId))!;
+      expect(inspection.pickupAssignmentId, assignmentId);
+      expect(inspection.wetPickup?.receiptId, wet.id);
+      expect(inspection.totalWeightG, 32000);
+      expect(inspection.defectiveWeightG, 3000);
+      expect(inspection.wetPickup?.weights.adjustedGoodWeightG, 29000);
+      expect(inspection.defectRateBps, 937);
+      final history = await repo
+          .watchPickupInspections(headerId, assignmentId)
+          .firstWhere(
+            (entries) => entries.any((entry) => entry.id == inspectionId),
+          );
+      expect(history.single.wetPickup?.weights.extractedBeanWeightG, 8000);
+      final supplier = (await db.collection('suppliers').doc(supplierId).get())
+          .data()!;
+      expect(supplier['lastQualityWriteId'], inspectionId);
+      expect(supplier['defectRateBps'], 937);
+      final activity =
+          (await db
+                  .collection('activityLogs')
+                  .doc('pickup_$inspectionId')
+                  .get())
+              .data()!;
+      expect(activity['newValues']['hiddenDefectWeightG'], 1000);
+      await expectLater(
+        repo.recordWetPickupInspection(
+          headerId,
+          assignment,
+          actor,
+          weights,
+          receiptId: wet.id,
+        ),
+        throwsStateError,
+      );
       final wetId = 'wet-$suffix';
       final dryId = 'dry-$suffix';
       expect(
         await repo.recordReceiving(
           header: header,
-          assignment: assignment,
+          assignment: inspected,
           receipt: wet,
           receivingId: wetId,
           quantity: 4750,
@@ -129,6 +191,7 @@ void main() {
       );
       final wetDoc = db.doc('$assignmentPath/receipts/wet/receivings/$wetId');
       final shortage = (await wetDoc.get()).data()!;
+      expect(shortage['purchaseWeightG'], 5000);
       expect(shortage['varianceG'], -250);
       expect(shortage['discrepancyStatus'], 'open');
       await repo.resolveReceivingDiscrepancy(receiving: wetDoc, actor: actor);

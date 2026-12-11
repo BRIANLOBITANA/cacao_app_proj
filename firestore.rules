@@ -64,12 +64,23 @@ service cloud.firestore {
         && log.entityType == 'Inspection' && log.entityId == inspectionId
         && log.newValues.requisitionId == inspection.requisitionId
         && log.newValues.assignmentId == inspection.assignmentId
-        && log.newValues.quoteId == inspection.quoteId
         && log.newValues.supplierId == inspection.supplierId
         && log.newValues.totalWeightG == inspection.totalWeightG
         && log.newValues.defectiveWeightG == inspection.defectiveWeightG
-        && log.newValues.grade == inspection.grade
+        && log.newValues.grade == inspection.grade;
+    }
+    function dryPickupAuditMatches(log, inspection, inspectionId) {
+      return pickupAuditMatches(log, inspection, inspectionId)
+        && log.newValues.quoteId == inspection.quoteId
         && log.newValues.outcome == inspection.outcome;
+    }
+    function wetPickupAuditMatches(log, inspection, inspectionId) {
+      return pickupAuditMatches(log, inspection, inspectionId)
+        && log.newValues.goodPodWeightG == inspection.goodPodWeightG
+        && log.newValues.defectivePodWeightG == inspection.defectivePodWeightG
+        && log.newValues.hiddenDefectWeightG == inspection.hiddenDefectWeightG
+        && log.newValues.extractedBeanWeightG == inspection.extractedBeanWeightG
+        && log.newValues.defectRateBps == inspection.defectRateBps;
     }
     function validItem(data) {
       return data.keys().hasAll(['name', 'category', 'variant', 'unit', 'quantityOnHand', 'reorderLevel'])
@@ -538,6 +549,15 @@ service cloud.firestore {
             && inspection.requisitionId == id && inspection.assignmentId == assignmentId
             && inspection.inspectedBy == request.auth.uid;
         }
+        function linksWetPickup(before, after) {
+          let path = inspectionPath(after.wetPickupInspectionId);
+          let inspection = getAfter(path).data;
+          return !isDryAssignment(before) && before.status in ['assigned','issued']
+            && !('wetPickupInspectionId' in before) && !exists(path)
+            && inspection.stage == 'pickup' && inspection.beanType == 'wet'
+            && inspection.requisitionId == id && inspection.assignmentId == assignmentId
+            && inspection.inspectedBy == request.auth.uid;
+        }
         function validDryAssignment(data) {
           let line = get(/databases/$(database)/documents/requisitions/$(id)/items/$(data.dryLineId)).data;
           return data.dryLineId in parentBefore().itemIds
@@ -561,7 +581,7 @@ service cloud.firestore {
             'reconciledRecordedBy','reconciledAt','reconciledReceiptIds',
             'receiptTotalCentavos','cashDifferenceCentavos','cashOverrideBy','cashOverrideReason',
             'dryLineId','dryItemId','agreedQuoteId','agreedQuantityG','agreedPricePerKg',
-            'latestPickupInspectionId','dryPaymentInspectionId'])
+            'latestPickupInspectionId','dryPaymentInspectionId','wetPickupInspectionId'])
             && (isDryAssignment(data) ? data.dryItemId is string && data.dryLineId is string
               : !('dryLineId' in data))
             && (!('latestPickupInspectionId' in data)
@@ -569,6 +589,9 @@ service cloud.firestore {
                 && data.latestPickupInspectionId.matches('^[^/]{1,120}$')))
             && (!('dryPaymentInspectionId' in data) ||
               (isDryAssignment(data) && data.dryPaymentInspectionId == data.latestPickupInspectionId))
+            && (!('wetPickupInspectionId' in data) ||
+              (!isDryAssignment(data) && data.wetPickupInspectionId is string
+                && data.wetPickupInspectionId.matches('^[^/]{1,120}$')))
             && data.consolidatorId is string && data.consolidatorName is string
             && data.supplierId is string && data.supplierName is string
             && data.assignedAt is timestamp && data.status in ['assigned','issued','reconciled']
@@ -671,7 +694,7 @@ service cloud.firestore {
           && assignmentId == parentAfter().lastAssignmentId
           && assignmentId in parentAfter().assignmentIds
           && request.resource.data.status == 'assigned'
-          && !request.resource.data.keys().hasAny(['agreedQuoteId','agreedQuantityG','agreedPricePerKg','latestPickupInspectionId','dryPaymentInspectionId'])
+          && !request.resource.data.keys().hasAny(['agreedQuoteId','agreedQuantityG','agreedPricePerKg','latestPickupInspectionId','dryPaymentInspectionId','wetPickupInspectionId'])
           && (!isDryAssignment(request.resource.data) || validDryAssignment(request.resource.data))
           && request.resource.data.get('receiptIds', []).size() == 0
           && request.resource.data.get('receiptTotalCentavos', 0) == 0
@@ -684,6 +707,9 @@ service cloud.firestore {
           && (('latestPickupInspectionId' in request.resource.data &&
             request.resource.data.diff(resource.data).affectedKeys().hasOnly(['latestPickupInspectionId']) &&
             advancesPickupInspection(request.resource.data))
+          || ('wetPickupInspectionId' in request.resource.data &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['wetPickupInspectionId']) &&
+            linksWetPickup(resource.data, request.resource.data))
           || (request.resource.data.get('agreedQuoteId', null) is string &&
             selectQuote(resource.data, request.resource.data))
           || (resource.data.status == 'assigned' && request.resource.data.status == 'issued'
@@ -1210,8 +1236,23 @@ service cloud.firestore {
         let path = inspectionPath(data.entityId);
         let inspection = getAfter(path).data;
         return entry == 'pickup_' + data.entityId && !exists(path)
-          && inspection.stage == 'pickup' && inspection.beanType == 'dry'
-          && pickupAuditMatches(data, inspection, data.entityId);
+          && inspection.stage == 'pickup'
+          && (inspection.beanType == 'dry'
+            ? dryPickupAuditMatches(data, inspection, data.entityId)
+            : inspection.beanType == 'wet'
+              && wetPickupAuditMatches(data, inspection, data.entityId)
+              && inspection.grade == wetPickupGrade(inspection));
+      }
+      function defectGradeCutoff(key, fallback) {
+        let path = /databases/$(database)/documents/settings/$(key);
+        let value = exists(path) ? get(path).data.get('value', null) : null;
+        return value is number ? value : fallback;
+      }
+      function wetPickupGrade(data) {
+        let rate = data.defectiveWeightG / float(data.totalWeightG);
+        return rate < defectGradeCutoff('grade_a_max_defect', 0.05) ? 'A'
+          : rate < defectGradeCutoff('grade_b_max_defect', 0.10) ? 'B'
+          : rate < defectGradeCutoff('grade_c_max_defect', 0.15) ? 'C' : 'D';
       }
       allow create: if isStaff() && validActivityLog(request.resource.data)
         && (request.resource.data.entityType != 'requisition' || validReqLog(request.resource.data))
@@ -1370,7 +1411,65 @@ service cloud.firestore {
             (data.signatureScanId == 'signature' && 'supplierSignatureName' in data
               && existsAfter(signature)))
           && validPickupLink(data)
-          && !exists(log) && pickupAuditMatches(getAfter(log).data, data, id);
+          && !exists(log) && dryPickupAuditMatches(getAfter(log).data, data, id);
+      }
+      function wetSourceId(value) {
+        return value is string && value.matches('^[^/]{1,120}$');
+      }
+      function matchesWetLine(data, header) {
+        let line = get(/databases/$(database)/documents/requisitions/$(data.requisitionId)/items/$(data.wetLineId)).data;
+        return data.wetLineId in header.get('itemIds', [data.wetLineId])
+          && line.kind == 'wetBeans' && line.itemId == 'wet_cacao_beans_purchase';
+      }
+      function matchesWetReceipt(data, assignment) {
+        let receipt = get(/databases/$(database)/documents/requisitions/$(data.requisitionId)/assignments/$(data.assignmentId)/receipts/$(data.receiptId)).data;
+        return data.receiptId in assignment.get('receiptIds', [data.receiptId])
+          && data.receiptPath == 'requisitions/' + data.requisitionId + '/assignments/' +
+            data.assignmentId + '/receipts/' + data.receiptId
+          && receipt.kind == 'wetBeans' && receipt.itemId == 'wet_cacao_beans_purchase';
+      }
+      function validWetPickupLink(data) {
+        let path = /databases/$(database)/documents/requisitions/$(data.requisitionId)/assignments/$(data.assignmentId);
+        let assignment = get(path).data;
+        let header = get(/databases/$(database)/documents/requisitions/$(data.requisitionId)).data;
+        let supplier = getAfter(/databases/$(database)/documents/suppliers/$(data.supplierId)).data;
+        return assignment.status in ['assigned','issued'] && !('dryItemId' in assignment)
+          && !('wetPickupInspectionId' in assignment)
+          && header.status in ['approved','purchased']
+          && data.assignmentId in header.get('assignmentIds', [data.assignmentId])
+          && data.supplierId == assignment.supplierId && data.supplierId != 'walkin'
+          && data.supplierName == (supplier.name == 'Walk-in' ? 'Non-regular supplier' : supplier.name)
+          && data.consolidatorName == assignment.consolidatorName
+          && getAfter(path).data.wetPickupInspectionId == id
+          && ('receiptId' in data
+            ? !('wetLineId' in data) && wetSourceId(data.receiptId) && matchesWetReceipt(data, assignment)
+            : data.get('receiptPath', null) == null && wetSourceId(data.wetLineId)
+              && matchesWetLine(data, header));
+      }
+      function validWetPickupWeights(data) {
+        return data.totalWeightG <= 100000000
+          && data.goodPodWeightG is int && data.goodPodWeightG >= 0
+          && data.defectivePodWeightG is int && data.defectivePodWeightG >= 0
+          && data.totalWeightG == data.goodPodWeightG + data.defectivePodWeightG
+          && data.hiddenDefectWeightG is int && data.hiddenDefectWeightG >= 0
+          && data.hiddenDefectWeightG <= data.goodPodWeightG
+          && data.defectiveWeightG == data.defectivePodWeightG + data.hiddenDefectWeightG
+          && data.extractedBeanWeightG is int && data.extractedBeanWeightG > 0
+          && data.extractedBeanWeightG <= data.goodPodWeightG - data.hiddenDefectWeightG;
+      }
+      function validPickupWet(data) {
+        let log = /databases/$(database)/documents/activityLogs/$('pickup_' + id);
+        return data.keys().hasOnly(['supplierId','supplierName','receiptPath','inspectedBy','totalWeightG',
+            'defectiveWeightG','grade','inspectedAt','defectRateBps','requisitionId','assignmentId',
+            'consolidatorName','stage','beanType','wetLineId','receiptId','goodPodWeightG',
+            'defectivePodWeightG','hiddenDefectWeightG','extractedBeanWeightG'])
+          && data.stage == 'pickup' && data.beanType == 'wet'
+          && wetSourceId(data.requisitionId) && wetSourceId(data.assignmentId)
+          && wetSourceId(data.supplierId)
+          && data.consolidatorName is string && data.consolidatorName.size() <= 120
+          && data.inspectedAt <= request.time + duration.value(5, 'm')
+          && validWetPickupWeights(data) && validWetPickupLink(data)
+          && !exists(log) && wetPickupAuditMatches(getAfter(log).data, data, id);
       }
       function validAccumulatedAcceptance(data, previousId, accepted) {
         let previous = get(inspectionPath(previousId)).data;
@@ -1394,7 +1493,8 @@ service cloud.firestore {
       allow create: if isStaff() && validInspection(request.resource.data)
         && (request.resource.data.keys().hasOnly(['supplierId','supplierName','receiptPath',
             'inspectedBy','totalWeightG','defectiveWeightG','grade','inspectedAt','defectRateBps'])
-          || validPickupDry(request.resource.data));
+          || validPickupDry(request.resource.data)
+          || validPickupWet(request.resource.data));
 
       match /evidence/{scanId} {
         function validSignatureEvidence(data) {

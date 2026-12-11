@@ -7,6 +7,7 @@ import '../models/firestore_enums.dart';
 import '../models/inspection.dart';
 import '../models/pickup_inspection.dart';
 import '../models/supplier.dart';
+import '../models/wet_pickup_inspection.dart';
 
 class InspectionValidationException implements Exception {
   const InspectionValidationException(this.error);
@@ -60,6 +61,7 @@ InspectionWritePlan planInspection({
   required List<InspectionSample> existingRecent,
   String? receiptPath,
   PickupInspection? pickup,
+  WetPickupInspection? wetPickup,
   GradeCutoffs cutoffs = GradeCutoffs.standard,
 }) {
   final error = validateInspectionWeights(
@@ -94,6 +96,7 @@ InspectionWritePlan planInspection({
     supplierName: supplier.name,
     receiptPath: receiptPath,
     pickup: pickup,
+    wetPickup: wetPickup,
     inspectedBy: inspectedBy,
     totalWeightG: totalWeightG,
     defectiveWeightG: defectiveWeightG,
@@ -120,9 +123,19 @@ InspectionWritePlan planInspection({
         'quoteId': pickup.quoteId,
         'outcome': pickup.result.outcome.name,
       },
+      if (wetPickup != null) ...{
+        'requisitionId': wetPickup.requisitionId,
+        'assignmentId': wetPickup.assignmentId,
+        'defectRateBps': inspection.defectRateBps,
+        ...wetPickup.weights.toFirestore(),
+      },
     },
     description:
-        '${pickup == null ? 'Inspected' : 'Recorded dried-bean pickup QA for'} ${supplier.name}: $percent defective, '
+        '${wetPickup != null
+            ? 'Recorded wet-bean pickup QA for'
+            : pickup != null
+            ? 'Recorded dried-bean pickup QA for'
+            : 'Inspected'} ${supplier.name}: $percent defective, '
         'grade ${deliveryGrade.wireValue}',
     createdAt: Timestamp.fromDate(now),
   );

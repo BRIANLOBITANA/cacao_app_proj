@@ -5,6 +5,37 @@ import 'package:cacao_app_prototype/features/auth/presentation/pin_controls.dart
 import 'package:cacao_app_prototype/features/auth/presentation/pin_setup_screen.dart';
 
 void main() {
+  testWidgets('PIN screens scroll on a short phone', (tester) async {
+    tester.view.physicalSize = const Size(360, 500);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: PinEntryScreen(
+          length: 6,
+          name: 'Maria',
+          email: 'maria@example.com',
+          attempts: 0,
+          onEnter: (_, _) async => true,
+          onSwitch: () async {},
+          onForgot: () async {},
+        ),
+      ),
+    );
+    expect(tester.takeException(), isNull);
+    await tester.ensureVisible(find.text('Forgot PIN?'));
+    expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(
+      MaterialApp(home: PinSetupScreen(onSetup: (_) async {})),
+    );
+    expect(tester.takeException(), isNull);
+    await tester.ensureVisible(find.text('0'));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('PIN keypad fits a small phone and submits six digits', (
     tester,
   ) async {

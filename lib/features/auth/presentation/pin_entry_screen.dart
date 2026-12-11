@@ -161,121 +161,124 @@ class _PinEntryScreenState extends State<PinEntryScreen>
               72.0,
               math.max(44.0, (constraints.maxHeight - 360) / 4.5),
             );
-            return Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 380),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 18),
-                  child: Column(
-                    children: [
-                      Align(
-                        alignment: Alignment.centerRight,
-                        child: TextButton.icon(
-                          onPressed: showHelp,
-                          icon: const Icon(Icons.help_outline, size: 18),
-                          label: const Text('Need Help?'),
-                          style: TextButton.styleFrom(
-                            foregroundColor: palette.link,
+            return SingleChildScrollView(
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 380),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 18),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: TextButton.icon(
+                            onPressed: showHelp,
+                            icon: const Icon(Icons.help_outline, size: 18),
+                            label: const Text('Need Help?'),
+                            style: TextButton.styleFrom(
+                              foregroundColor: palette.link,
+                            ),
                           ),
                         ),
-                      ),
-                      SizedBox(height: compact ? 4 : 22),
-                      PinBrand(palette: palette, size: compact ? 58 : 78),
-                      SizedBox(height: compact ? 12 : 24),
-                      Text(
-                        'Welcome back, $displayName',
-                        textAlign: TextAlign.center,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: palette.foreground,
-                          fontSize: 18,
+                        SizedBox(height: compact ? 4 : 22),
+                        PinBrand(palette: palette, size: compact ? 58 : 78),
+                        SizedBox(height: compact ? 12 : 24),
+                        Text(
+                          'Welcome back, $displayName',
+                          textAlign: TextAlign.center,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: palette.foreground,
+                            fontSize: 18,
+                          ),
                         ),
-                      ),
-                      SizedBox(height: compact ? 18 : 30),
-                      AnimatedBuilder(
-                        animation: shake,
-                        builder: (context, child) => PinDots(
-                          length: widget.length,
-                          filled: digits.length,
+                        SizedBox(height: compact ? 18 : 30),
+                        AnimatedBuilder(
+                          animation: shake,
+                          builder: (context, child) => PinDots(
+                            length: widget.length,
+                            filled: digits.length,
+                            palette: palette,
+                            wrong: wrong,
+                            offset: wrong
+                                ? math.sin(shake.value * math.pi * 8) *
+                                      10 *
+                                      (1 - shake.value)
+                                : 0,
+                          ),
+                        ),
+                        const SizedBox(height: 17),
+                        SizedBox(
+                          height: 44,
+                          child: Center(
+                            child: Text(
+                              error ?? 'Enter your PIN',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                color: error == null
+                                    ? palette.muted
+                                    : palette.error,
+                                fontSize: 15,
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                        PinKeypad(
                           palette: palette,
-                          wrong: wrong,
-                          offset: wrong
-                              ? math.sin(shake.value * math.pi * 8) *
-                                    10 *
-                                    (1 - shake.value)
-                              : 0,
+                          keySize: keySize,
+                          enabled: !busy,
+                          onDigit: addDigit,
+                          onBackspace: backspace,
+                          onClear: clear,
                         ),
-                      ),
-                      const SizedBox(height: 17),
-                      SizedBox(
-                        height: 44,
-                        child: Center(
-                          child: Text(
-                            error ?? 'Enter your PIN',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              color: error == null
-                                  ? palette.muted
-                                  : palette.error,
-                              fontSize: 15,
-                            ),
-                          ),
-                        ),
-                      ),
-                      const Spacer(),
-                      PinKeypad(
-                        palette: palette,
-                        keySize: keySize,
-                        enabled: !busy,
-                        onDigit: addDigit,
-                        onBackspace: backspace,
-                        onClear: clear,
-                      ),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Flexible(
-                            child: Align(
-                              alignment: Alignment.centerLeft,
-                              child: TextButton(
-                                onPressed: busy
-                                    ? null
-                                    : () => accountAction(widget.onSwitch),
-                                style: TextButton.styleFrom(
-                                  foregroundColor: palette.link,
-                                  padding: EdgeInsets.zero,
-                                ),
-                                child: const Text(
-                                  'Switch Account',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Flexible(
+                              child: Align(
+                                alignment: Alignment.centerLeft,
+                                child: TextButton(
+                                  onPressed: busy
+                                      ? null
+                                      : () => accountAction(widget.onSwitch),
+                                  style: TextButton.styleFrom(
+                                    foregroundColor: palette.link,
+                                    padding: EdgeInsets.zero,
+                                  ),
+                                  child: const Text(
+                                    'Switch Account',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
                                 ),
                               ),
                             ),
-                          ),
-                          Flexible(
-                            child: Align(
-                              alignment: Alignment.centerRight,
-                              child: TextButton(
-                                onPressed: busy
-                                    ? null
-                                    : () => accountAction(widget.onForgot),
-                                style: TextButton.styleFrom(
-                                  foregroundColor: palette.link,
-                                  padding: EdgeInsets.zero,
-                                ),
-                                child: const Text(
-                                  'Forgot PIN?',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
+                            Flexible(
+                              child: Align(
+                                alignment: Alignment.centerRight,
+                                child: TextButton(
+                                  onPressed: busy
+                                      ? null
+                                      : () => accountAction(widget.onForgot),
+                                  style: TextButton.styleFrom(
+                                    foregroundColor: palette.link,
+                                    padding: EdgeInsets.zero,
+                                  ),
+                                  child: const Text(
+                                    'Forgot PIN?',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
                                 ),
                               ),
                             ),
-                          ),
-                        ],
-                      ),
-                    ],
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),

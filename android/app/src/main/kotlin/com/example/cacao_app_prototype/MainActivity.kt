@@ -4,8 +4,6 @@ import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.util.TimeZone
-import android.os.Bundle
-import android.view.WindowManager
 import android.os.SystemClock
 import android.provider.Settings
 import android.app.AlarmManager
@@ -14,10 +12,6 @@ import android.content.Context
 import android.content.Intent
 
 class MainActivity : FlutterActivity() {
-    override fun onCreate(savedInstanceState: Bundle?) {
-        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        super.onCreate(savedInstanceState)
-    }
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "cacao_app/timezone")

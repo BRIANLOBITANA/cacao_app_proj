@@ -9,8 +9,92 @@ import 'package:material_ui/material_ui.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cacao_app_prototype/core/app_providers.dart';
 import 'package:cacao_app_prototype/models/app_alert.dart';
+import 'package:cacao_app_prototype/models/drying_run.dart';
+import 'package:cacao_app_prototype/models/fermentation_batch.dart';
+import 'package:cacao_app_prototype/models/production_run.dart';
 
 void main() {
+  testWidgets('In progress shows named locations and the next wet-bean move', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 700);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final now = DateTime.now();
+    final batch = FermentationBatch(
+      id: 'EX-box1',
+      userId: 'officer',
+      wetWeightG: 6400,
+      startedAt: Timestamp.fromDate(now.subtract(const Duration(days: 4))),
+      durationHours: 168,
+      endsAt: Timestamp.fromDate(now.add(const Duration(days: 3))),
+      status: FermentationStatus.fermenting,
+      boxNumber: 'Box 1',
+      supplier: 'Juan Dela Cruz',
+    );
+    final run = DryingRun(
+      id: 'dry1',
+      userId: 'officer',
+      status: DryingStatus.drying,
+      startedAt: Timestamp.fromDate(now.subtract(const Duration(days: 2))),
+      dueAt: Timestamp.fromDate(now.add(const Duration(days: 5))),
+      sourceBatchId: 'old-box',
+      rackNumber: '2',
+      supplier: 'Juan Dela Cruz',
+      wetWeightG: 6400,
+      fermentedItemId: 'ft',
+      inputWeightG: 5900,
+    );
+    final production = ProductionRun(
+      id: 'FT-2026-12-11-01',
+      userId: 'officer',
+      createdAt: Timestamp.fromDate(now),
+      driedBeanItemId: 'ft',
+      driedBeanWeightG: 3000,
+      pouchItemId: '',
+      pouchCount: 0,
+      stickerItemId: '',
+      stickerCount: 0,
+      tableaItemId: '',
+      tableaCount: 0,
+      movementIds: const ['FT-2026-12-11-01_beans'],
+      status: 'in_progress',
+      batchCode: 'FT-2026-12-11-01',
+      beanVariant: 'fermented',
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          staffProvider.overrideWith((_) => Stream.value(null)),
+          visibleAlertsProvider.overrideWith((_) => const AsyncData([])),
+        ],
+        child: MaterialApp(
+          home: InventoryScreen(
+            catalog: Stream.value(const []),
+            batches: Stream.value([batch]),
+            drying: Stream.value([run]),
+            runs: Stream.value([production]),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final tabs = tester.widget<TabBar>(find.byType(TabBar)).controller!;
+    tabs.animateTo(1);
+    await tester.pumpAndSettle();
+    expect(find.text('Fermentation Box 1 · Juan Dela Cruz'), findsOneWidget);
+    expect(find.text('Sun Drying Rack 2 · Juan Dela Cruz'), findsOneWidget);
+    expect(find.text('Move to sun drying'), findsOneWidget);
+    expect(find.text('Move to Fermented Beans Rack'), findsOneWidget);
+    expect(find.text('EX-box1'), findsNothing);
+    await tester.drag(find.byType(ListView).last, const Offset(0, -700));
+    await tester.pumpAndSettle();
+    expect(find.text('FT-2026-12-11-01'), findsOneWidget);
+    expect(find.text('Finish'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('Stock filters and long item fit a narrow phone', (tester) async {
     tester.view.physicalSize = const Size(320, 700);
     tester.view.devicePixelRatio = 1;
@@ -97,10 +181,8 @@ void main() {
     );
     await tester.tap(find.byTooltip('Inventory actions'));
     await tester.pumpAndSettle();
-    expect(find.text('Start processing batch'), findsOneWidget);
-    expect(find.text('Finish batch'), findsOneWidget);
-    expect(find.text('No batch in progress'), findsOneWidget);
-    expect(find.text('No beans fermenting or drying'), findsOneWidget);
+    expect(find.text('Start production run'), findsOneWidget);
+    expect(find.text('Finish production run'), findsOneWidget);
     await tester.tapAt(const Offset(12, 200));
     await tester.pumpAndSettle();
     expect(find.byTooltip('Inventory actions'), findsOneWidget);
@@ -131,8 +213,10 @@ void main() {
           home: Builder(
             builder: (context) => Scaffold(
               body: FilledButton(
-                onPressed: () =>
-                    openInventorySheet(context, const StartBatchScreen()),
+                onPressed: () => openInventorySheet(
+                  context,
+                  StartBatchScreen(batches: Stream.value(const [])),
+                ),
                 child: const Text('Open'),
               ),
             ),

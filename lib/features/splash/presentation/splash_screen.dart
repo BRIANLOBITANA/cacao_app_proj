@@ -1,12 +1,15 @@
 import 'package:material_ui/material_ui.dart';
+
 import '../../../core/theme/app_colors.dart';
 import '../../../core/widgets/cacao_seed_widget.dart';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:flutter/foundation.dart' show kIsWeb, defaultTargetPlatform, TargetPlatform;
+import 'package:flutter/foundation.dart'
+    show kIsWeb, defaultTargetPlatform, TargetPlatform;
+
 import '../../../core/staff_session.dart';
 import '../../../core/widgets/app_feedback.dart';
-import '../../home/presentation/home_screen.dart';
 
 /// SplashScreen & Login Screen.
 ///
@@ -59,15 +62,13 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
     );
 
     // Seed slide animation: Moves the seed slightly upward
-    _slideSeedAnimation = Tween<Offset>(
-      begin: Offset.zero,
-      end: const Offset(0, -0.06),
-    ).animate(
-      CurvedAnimation(
-        parent: _controller,
-        curve: const Interval(0.0, 0.57, curve: Curves.easeInOutCubic),
-      ),
-    );
+    _slideSeedAnimation =
+        Tween<Offset>(begin: Offset.zero, end: const Offset(0, -0.06)).animate(
+          CurvedAnimation(
+            parent: _controller,
+            curve: const Interval(0.0, 0.57, curve: Curves.easeInOutCubic),
+          ),
+        );
 
     // Login Form fade-in: Starts as the seed finishes moving
     _formFadeAnimation = Tween<double>(begin: 0.0, end: 1.0).animate(
@@ -78,15 +79,13 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
     );
 
     // Login Form slide-up: Gently rises into position
-    _formSlideAnimation = Tween<Offset>(
-      begin: const Offset(0, 0.15),
-      end: Offset.zero,
-    ).animate(
-      CurvedAnimation(
-        parent: _controller,
-        curve: const Interval(0.45, 1.0, curve: Curves.easeOutCubic),
-      ),
-    );
+    _formSlideAnimation =
+        Tween<Offset>(begin: const Offset(0, 0.15), end: Offset.zero).animate(
+          CurvedAnimation(
+            parent: _controller,
+            curve: const Interval(0.45, 1.0, curve: Curves.easeOutCubic),
+          ),
+        );
 
     // Wait about 1 second on the large centered seed before animating
     _startAnimationWithDelay();
@@ -109,17 +108,25 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
 
   Future<void> _signIn() async {
     if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) {
-      Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => const HomeScreen()));
+      appMessage('This platform is not configured for sign-in.');
       return;
     }
-    if (_emailController.text.trim().isEmpty || _passwordController.text.isEmpty) {
+    if (_emailController.text.trim().isEmpty ||
+        _passwordController.text.isEmpty) {
       appMessage('Enter your email address and password.');
       return;
     }
     setState(() => _busy = true);
     try {
-      await ref.read(authProvider).signInWithEmailAndPassword(
-        email: _emailController.text.trim(), password: _passwordController.text);
+      final credential = await ref
+          .read(authProvider)
+          .signInWithEmailAndPassword(
+            email: _emailController.text.trim(),
+            password: _passwordController.text,
+          );
+      if (credential.user != null) {
+        await ref.read(lockServiceProvider).passwordSignedIn(credential.user!);
+      }
     } catch (_) {
       appMessage('Sign-in failed. Check your credentials and connection.');
     } finally {
@@ -137,7 +144,9 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
       await ref.read(authProvider).sendPasswordResetEmail(email: email);
       appMessage('Password reset email sent.');
     } on FirebaseAuthException catch (_) {
-      appMessage('Password reset failed. Check your email address and connection.');
+      appMessage(
+        'Password reset failed. Check your email address and connection.',
+      );
     }
   }
 
@@ -156,9 +165,7 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
             physics: const ClampingScrollPhysics(),
             padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 24),
             child: ConstrainedBox(
-              constraints: BoxConstraints(
-                minHeight: screenSize.height * 0.85,
-              ),
+              constraints: BoxConstraints(minHeight: screenSize.height * 0.85),
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
@@ -179,7 +186,6 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
                               fontWeight: FontWeight.w800,
                               letterSpacing: 3.0,
                               color: AppColors.primary,
-
                             ),
                           ),
                           const SizedBox(height: 4),
@@ -279,7 +285,8 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
                                 style: TextButton.styleFrom(
                                   padding: EdgeInsets.zero,
                                   minimumSize: Size.zero,
-                                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                  tapTargetSize:
+                                      MaterialTapTargetSize.shrinkWrap,
                                 ),
                                 child: const Text(
                                   'Forgot password?',

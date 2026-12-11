@@ -31,6 +31,7 @@ import 'inventory_repository.dart';
 import 'inspection_write_plan.dart';
 import 'quality_repository.dart';
 import 'suppliers_repository.dart';
+import '../features/inventory/wet_locations.dart';
 
 typedef RequisitionEntry = ({Requisition requisition, bool pending});
 typedef ReceivingQueueEntry = ({
@@ -1897,8 +1898,7 @@ class RequisitionsRepository {
     }
     if (saved.isWetBeans &&
         (boxNumber == null ||
-            boxNumber.trim().isEmpty ||
-            boxNumber.trim().length > 120 ||
+            fermentationBoxNumber(boxNumber) == null ||
             ![120, 144, 168].contains(durationHours) ||
             batchCode == null ||
             batchCode.isEmpty)) {
@@ -1912,6 +1912,21 @@ class RequisitionsRepository {
     final legacy = await _receivingGuard(
       inventory.getStockMovement('purchase_${assignment.id}_${receipt.id}'),
     );
+    if (saved.isWetBeans) {
+      final active = await _receivingGuard(
+        inventory.fermentationBatches
+            .where('status', isEqualTo: FermentationStatus.fermenting.wireValue)
+            .get(),
+      );
+      if (active?.docs.any(
+            (doc) =>
+                fermentationBoxNumber(doc.data().boxNumber) ==
+                fermentationBoxNumber(boxNumber),
+          ) ==
+          true) {
+        throw StateError('This fermentation box is in use.');
+      }
+    }
     if (legacy != null) {
       throw StateError('This legacy purchase was already added to stock.');
     }

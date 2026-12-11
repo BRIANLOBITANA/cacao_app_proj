@@ -189,7 +189,7 @@ void main() {
           quantity: 4750,
           note: 'Supplier confirmed shortage',
           actor: actor,
-          boxNumber: 'B-03',
+          boxNumber: 'Box 1',
           durationHours: 144,
           batchCode: 'FB-261211-A1',
         ),
@@ -224,17 +224,19 @@ void main() {
 
       final batch = (await inventory.getFermentationBatch(wetId))!;
       expect(batch.varianceG, -250);
-      await inventory.completeBatch(
-        batchId: wetId,
+      final firstDryingId = await inventory.moveBatchToDrying(
         source: batch,
         destination: (await inventory.getInventoryItem(fermentedItem))!,
+        rackNumber: '1',
+        afterFermentationG: 2500,
         userId: user.uid,
-        finalWeightG: 2500,
-        fermentedRack: 'F-01',
       );
-      expect(
-        (await inventory.getFermentationBatch(wetId))!.fermentedRack,
-        'F-01',
+      expect((await inventory.getFermentationBatch(wetId))!.dryingRunId, firstDryingId);
+      await inventory.moveDryingToRack(
+        run: (await inventory.getDryingRun(firstDryingId))!,
+        destination: (await inventory.getInventoryItem(fermentedItem))!,
+        afterDryingG: 2000,
+        userId: user.uid,
       );
 
       const paymentAssignmentId = 'wet-payment';
@@ -354,7 +356,7 @@ void main() {
       );
 
       final paidReceivingId = 'paid-wet-$suffix';
-      Future<String?> deliverPaidWet({String box = 'B-04'}) =>
+      Future<String?> deliverPaidWet({String box = 'Box 2'}) =>
           repo.recordReceiving(
             header: header,
             assignment: inspectedPurchase,
@@ -392,7 +394,7 @@ void main() {
       }
       expect(await delivery, paidReceivingId);
       expect(await deliverPaidWet(), paidReceivingId);
-      await expectLater(deliverPaidWet(box: 'B-05'), throwsStateError);
+      await expectLater(deliverPaidWet(box: 'Box 1'), throwsStateError);
       expect(
         (await db.collection(eventPath).get()).docs.single.id,
         paidReceivingId,
@@ -402,17 +404,19 @@ void main() {
       ))!;
       expect(paidBatch.purchaseWeightG, 8000);
       expect(paidBatch.varianceG, 0);
-      await inventory.completeBatch(
-        batchId: paidReceivingId,
+      final paidDryingId = await inventory.moveBatchToDrying(
         source: paidBatch,
         destination: (await inventory.getInventoryItem(fermentedItem))!,
+        rackNumber: '2',
+        afterFermentationG: 6300,
         userId: user.uid,
-        finalWeightG: 6300,
-        fermentedRack: 'F-02',
       );
-      expect(
-        (await inventory.getFermentationBatch(paidReceivingId))?.fermentedRack,
-        'F-02',
+      expect((await inventory.getFermentationBatch(paidReceivingId))?.dryingRunId, paidDryingId);
+      await inventory.moveDryingToRack(
+        run: (await inventory.getDryingRun(paidDryingId))!,
+        destination: (await inventory.getInventoryItem(fermentedItem))!,
+        afterDryingG: 5000,
+        userId: user.uid,
       );
     },
   );

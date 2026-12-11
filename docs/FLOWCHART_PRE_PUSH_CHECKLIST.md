@@ -64,7 +64,8 @@ Sign in as a **procurement officer** to file requests, a **manager** or **admin*
 **Home → Manage Inventory → In progress → Fermenting → due batch**
 
 - [ ] With Android notifications allowed, verify a due batch sends a device notice. With notification permission declined, verify the app still shows the batch as due.
-- [ ] Complete the batch with a positive final weight and a fermented rack. In **History**, verify the rack and the exact stock increase. Try a duplicate completion, blank rack, zero or negative final weight, and the wrong stock destination. Stock should stay unchanged after each invalid attempt.
+- [ ] Move a due fermentation record to an available sun-drying rack with a positive measured weight. Verify fermented stock does not increase yet. Try a duplicate move, an occupied rack, and zero or excessive weight; each must leave stock unchanged.
+- [ ] Move the linked drying record to the Fermented Beans Rack with its after-drying weight. Verify History shows both stages and stock increases exactly once by the after-drying weight. A duplicate finish and direct fermentation-to-stock attempt must be rejected.
 - [ ] Open an older fermentation batch in **History**, then open an older purchase from **Home → Requisitions → request → Purchasing**. Verify the records retain their historical totals and weights. A receipt already posted to stock should stay out of the receiving queue.
 
 Use the new screens to identify the installed build. For hands-on write tests, use a test-configured build with the updated Firestore rules. [Infinix emulator setup](TEST_DATA.md#final-infinix-verification)

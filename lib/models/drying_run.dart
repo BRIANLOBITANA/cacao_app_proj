@@ -14,6 +14,13 @@ class DryingRun {
     this.driedItemId,
     this.outputWeightG,
     this.movementIds = const [],
+    this.sourceBatchId,
+    this.rackNumber,
+    this.supplier,
+    this.wetWeightG,
+    this.dueAt,
+    this.rainExtensionDays = 0,
+    this.rainNote,
     this.isDemo = false,
   });
 
@@ -25,6 +32,13 @@ class DryingRun {
   final String? driedItemId;
   final int? outputWeightG;
   final List<String> movementIds;
+  final String? sourceBatchId;
+  final String? rackNumber;
+  final String? supplier;
+  final int? wetWeightG;
+  final Timestamp? dueAt;
+  final int rainExtensionDays;
+  final String? rainNote;
   final bool isDemo;
   int? get weightLossG =>
       outputWeightG == null ? null : inputWeightG - outputWeightG!;
@@ -45,6 +59,13 @@ class DryingRun {
       driedItemId: data['driedItemId'] as String?,
       outputWeightG: data['outputWeightG'] as int?,
       movementIds: List<String>.from(data['movementIds'] as List? ?? const []),
+      sourceBatchId: data['sourceBatchId'] as String?,
+      rackNumber: data['rackNumber'] as String?,
+      supplier: data['supplier'] as String?,
+      wetWeightG: data['wetWeightG'] as int?,
+      dueAt: data['dueAt'] as Timestamp?,
+      rainExtensionDays: data['rainExtensionDays'] as int? ?? 0,
+      rainNote: data['rainNote'] as String?,
       isDemo: data['isDemo'] as bool? ?? false,
     );
   }
@@ -59,6 +80,13 @@ class DryingRun {
     if (driedItemId != null) 'driedItemId': driedItemId,
     if (outputWeightG != null) 'outputWeightG': outputWeightG,
     'movementIds': movementIds,
+    if (sourceBatchId != null) 'sourceBatchId': sourceBatchId,
+    if (rackNumber != null) 'rackNumber': rackNumber,
+    if (supplier != null) 'supplier': supplier,
+    if (wetWeightG != null) 'wetWeightG': wetWeightG,
+    if (dueAt != null) 'dueAt': dueAt,
+    if (sourceBatchId != null) 'rainExtensionDays': rainExtensionDays,
+    if (rainNote != null) 'rainNote': rainNote,
     if (isDemo) 'isDemo': true,
   };
 }

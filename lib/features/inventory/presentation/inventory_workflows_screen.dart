@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:firebase_core/firebase_core.dart';
 
 import '../../../core/app_spacing.dart';
 import '../../../core/widgets/inventory_quantity_field.dart';
@@ -7,11 +8,13 @@ import '../../../models/drying_run.dart';
 import '../../../models/firestore_enums.dart';
 import '../../../models/inventory_item.dart';
 import '../../../models/stock_count.dart';
+import '../today_tasks.dart';
+import 'inventory_components.dart';
 
 Set<String> countedItemsForMonth(List<StockCount> counts, DateTime month) => {
   for (final count in counts)
-    if (count.countedAt.toDate().toLocal().year == month.year &&
-        count.countedAt.toDate().toLocal().month == month.month)
+    if (manilaTime(count.countedAt.toDate()).year == month.year &&
+        manilaTime(count.countedAt.toDate()).month == month.month)
       count.itemId,
 };
 
@@ -27,7 +30,7 @@ class MonthlyCountScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final month = DateTime.now();
+    final month = manilaTime(DateTime.now());
     return Scaffold(
       appBar: AppBar(title: const Text('Monthly physical count')),
       body: StreamBuilder<List<InventoryItem>>(
@@ -39,7 +42,7 @@ class MonthlyCountScreen extends StatelessWidget {
             );
           }
           if (!catalog.hasData) {
-            return const Center(child: CircularProgressIndicator());
+            return const InventoryLoading();
           }
           final items = catalog.data!;
           return StreamBuilder<List<StockCount>>(
@@ -51,7 +54,7 @@ class MonthlyCountScreen extends StatelessWidget {
                 );
               }
               if (!history.hasData) {
-                return const Center(child: CircularProgressIndicator());
+                return const InventoryLoading();
               }
               final counted = countedItemsForMonth(history.data!, month);
               final complete =
@@ -130,7 +133,7 @@ class CountHistoryScreen extends StatelessWidget {
           );
         }
         if (!snapshot.hasData) {
-          return const Center(child: CircularProgressIndicator());
+          return const InventoryLoading();
         }
         final counts = snapshot.data!;
         if (counts.isEmpty) {
@@ -178,242 +181,7 @@ class CountHistoryScreen extends StatelessWidget {
   );
 }
 
-class ProductionRunsScreen extends StatefulWidget {
-  const ProductionRunsScreen({
-    super.key,
-    required this.repository,
-    required this.userId,
-  });
-  final InventoryRepository repository;
-  final String userId;
-  @override
-  State<ProductionRunsScreen> createState() => _ProductionRunsScreenState();
-}
-
-class _ProductionRunsScreenState extends State<ProductionRunsScreen> {
-  final beanG = TextEditingController();
-  final pouches = TextEditingController();
-  final stickers = TextEditingController();
-  final tablea = TextEditingController();
-  String? beanId, pouchId, stickerId, tableaId;
-  bool saving = false;
-
-  @override
-  void dispose() {
-    beanG.dispose();
-    pouches.dispose();
-    stickers.dispose();
-    tablea.dispose();
-    super.dispose();
-  }
-
-  Widget picker(
-    String label,
-    List<InventoryItem> choices,
-    String? selected,
-    ValueChanged<String?> onChanged,
-  ) => DropdownButtonFormField<String>(
-    initialValue: choices.any((item) => item.id == selected) ? selected : null,
-    decoration: InputDecoration(labelText: label),
-    items: [
-      for (final item in choices)
-        DropdownMenuItem(
-          value: item.id,
-          child: Text(
-            '${item.name} · ${item.unit == InventoryUnit.g ? _kg(item.quantityOnHand) : '${item.quantityOnHand} pcs'}',
-          ),
-        ),
-    ],
-    onChanged: onChanged,
-  );
-
-  Future<void> save(List<InventoryItem> items) async {
-    InventoryItem? find(String? id) {
-      for (final item in items) {
-        if (item.id == id) return item;
-      }
-      return null;
-    }
-
-    final bean = find(beanId),
-        pouch = find(pouchId),
-        sticker = find(stickerId),
-        output = find(tableaId);
-    final grams = _grams(beanG.text);
-    final pouchCount = int.tryParse(pouches.text);
-    final stickerCount = int.tryParse(stickers.text);
-    final outputCount = int.tryParse(tablea.text);
-    if (bean == null ||
-        pouch == null ||
-        sticker == null ||
-        output == null ||
-        grams == null ||
-        pouchCount == null ||
-        stickerCount == null ||
-        outputCount == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Select all items and enter valid quantities.'),
-        ),
-      );
-      return;
-    }
-    setState(() => saving = true);
-    try {
-      await widget.repository.recordProductionRun(
-        userId: widget.userId,
-        beans: bean,
-        beansG: grams,
-        pouches: pouch,
-        pouchCount: pouchCount,
-        stickers: sticker,
-        stickerCount: stickerCount,
-        tablea: output,
-        tableaCount: outputCount,
-      );
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('Production run saved')));
-      }
-    } catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('$error')));
-      }
-    } finally {
-      if (mounted) setState(() => saving = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Production runs')),
-    body: StreamBuilder<List<InventoryItem>>(
-      stream: widget.repository.watchCatalog(),
-      builder: (context, snapshot) {
-        if (snapshot.hasError) {
-          return Center(child: Text('Could not load stock: ${snapshot.error}'));
-        }
-        if (!snapshot.hasData) {
-          return const Center(child: CircularProgressIndicator());
-        }
-        final items = snapshot.data!;
-        return ListView(
-          padding: AppSpacing.inset,
-          children: [
-            Text(
-              'New production run',
-              style: Theme.of(context).textTheme.titleLarge,
-            ),
-            AppSpacing.smallGap,
-            picker(
-              'Dried beans',
-              items
-                  .where(
-                    (item) =>
-                        item.variant == InventoryVariant.dried &&
-                        item.category == InventoryCategory.bean,
-                  )
-                  .toList(),
-              beanId,
-              (value) => setState(() => beanId = value),
-            ),
-            InventoryQuantityField(
-              controller: beanG,
-              label: 'Beans consumed',
-              unit: 'kg',
-            ),
-            AppSpacing.smallGap,
-            picker(
-              'Pouches',
-              items
-                  .where((item) => item.variant == InventoryVariant.pouch)
-                  .toList(),
-              pouchId,
-              (value) => setState(() => pouchId = value),
-            ),
-            InventoryQuantityField(
-              controller: pouches,
-              label: 'Pouches consumed',
-              unit: 'pcs',
-            ),
-            AppSpacing.smallGap,
-            picker(
-              'Stickers',
-              items
-                  .where((item) => item.variant == InventoryVariant.sticker)
-                  .toList(),
-              stickerId,
-              (value) => setState(() => stickerId = value),
-            ),
-            InventoryQuantityField(
-              controller: stickers,
-              label: 'Stickers consumed',
-              unit: 'pcs',
-            ),
-            AppSpacing.smallGap,
-            picker(
-              'Finished tablea',
-              items
-                  .where(
-                    (item) =>
-                        item.category == InventoryCategory.tablea &&
-                        item.unit == InventoryUnit.pcs,
-                  )
-                  .toList(),
-              tableaId,
-              (value) => setState(() => tableaId = value),
-            ),
-            InventoryQuantityField(
-              controller: tablea,
-              label: 'Pieces produced',
-              unit: 'pcs',
-            ),
-            AppSpacing.gap,
-            FilledButton(
-              onPressed: saving ? null : () => save(items),
-              child: const Text('Save production run'),
-            ),
-            AppSpacing.gap,
-            Text('Recent runs', style: Theme.of(context).textTheme.titleLarge),
-            StreamBuilder(
-              stream: widget.repository.watchProductionRuns(),
-              builder: (context, runs) {
-                if (runs.hasError) {
-                  return Text('Could not load runs: ${runs.error}');
-                }
-                if (!runs.hasData) {
-                  return const Center(child: CircularProgressIndicator());
-                }
-                if (runs.data!.isEmpty) {
-                  return const Text('No production runs yet');
-                }
-                return Column(
-                  children: [
-                    for (final run in runs.data!)
-                      Card(
-                        child: ListTile(
-                          title: Text(
-                            '${run.tableaCount} pieces · ${run.tableaItemId}',
-                          ),
-                          subtitle: Text(
-                            '${_kg(run.driedBeanWeightG)} beans · ${run.createdAt.toDate().toLocal().toString().substring(0, 16)}',
-                          ),
-                        ),
-                      ),
-                  ],
-                );
-              },
-            ),
-          ],
-        );
-      },
-    ),
-  );
-}
-
-class DryingRunsScreen extends StatefulWidget {
+class DryingRunsScreen extends StatelessWidget {
   const DryingRunsScreen({
     super.key,
     required this.repository,
@@ -422,156 +190,47 @@ class DryingRunsScreen extends StatefulWidget {
   final InventoryRepository repository;
   final String userId;
   @override
-  State<DryingRunsScreen> createState() => _DryingRunsScreenState();
-}
-
-class _DryingRunsScreenState extends State<DryingRunsScreen> {
-  final input = TextEditingController();
-  String? fermentedId;
-  bool saving = false;
-
-  @override
-  void dispose() {
-    input.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Drying runs')),
-    body: StreamBuilder<List<InventoryItem>>(
-      stream: widget.repository.watchCatalog(),
-      builder: (context, stock) {
-        if (stock.hasError) {
-          return Center(child: Text('Could not load stock: ${stock.error}'));
+    appBar: AppBar(title: const Text('Sun drying')),
+    body: StreamBuilder<List<DryingRun>>(
+      stream: repository.watchDryingRuns(),
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return const Center(child: Text('Could not load sun drying.'));
         }
-        if (!stock.hasData) {
-          return const Center(child: CircularProgressIndicator());
+        if (!snapshot.hasData) {
+          return const Padding(
+            padding: EdgeInsets.all(16),
+            child: SkeletonLoader(),
+          );
         }
-        final fermented = stock.data!
-            .where(
-              (item) =>
-                  item.variant == InventoryVariant.fermented &&
-                  item.unit == InventoryUnit.g,
-            )
+        final active = snapshot.data!
+            .where((r) => r.status == DryingStatus.drying)
             .toList();
         return ListView(
           padding: AppSpacing.inset,
           children: [
-            Text('Start drying', style: Theme.of(context).textTheme.titleLarge),
-            DropdownButtonFormField<String>(
-              initialValue: fermented.any((item) => item.id == fermentedId)
-                  ? fermentedId
-                  : null,
-              decoration: const InputDecoration(labelText: 'Fermented beans'),
-              items: [
-                for (final item in fermented)
-                  DropdownMenuItem(
-                    value: item.id,
-                    child: Text(
-                      '${item.name} · ${_kg(item.quantityOnHand)} available',
+            if (active.isEmpty) const Text('Nothing sun drying right now.'),
+            for (final run in active)
+              Card(
+                child: ListTile(
+                  title: Text('Sun Drying Rack ${run.rackNumber ?? '—'}'),
+                  subtitle: Text(
+                    '${_kg(run.inputWeightG)} · Move to Fermented Beans Rack',
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => CompleteDryingScreen(
+                        repository: repository,
+                        userId: userId,
+                        run: run,
+                      ),
                     ),
                   ),
-              ],
-              onChanged: (value) => setState(() => fermentedId = value),
-            ),
-            InventoryQuantityField(
-              controller: input,
-              label: 'Input weight',
-              unit: 'kg',
-            ),
-            AppSpacing.gap,
-            FilledButton(
-              onPressed: saving
-                  ? null
-                  : () async {
-                      InventoryItem? selected;
-                      for (final item in fermented) {
-                        if (item.id == fermentedId) selected = item;
-                      }
-                      final grams = _grams(input.text);
-                      if (selected == null || grams == null) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text(
-                              'Select beans and enter a valid input weight.',
-                            ),
-                          ),
-                        );
-                        return;
-                      }
-                      setState(() => saving = true);
-                      try {
-                        await widget.repository.startDryingRun(
-                          userId: widget.userId,
-                          fermented: selected,
-                          inputG: grams,
-                        );
-                        if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('Drying run started')),
-                          );
-                        }
-                      } catch (error) {
-                        if (context.mounted) {
-                          ScaffoldMessenger.of(context)
-                              .showSnackBar(SnackBar(content: Text('$error')));
-                        }
-                      } finally {
-                        if (mounted) setState(() => saving = false);
-                      }
-                    },
-              child: const Text('Start drying'),
-            ),
-            AppSpacing.gap,
-            Text(
-              'Drying history',
-              style: Theme.of(context).textTheme.titleLarge,
-            ),
-            StreamBuilder<List<DryingRun>>(
-              stream: widget.repository.watchDryingRuns(),
-              builder: (context, runs) {
-                if (runs.hasError) {
-                  return Text('Could not load drying runs: ${runs.error}');
-                }
-                if (!runs.hasData) {
-                  return const Center(child: CircularProgressIndicator());
-                }
-                if (runs.data!.isEmpty) return const Text('No drying runs yet');
-                return Column(
-                  children: [
-                    for (final run in runs.data!)
-                      Card(
-                        child: ListTile(
-                          title: Text(
-                            '${run.status == DryingStatus.drying ? 'Drying' : 'Done'} · ${_kg(run.inputWeightG)}',
-                          ),
-                          subtitle: Text(
-                            run.status == DryingStatus.done
-                                ? 'Output ${_kg(run.outputWeightG!)} · Loss ${_kg(run.weightLossG!)}'
-                                : 'Started ${run.startedAt.toDate().toLocal().toString().substring(0, 16)}',
-                          ),
-                          trailing: run.status == DryingStatus.drying
-                              ? TextButton(
-                                  onPressed: () => Navigator.push(
-                                    context,
-                                    MaterialPageRoute(
-                                      builder: (_) => CompleteDryingScreen(
-                                        repository: widget.repository,
-                                        userId: widget.userId,
-                                        run: run,
-                                      ),
-                                    ),
-                                  ),
-                                  child: const Text('Complete'),
-                                )
-                              : null,
-                        ),
-                      ),
-                  ],
-                );
-              },
-            ),
+                ),
+              ),
           ],
         );
       },
@@ -595,7 +254,6 @@ class CompleteDryingScreen extends StatefulWidget {
 
 class _CompleteDryingScreenState extends State<CompleteDryingScreen> {
   final output = TextEditingController();
-  String? driedId;
   bool saving = false;
   @override
   void dispose() {
@@ -605,66 +263,117 @@ class _CompleteDryingScreenState extends State<CompleteDryingScreen> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Complete drying')),
+    appBar: AppBar(
+      title: Text(
+        widget.run.sourceBatchId == null
+            ? 'Finish older drying run'
+            : 'Move to Fermented Beans Rack',
+      ),
+    ),
     body: StreamBuilder<List<InventoryItem>>(
       stream: widget.repository.watchCatalog(),
       builder: (context, stock) {
         if (stock.hasError) {
-          return Center(child: Text('Could not load stock: ${stock.error}'));
+          return const Center(child: Text('Could not load stock. Try again.'));
         }
         if (!stock.hasData) {
-          return const Center(child: CircularProgressIndicator());
+          return const Padding(
+            padding: EdgeInsets.all(16),
+            child: SkeletonLoader(),
+          );
         }
-        final items = stock.data!;
-        final dried = items
-            .where(
-              (item) =>
-                  item.variant == InventoryVariant.dried &&
-                  item.unit == InventoryUnit.g,
-            )
-            .toList();
-        InventoryItem? fermented;
-        InventoryItem? selectedDried;
-        for (final item in items) {
-          if (item.id == widget.run.fermentedItemId) fermented = item;
-          if (item.id == driedId) selectedDried = item;
-        }
+        final wetStage = widget.run.sourceBatchId != null;
+        final options =
+            stock.data!
+                .where(
+                  (item) =>
+                      item.category == InventoryCategory.bean &&
+                      item.variant ==
+                          (wetStage
+                              ? InventoryVariant.fermented
+                              : InventoryVariant.dried) &&
+                      item.unit == InventoryUnit.g,
+                )
+                .toList()
+              ..sort((a, b) => a.name.compareTo(b.name));
+        final destination = wetStage
+            ? options
+                  .where((item) => item.id == widget.run.fermentedItemId)
+                  .firstOrNull
+            : options.firstOrNull;
+        final source = stock.data!
+            .where((item) => item.id == widget.run.fermentedItemId)
+            .firstOrNull;
         final grams = _grams(output.text);
+        final due =
+            widget.run.dueAt?.toDate() ??
+            widget.run.startedAt.toDate().add(const Duration(days: 7));
         return ListView(
           padding: AppSpacing.inset,
           children: [
-            Text('Fermented input ${_kg(widget.run.inputWeightG)}'),
-            DropdownButtonFormField<String>(
-              initialValue: dried.any((item) => item.id == driedId)
-                  ? driedId
-                  : null,
-              decoration: const InputDecoration(labelText: 'Dried bean item'),
-              items: [
-                for (final item in dried)
-                  DropdownMenuItem(value: item.id, child: Text(item.name)),
-              ],
-              onChanged: (value) => setState(() => driedId = value),
+            Card(
+              child: Padding(
+                padding: AppSpacing.inset,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      wetStage
+                          ? 'From Sun Drying Rack ${widget.run.rackNumber ?? '—'}'
+                          : 'Older drying run',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    Text('${_kg(widget.run.inputWeightG)} after fermentation'),
+                    if (wetStage)
+                      StageTracker(
+                        stage: BeanStage.drying,
+                        startedAt: widget.run.startedAt.toDate(),
+                        dueAt: due,
+                        rainExtensionDays: widget.run.rainExtensionDays,
+                      ),
+                  ],
+                ),
+              ),
             ),
+            AppSpacing.gap,
+            Text(
+              wetStage ? 'To Fermented Beans Rack' : 'To dried bean stock',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            if (destination != null)
+              ChoiceCard(
+                icon: Icons.shelves,
+                title: destination.name,
+                subtitle: 'Set automatically',
+                selected: true,
+                onTap: () {},
+              ),
+            if (destination == null)
+              const Text(
+                'The rack stock item is missing. Ask an administrator to add it.',
+              ),
             InventoryQuantityField(
               controller: output,
-              label: 'Dried output',
+              label: 'Weight after drying',
               unit: 'kg',
               onChanged: (_) => setState(() {}),
             ),
             if (grams != null)
-              Text('Weight lost ${_kg(widget.run.inputWeightG - grams)}'),
+              Text(
+                '${_kg(widget.run.inputWeightG)} → ${_kg(grams)} · lost ${_kg(widget.run.inputWeightG - grams)}',
+              ),
             AppSpacing.gap,
             FilledButton(
-              onPressed: saving
+              onPressed: saving || destination == null
                   ? null
                   : () async {
-                      if (fermented == null ||
-                          selectedDried == null ||
-                          grams == null) {
+                      if (grams == null ||
+                          grams <= 0 ||
+                          grams > widget.run.inputWeightG) {
                         ScaffoldMessenger.of(context).showSnackBar(
                           const SnackBar(
                             content: Text(
-                              'Select dried beans and enter an output weight.',
+                              'Enter a weight up to the weight after fermentation.',
                             ),
                           ),
                         );
@@ -672,24 +381,62 @@ class _CompleteDryingScreenState extends State<CompleteDryingScreen> {
                       }
                       setState(() => saving = true);
                       try {
-                        await widget.repository.completeDryingRun(
-                          run: widget.run,
-                          fermented: fermented,
-                          dried: selectedDried,
-                          outputG: grams,
-                          userId: widget.userId,
-                        );
-                        if (context.mounted) Navigator.pop(context);
-                      } catch (error) {
+                        if (wetStage) {
+                          await widget.repository
+                              .moveDryingToRack(
+                                run: widget.run,
+                                destination: destination,
+                                afterDryingG: grams,
+                                userId: widget.userId,
+                              )
+                              .timeout(const Duration(seconds: 20));
+                        } else {
+                          if (source == null) {
+                            throw StateError(
+                              'The source stock item is missing.',
+                            );
+                          }
+                          await widget.repository
+                              .completeDryingRun(
+                                run: widget.run,
+                                fermented: source,
+                                dried: destination,
+                                outputG: grams,
+                                userId: widget.userId,
+                              )
+                              .timeout(const Duration(seconds: 20));
+                        }
                         if (context.mounted) {
-                          ScaffoldMessenger.of(context)
-                              .showSnackBar(SnackBar(content: Text('$error')));
+                          inventorySuccessHaptic();
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('Beans moved to the rack.'),
+                            ),
+                          );
+                          Navigator.pop(context);
+                        }
+                      } catch (error, stack) {
+                        debugPrint(
+                          'Inventory drying move failed: ${error is FirebaseException ? error.code : error.runtimeType}: $error\n$stack',
+                        );
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text(
+                                "Couldn't save. Check your connection and try again.",
+                              ),
+                            ),
+                          );
                         }
                       } finally {
                         if (mounted) setState(() => saving = false);
                       }
                     },
-              child: const Text('Complete drying'),
+              child: Text(
+                wetStage
+                    ? 'Move to Fermented Beans Rack'
+                    : 'Finish older drying run',
+              ),
             ),
           ],
         );

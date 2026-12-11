@@ -21,6 +21,7 @@ class FermentationBatch {
     this.finalWeightG,
     this.completedAt,
     this.stockMovementId,
+    this.dryingRunId,
     this.batchCode,
     this.legacyReceiving = false,
     this.isDemo = false,
@@ -43,6 +44,7 @@ class FermentationBatch {
   final int? finalWeightG;
   final Timestamp? completedAt;
   final String? stockMovementId;
+  final String? dryingRunId;
   final String? batchCode;
   final bool legacyReceiving;
   final bool isDemo;
@@ -88,6 +90,7 @@ class FermentationBatch {
       finalWeightG: data['finalWeightG'] as int?,
       completedAt: data['completedAt'] as Timestamp?,
       stockMovementId: data['stockMovementId'] as String?,
+      dryingRunId: data['dryingRunId'] as String?,
       batchCode: data['batchCode'] as String?,
       legacyReceiving: data['legacyReceiving'] == true,
       isDemo: data['isDemo'] as bool? ?? false,
@@ -111,6 +114,7 @@ class FermentationBatch {
     'finalWeightG': finalWeightG,
     'completedAt': completedAt,
     'stockMovementId': stockMovementId,
+    if (dryingRunId != null) 'dryingRunId': dryingRunId,
     if (batchCode != null) 'batchCode': batchCode,
     if (legacyReceiving) 'legacyReceiving': true,
     if (isDemo) 'isDemo': true,

@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'app_colors.dart';
+import '../../features/inventory/inventory_palette.dart';
 
 /// AppTheme defines the global Material 3 theme configuration.
 ///
@@ -12,6 +13,7 @@ class AppTheme {
   static ThemeData get lightTheme {
     return ThemeData(
       useMaterial3: true,
+      extensions: const [InventoryPalette.light],
       brightness: Brightness.light,
       scaffoldBackgroundColor: AppColors.background,
 

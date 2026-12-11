@@ -8,7 +8,8 @@ import 'package:material_ui/material_ui.dart';
 
 void main() {
   testWidgets('shows the difference before saving wet beans', (tester) async {
-    await tester.pumpWidget(const MaterialApp(home: StartBatchScreen()));
+    await tester.pumpWidget(MaterialApp(home: StartBatchScreen(
+      batches: Stream.value(const []))));
     await tester.enterText(find.widgetWithText(TextField, 'Weight on purchase receipt (kg)'), '50');
     final actual = find.widgetWithText(TextField, 'Wet weight (kg)');
     await tester.enterText(actual, '48.5');
@@ -34,12 +35,13 @@ void main() {
           durationHours: 1,
           endsAt: Timestamp.fromDate(start.add(const Duration(hours: 1))),
           status: status,
-          boxNumber: '2',
+          boxNumber: 'EX-box2',
         ),
       ]),
     );
     await tester.pumpWidget(notice(FermentationStatus.fermenting));
     expect(find.textContaining('Box 2'), findsOneWidget);
+    expect(find.textContaining('EX-box2'), findsNothing);
     await tester.pumpWidget(notice(FermentationStatus.done));
     expect(find.textContaining('Box 2'), findsNothing);
   });

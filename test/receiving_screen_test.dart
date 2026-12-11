@@ -124,13 +124,17 @@ void main() {
             receiptMovementsProvider(path)
                 .overrideWith((_) => Stream.value([])),
           ],
-          child: MaterialApp(home: ReceivingDetailScreen(line)),
+          child: MaterialApp(
+            home: ReceivingDetailScreen(line, batches: Stream.value(const [])),
+          ),
         ),
       );
       await tester.pumpAndSettle();
       expect(find.textContaining('Purchased 5 kg'), findsOneWidget);
       expect(find.text('Delivered wet weight (kg)'), findsOneWidget);
-      expect(find.text('Fermentation box number'), findsOneWidget);
+      expect(find.text('Choose a fermentation box'), findsOneWidget);
+      expect(find.text('Box 1'), findsOneWidget);
+      expect(find.text('Box 2'), findsOneWidget);
       expect(find.text('6 days'), findsOneWidget);
       expect(find.text('Close short delivery'), findsOneWidget);
       expect(tester.takeException(), isNull);

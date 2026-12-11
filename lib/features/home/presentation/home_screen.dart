@@ -12,6 +12,7 @@ import '../../../core/app_providers.dart';
 import '../../../core/app_services.dart';
 import '../../../core/navigation/entity_navigator.dart';
 import '../../../core/staff_session.dart';
+import '../../../core/security/lock_service.dart' as session;
 import '../../../core/theme/app_colors.dart';
 import '../../../core/time_format.dart';
 import '../../../core/widgets/app_async_state.dart';
@@ -25,6 +26,7 @@ import '../../activity/presentation/activity_screen.dart';
 import '../../alerts/presentation/alerts_screen.dart';
 import '../../forecast/presentation/forecast_screen.dart';
 import '../../inventory/presentation/inventory_screen.dart';
+import '../../inventory/inventory_providers.dart';
 import '../../profile/presentation/profile_screen.dart';
 import '../../requisitions/presentation/requisition_list_screen.dart';
 import '../../requisitions/presentation/purchasing_queue_screen.dart';
@@ -48,6 +50,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   final bool _isForecastPositive = true;
   String? _syncedBatchUid;
   StreamSubscription? _batchSubscription;
+  bool _sessionActive = true;
   Timer? _deadlineTimer;
   List<FermentationBatch> _activeBatches = const [];
   String? _provisionedCatalogUid;
@@ -66,13 +69,23 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     _batchSubscription = ref
         .read(inventoryProvider)
         .watchActiveBatches()
-        .listen((batches) {
-          _activeBatches = batches;
-          _syncDeadlines();
-        });
+        .listen(
+          (batches) {
+            if (!_sessionActive || !mounted) return;
+            ref
+                .read(fermentationNotificationsProvider)
+                .rememberLegacyOwnership(staff.uid, batches);
+            _activeBatches = batches;
+            _syncDeadlines();
+          },
+          onError: (Object error, StackTrace stackTrace) {
+            debugPrint('Inventory due listener failed: $error');
+          },
+        );
   }
 
   void _syncDeadlines() {
+    if (!_sessionActive || !mounted) return;
     _deadlineTimer?.cancel();
     final now = DateTime.now();
     final future =
@@ -88,7 +101,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     if (uid != null) {
       ref
           .read(alertsRepositoryProvider)
-          .syncDueFermentationAlerts(userId: uid, batches: _activeBatches);
+          .syncDueFermentationAlerts(
+            userId: uid,
+            batches: _activeBatches,
+            isActive: () =>
+                _sessionActive &&
+                mounted &&
+                ref.read(authProvider).currentUser?.uid == uid &&
+                ref.read(lockServiceProvider).state ==
+                    session.LockState.unlocked,
+          );
     }
   }
 
@@ -99,6 +121,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
 
   @override
   void dispose() {
+    _sessionActive = false;
     WidgetsBinding.instance.removeObserver(this);
     _deadlineTimer?.cancel();
     _batchSubscription?.cancel();
@@ -200,7 +223,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
             IconButton(
               icon: const Icon(Icons.logout),
               tooltip: 'Sign out',
-              onPressed: () => ref.read(authProvider).signOut(),
+              onPressed: () => ref.read(lockServiceProvider).signOut(),
             ),
           const SizedBox(width: 8),
         ],

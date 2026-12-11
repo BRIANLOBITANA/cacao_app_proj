@@ -12,6 +12,7 @@ function encode(value) {
   if (value === null) return { nullValue: 'NULL_VALUE' };
   if (value?.timestampValue) return value;
   if (Array.isArray(value)) return { arrayValue: { values: value.map(encode) } };
+  if (value && typeof value === 'object') return { mapValue: { fields: Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, encode(entry)])) } };
   if (typeof value === 'string') return { stringValue: value };
   if (typeof value === 'number') return { integerValue: String(value) };
   if (typeof value === 'boolean') return { booleanValue: value };
@@ -111,88 +112,124 @@ test('count, production and drying batches are atomic and reject negative stock'
   });
   assert.equal(rejectedCount.status, 404);
 
-  function production(runId, grams, stickerCount = 2) {
-    const lines = [
-      ['beans', ids.beans, 'Dried beans', 'out', grams, -grams],
-      ['pouches', ids.pouch, 'Pouches', 'out', 2, -2],
-      ['stickers', ids.sticker, 'Stickers', 'out', stickerCount, -stickerCount],
-      ['tablea', ids.tablea, 'Tablea', 'in', 2, 2],
-    ];
+  const sizeCatalog = await commit('owner', [
+    { ...write(`inventoryItems/${ids.tablea}`, { sizeG: 120 }), updateMask: { fieldPaths: ['sizeG'] } },
+    { ...write(`inventoryItems/${ids.pouch}`, { sizeG: 120 }), updateMask: { fieldPaths: ['sizeG'] } },
+    { ...write(`inventoryItems/${ids.sticker}`, { sizeG: 120, productVariant: 'regular_tablea' }),
+      updateMask: { fieldPaths: ['sizeG', 'productVariant'] } },
+  ]);
+  assert.equal(sizeCatalog.status, 200, await sizeCatalog.text());
+  function start(runId, grams, requisitionId) {
+    const movementId = `${runId}_beans`;
     return [write(`productionRuns/${runId}`, {
       userId: localId, createdAt: at, driedBeanItemId: ids.beans, driedBeanWeightG: grams,
-      pouchItemId: ids.pouch, pouchCount: 2, stickerItemId: ids.sticker,
-      stickerCount, tableaItemId: ids.tablea, tableaCount: 2,
-      movementIds: lines.map(([suffix]) => `${runId}_${suffix}`),
-    }), ...lines.flatMap(([suffix, id, itemName, type, quantity, delta]) => [
-      write(`stockMovements/${runId}_${suffix}`, { itemId: id, itemName,
-        userId: localId, type, quantity, reason: `Production run ${runId}`,
-        productionRunId: runId, createdAt: at }),
-      increment(id, `${runId}_${suffix}`, delta),
-    ]), write(`activityLogs/${randomUUID()}`, { userId: localId,
-      action: 'produce', entityType: 'productionRun', entityId: runId,
-      description: 'Produced two pieces.', createdAt: at })];
+      pouchItemId: '', pouchCount: 0, stickerItemId: '', stickerCount: 0,
+      tableaItemId: '', tableaCount: 0, movementIds: [movementId],
+      status: 'in_progress', batchCode: runId, beanVariant: 'dried',
+      outputs: {}, sourceLots: [],
+      ...(requisitionId ? {requisitionId} : {}),
+    }), write(`stockMovements/${movementId}`, { itemId: ids.beans, itemName: 'Dried beans',
+      userId: localId, type: 'out', quantity: grams, reason: `Production run ${runId}`,
+      productionRunId: runId, createdAt: at }),
+    increment(ids.beans, movementId, -grams)];
   }
-  const badRun = await commit(idToken, production(randomUUID(), 10000));
-  assert.equal(badRun.status, 403, await badRun.text());
-  assert.equal((await read(idToken, `inventoryItems/${ids.beans}`)).fields.quantityOnHand.integerValue, '9000');
-  const runId = randomUUID();
-  const made = await commit(idToken, production(runId, 2000));
-  assert.equal(made.status, 200, await made.text());
+  const runId = 'TB-2026-12-10-01';
+  const fakeLink = await commit(idToken, start('TB-2026-12-10-98', 1000, 'missing'));
+  assert.equal(fakeLink.status, 403, await fakeLink.text());
+  const tooMuch = await commit(idToken, start('TB-2026-12-10-99', 10000));
+  assert.equal(tooMuch.status, 403, await tooMuch.text());
+  const started = await commit(idToken, start(runId, 2000));
+  assert.equal(started.status, 200, await started.text());
   assert.equal((await read(idToken, `inventoryItems/${ids.beans}`)).fields.quantityOnHand.integerValue, '7000');
+  function finish(count) {
+    const output = { count, tableaItemId: ids.tablea, pouchItemId: ids.pouch,
+      stickerItemId: ids.sticker };
+    const empty = { count: 0, tableaItemId: '', pouchItemId: '', stickerItemId: '' };
+    const movementIds = [`${runId}_beans`, `${runId}_pouch120`,
+      `${runId}_sticker120`, `${runId}_tablea120`];
+    return [{ update: { name: root + `productionRuns/${runId}`, fields: {
+      status: encode('done'), finishedAt: encode(at),
+      outputs: encode({ '120': output, '75': empty }),
+      pouchCount: encode(count), stickerCount: encode(count),
+      tableaCount: encode(count), movementIds: encode(movementIds),
+    }}, updateMask: { fieldPaths: ['status', 'finishedAt', 'outputs', 'pouchCount',
+      'stickerCount', 'tableaCount', 'movementIds'] } },
+    ...[['pouch120', ids.pouch, 'Pouches', 'out', -count],
+      ['sticker120', ids.sticker, 'Stickers', 'out', -count],
+      ['tablea120', ids.tablea, 'Tablea', 'in', count]].flatMap(
+        ([suffix, id, itemName, type, delta]) => [
+          write(`stockMovements/${runId}_${suffix}`, {itemId: id, itemName,
+            userId: localId, type, quantity: count, reason: `Production run ${runId}`,
+            productionRunId: runId, createdAt: at}),
+          increment(id, `${runId}_${suffix}`, delta),
+        ])];
+  }
+  const mismatch = await commit(idToken, finish(20));
+  assert.equal(mismatch.status, 403, await mismatch.text());
+  const finished = await commit(idToken, finish(2));
+  assert.equal(finished.status, 200, await finished.text());
   assert.equal((await read(idToken, `inventoryItems/${ids.tablea}`)).fields.quantityOnHand.integerValue, '2');
+  assert.equal((await commit(idToken, finish(2))).status, 403);
 
-  const dryId = randomUUID();
-  const started = await commit(idToken, [write(`dryingRuns/${dryId}`, {
+  const smaller = {
+    pouch: `pouch75-${randomUUID()}`,
+    sticker: `sticker75-${randomUUID()}`,
+    tablea: `tablea75-${randomUUID()}`,
+  };
+  const secondSize = await commit('owner', [
+    write(`inventoryItems/${smaller.pouch}`, {name: 'Pouches 75 g', category: 'packaging',
+      variant: 'pouch', unit: 'pcs', sizeG: 75, quantityOnHand: 10, reorderLevel: 1}),
+    write(`inventoryItems/${smaller.sticker}`, {name: 'Stickers 75 g', category: 'packaging',
+      variant: 'sticker', productVariant: 'regular_tablea', unit: 'pcs',
+      sizeG: 75, quantityOnHand: 10, reorderLevel: 1}),
+    write(`inventoryItems/${smaller.tablea}`, {name: 'Tablea 75 g', category: 'tablea',
+      variant: 'regular_tablea', unit: 'pcs', sizeG: 75, quantityOnHand: 0, reorderLevel: 1}),
+  ]);
+  assert.equal(secondSize.status, 200, await secondSize.text());
+  const secondRun = 'TB-2026-12-10-02';
+  const requestId = `request-${randomUUID()}`;
+  assert.equal((await commit('owner', [write(`requisitions/${requestId}`,
+    {status: 'submitted'})])).status, 200);
+  assert.equal((await commit(idToken, start(secondRun, 1000, requestId))).status, 200);
+  const bothOutputs = { '120': {count: 1, tableaItemId: ids.tablea,
+      pouchItemId: ids.pouch, stickerItemId: ids.sticker},
+    '75': {count: 1, tableaItemId: smaller.tablea,
+      pouchItemId: smaller.pouch, stickerItemId: smaller.sticker} };
+  const bothIds = [`${secondRun}_beans`, ...[120, 75].flatMap(size =>
+    [`${secondRun}_pouch${size}`, `${secondRun}_sticker${size}`, `${secondRun}_tablea${size}`])];
+  const bothWrites = [{update: {name: root + `productionRuns/${secondRun}`,
+    fields: {status: encode('done'), finishedAt: encode(at),
+      outputs: encode(bothOutputs), pouchCount: encode(2),
+      stickerCount: encode(2), tableaCount: encode(2), movementIds: encode(bothIds)}},
+    updateMask: {fieldPaths: ['status', 'finishedAt', 'outputs', 'pouchCount',
+      'stickerCount', 'tableaCount', 'movementIds']} }];
+  for (const [size, resources] of [[120, ids], [75, smaller]]) {
+    for (const [suffix, key, label, type, delta] of [
+      ['pouch', 'pouch', size === 120 ? 'Pouches' : 'Pouches 75 g', 'out', -1],
+      ['sticker', 'sticker', size === 120 ? 'Stickers' : 'Stickers 75 g', 'out', -1],
+      ['tablea', 'tablea', size === 120 ? 'Tablea' : 'Tablea 75 g', 'in', 1],
+    ]) {
+      const movementId = `${secondRun}_${suffix}${size}`;
+      bothWrites.push(write(`stockMovements/${movementId}`, {itemId: resources[key],
+        itemName: label, userId: localId, type, quantity: 1,
+        reason: `Production run ${secondRun}`, productionRunId: secondRun, createdAt: at}));
+      bothWrites.push(increment(resources[key], movementId, delta));
+    }
+  }
+  const wrongSticker = await commit('owner', [{...write(`inventoryItems/${smaller.sticker}`,
+    {productVariant: 'fermented_tablea'}), updateMask: {fieldPaths: ['productVariant']}}]);
+  assert.equal(wrongSticker.status, 200, await wrongSticker.text());
+  assert.equal((await commit(idToken, bothWrites)).status, 403);
+  const fixedSticker = await commit('owner', [{...write(`inventoryItems/${smaller.sticker}`,
+    {productVariant: 'regular_tablea'}), updateMask: {fieldPaths: ['productVariant']}}]);
+  assert.equal(fixedSticker.status, 200, await fixedSticker.text());
+  const bothFinished = await commit(idToken, bothWrites);
+  assert.equal(bothFinished.status, 200, await bothFinished.text());
+
+  const directDrying = await commit(idToken, [write(`dryingRuns/${randomUUID()}`, {
     userId: localId, status: 'drying', startedAt: at,
     fermentedItemId: ids.fermented, inputWeightG: 3000, movementIds: [],
   })]);
-  assert.equal(started.status, 200, await started.text());
-  const inputId = `${dryId}_input`, outputId = `${dryId}_output`;
-  const dryPath = root + `dryingRuns/${dryId}`;
-  const completion = [
-    { update: { name: dryPath, fields: {
-      status: encode('done'), completedAt: encode(at), driedItemId: encode(ids.beans),
-      outputWeightG: encode(2000), movementIds: encode([inputId, outputId]),
-    } }, updateMask: { fieldPaths: ['status', 'completedAt', 'driedItemId', 'outputWeightG', 'movementIds'] } },
-    write(`stockMovements/${inputId}`, { itemId: ids.fermented, itemName: 'Fermented beans',
-      userId: localId, type: 'out', quantity: 3000, reason: `Drying run ${dryId}`,
-      dryingRunId: dryId, createdAt: at }),
-    increment(ids.fermented, inputId, -3000),
-    write(`stockMovements/${outputId}`, { itemId: ids.beans, itemName: 'Dried beans',
-      userId: localId, type: 'in', quantity: 2000, reason: `Drying run ${dryId}`,
-      dryingRunId: dryId, createdAt: at }),
-    increment(ids.beans, outputId, 2000),
-    write(`activityLogs/${randomUUID()}`, { userId: localId,
-      action: 'complete', entityType: 'dryingRun', entityId: dryId,
-      description: 'Completed drying.', createdAt: at }),
-  ];
-  const dried = await commit(idToken, completion);
-  assert.equal(dried.status, 200, await dried.text());
-  assert.equal((await read(idToken, `inventoryItems/${ids.fermented}`)).fields.quantityOnHand.integerValue, '2000');
-  const duplicate = await commit(idToken, completion);
-  assert.equal(duplicate.status, 403);
+  assert.equal(directDrying.status, 403, await directDrying.text());
 
-  function catalogFields(id, fields) {
-    return { ...write(`inventoryItems/${id}`, fields), updateMask: { fieldPaths: Object.keys(fields) } };
-  }
-  const sizeCatalog = await commit('owner', [
-    catalogFields(ids.tablea, { sizeG: 75 }),
-    catalogFields(ids.pouch, { sizeG: 120 }),
-    catalogFields(ids.sticker, { sizeG: 75, productVariant: 'regular_tablea' }),
-  ]);
-  assert.equal(sizeCatalog.status, 200, await sizeCatalog.text());
-  const wrongSize = await commit(idToken, production(randomUUID(), 750));
-  assert.equal(wrongSize.status, 403, await wrongSize.text());
-  const switchMaterials = await commit('owner', [
-    catalogFields(ids.pouch, { sizeG: 75 }), catalogFields(ids.sticker, { productVariant: 'fermented_tablea' }),
-  ]);
-  assert.equal(switchMaterials.status, 200, await switchMaterials.text());
-  const wrongProduct = await commit(idToken, production(randomUUID(), 750));
-  assert.equal(wrongProduct.status, 403, await wrongProduct.text());
-  const correctSticker = await commit('owner', [catalogFields(ids.sticker, { productVariant: 'regular_tablea' })]);
-  assert.equal(correctSticker.status, 200, await correctSticker.text());
-  const wrongCount = await commit(idToken, production(randomUUID(), 750, 3));
-  assert.equal(wrongCount.status, 403, await wrongCount.text());
-  const matching = await commit(idToken, production(randomUUID(), 750));
-  assert.equal(matching.status, 200, await matching.text());
 });

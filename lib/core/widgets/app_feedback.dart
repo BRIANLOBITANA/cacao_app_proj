@@ -3,8 +3,11 @@ import 'package:material_ui/material_ui.dart';
 import '../app_spacing.dart';
 
 final appMessenger = GlobalKey<ScaffoldMessengerState>();
+bool appContentUnlocked = true;
+bool authMessageVisible = false;
 
 void appMessage(String message) {
+  if (!appContentUnlocked && !authMessageVisible) return;
   appMessenger.currentState?.showSnackBar(SnackBar(content: Text(message)));
 }
 

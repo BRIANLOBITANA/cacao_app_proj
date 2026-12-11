@@ -243,7 +243,7 @@ class _ProfileViewState extends ConsumerState<ProfileView> {
       'Sign out',
     );
     if (!confirmed || !mounted) return;
-    await ref.read(authProvider).signOut();
+    await ref.read(lockServiceProvider).signOut();
   }
 
   @override

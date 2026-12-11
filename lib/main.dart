@@ -24,6 +24,9 @@ import 'features/forecast/presentation/forecast_screen.dart';
 import 'features/receiving/presentation/receiving_screen.dart';
 import 'features/requisitions/presentation/purchasing_queue_screen.dart';
 import 'features/requisitions/purchasing_planning_providers.dart';
+import 'features/auth/presentation/lock_gate.dart';
+import 'core/security/lock_service.dart';
+import 'core/security/pin_service.dart';
 
 /// Entry point of the Cacao Cooperative Flutter application.
 ///
@@ -33,21 +36,61 @@ import 'features/requisitions/purchasing_planning_providers.dart';
 /// is immutable and does not require mutable internal state.
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await _startApp();
+}
+
+Future<void> _startApp() async {
   AppServices? services;
-  if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
-    await Firebase.initializeApp(
-      options: DefaultFirebaseOptions.currentPlatform,
-    );
-    FirebaseFirestore.instance.settings = const Settings(
-      persistenceEnabled: true,
-      cacheSizeBytes: Settings.CACHE_SIZE_UNLIMITED,
-    );
-    services = AppServices(
-      firestore: FirebaseFirestore.instance,
-      auth: FirebaseAuth.instance,
+  try {
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      await Firebase.initializeApp(
+        options: DefaultFirebaseOptions.currentPlatform,
+      ).timeout(LockService.startupTimeout);
+      FirebaseFirestore.instance.settings = const Settings(
+        persistenceEnabled: true,
+        cacheSizeBytes: Settings.CACHE_SIZE_UNLIMITED,
+      );
+      final storage = PinService().storage;
+      if (await storage
+              .read(key: LockService.cacheResetKey)
+              .timeout(LockService.startupTimeout) ==
+          'true') {
+        await storage
+            .delete(key: PinService.key)
+            .timeout(LockService.startupTimeout);
+        await FirebaseAuth.instance.signOut().timeout(
+          LockService.startupTimeout,
+        );
+        await FirebaseFirestore.instance.clearPersistence().timeout(
+          LockService.startupTimeout,
+        );
+        await storage
+            .delete(key: LockService.cacheResetKey)
+            .timeout(LockService.startupTimeout);
+      }
+      services = AppServices(
+        firestore: FirebaseFirestore.instance,
+        auth: FirebaseAuth.instance,
+      );
+    }
+    runApp(ProviderScope(child: CacaoApp(services: services)));
+  } catch (error) {
+    runApp(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text('Something went wrong. Tap to retry.'),
+                TextButton(onPressed: _startApp, child: const Text('Retry')),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
-  runApp(ProviderScope(child: CacaoApp(services: services)));
 }
 
 /// The root widget of the Cacao Cooperative Prototype application.
@@ -76,21 +119,26 @@ class CacaoApp extends StatelessWidget {
       theme: AppTheme.lightTheme,
 
       // Initial route starts at the animated Splash / Login screen
-      initialRoute: '/',
+      home: LockGate(
+        protectedApp: MaterialApp(
+          title: 'TSAMSI',
+          theme: AppTheme.lightTheme,
+          routes: {
+            '/': (context) => const HomeScreen(),
+            '/home': (context) => const HomeScreen(),
+            '/inventory': (context) => const InventoryScreen(),
+            '/receiving': (context) => const ReceivingScreen(),
+            '/purchasing': (context) => const PurchasingQueueScreen(),
+            '/suppliers': (context) => const SuppliersScreen(),
+            '/forecast': (context) => const ForecastScreen(),
+            '/alerts': (context) => const AlertsScreen(),
+            '/profile': (context) => const ProfileScreen(),
+            '/activity': (context) => const ActivityScreen(),
+          },
+        ),
+      ),
 
       // Named routes allow predictable navigation across screens
-      routes: {
-        '/': (context) => const StaffGate(),
-        '/home': (context) => const StaffGate(),
-        '/inventory': (context) => const InventoryScreen(),
-        '/receiving': (context) => const ReceivingScreen(),
-        '/purchasing': (context) => const PurchasingQueueScreen(),
-        '/suppliers': (context) => const SuppliersScreen(),
-        '/forecast': (context) => const ForecastScreen(),
-        '/alerts': (context) => const AlertsScreen(),
-        '/profile': (context) => const ProfileScreen(),
-        '/activity': (context) => const ActivityScreen(),
-      },
     );
   }
 }
@@ -137,7 +185,8 @@ class StaffGate extends ConsumerWidget {
                         retry: () => ref.invalidate(staffProvider),
                       ),
                       TextButton(
-                        onPressed: () => ref.read(authProvider).signOut(),
+                        onPressed: () =>
+                            ref.read(lockServiceProvider).signOut(),
                         child: const Text('Sign out'),
                       ),
                     ],

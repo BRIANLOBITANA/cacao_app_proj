@@ -24,6 +24,7 @@ import '../models/app_user.dart';
 import '../models/consolidator.dart';
 import '../models/supplier.dart';
 import '../models/supplier_quote.dart';
+import '../models/supplier_notice.dart';
 import 'activity_log_service.dart';
 import 'alerts_repository.dart';
 import 'inventory_repository.dart';
@@ -1083,6 +1084,75 @@ class RequisitionsRepository {
       if (kind == PurchaseEvidenceKind.wetSupplierConfirmation)
         'inspectionId': assignment.wetPickupInspectionId,
     });
+  }
+
+  DocumentReference<Map<String, dynamic>> _supplierNotice(
+    String requisitionId,
+    String assignmentId,
+    SupplierNoticeKind kind,
+  ) =>
+      assignments(requisitionId)
+          .doc(assignmentId)
+          .collection('supplierNotices')
+          .doc(kind.name);
+
+  Future<({String name, SupplierContactMethod method, Timestamp at})?>
+  loadSupplierNotice(
+    String requisitionId,
+    String assignmentId,
+    SupplierNoticeKind kind,
+  ) async {
+    final data = (await _supplierNotice(
+      requisitionId,
+      assignmentId,
+      kind,
+    ).get()).data();
+    if (data == null) return null;
+    return (
+      name: data['notifiedName'] as String,
+      method: SupplierContactMethod.values.byName(data['method'] as String),
+      at: data['recordedAt'] as Timestamp,
+    );
+  }
+
+  Future<void> recordSupplierNotice(
+    String requisitionId,
+    RequisitionAssignment assignment,
+    AppUser actor,
+    SupplierNoticeKind kind,
+    SupplierContactMethod method,
+    String notifiedName,
+  ) async {
+    final name = notifiedName.trim();
+    if (name.isEmpty || name.length > 120) {
+      throw ArgumentError('Enter the name of the supplier contact.');
+    }
+    final batch = _firestore.batch();
+    batch.set(_supplierNotice(requisitionId, assignment.id, kind), {
+      'recordedBy': actor.uid,
+      'recordedAt': FieldValue.serverTimestamp(),
+      'supplierId': assignment.supplierId,
+      'notifiedName': name,
+      'method': method.name,
+    });
+    ActivityLogService(_firestore).addToBatch(
+      batch,
+      id: 'supplier-notice_${requisitionId}_${assignment.id}_${kind.name}',
+      userId: actor.uid,
+      action: 'record_supplier_notice',
+      entityType: 'supplierNotice',
+      entityId: assignment.id,
+      description:
+          'Recorded ${kind.label.toLowerCase()} for ${assignment.supplierName}.',
+      newValues: {
+        'requisitionId': requisitionId,
+        'kind': kind.name,
+        'supplierId': assignment.supplierId,
+        'notifiedName': name,
+        'method': method.name,
+      },
+    );
+    await batch.commit();
   }
 
   Future<void> issueCash(

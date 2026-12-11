@@ -163,6 +163,25 @@ test('wet pickup links the purchase, validates pod math and grade, and writes th
     await check(commit(buyer.token,operation),403);
   }
   await check(fetch(db+'/'+assignment+'/purchaseEvidence/wetSupplierConfirmation'),403);
+  function notification(kind, fields = {}) {
+    const data = {recordedBy:buyer.uid,supplierId:seller.supplierId,notifiedName:'Maya',method:'call',...fields};
+    const entry = write(assignment+'/supplierNotices/'+kind,data);
+    entry.updateTransforms = [{fieldPath:'recordedAt',setToServerValue:'REQUEST_TIME'}];
+    const audit = write('activityLogs/supplier-notice_'+rid+'_before-receipt_'+kind,{
+      userId:buyer.uid,action:'record_supplier_notice',entityType:'supplierNotice',
+      entityId:'before-receipt',description:'Recorded a manual call',createdAt:ts,
+      newValues:{requisitionId:rid,kind,supplierId:data.supplierId,notifiedName:data.notifiedName,method:data.method},
+    });
+    return [entry,audit];
+  }
+  const cashNotice = notification('cashAdvance');
+  await check(commit(buyer.token,cashNotice[0]),403);
+  await check(commit(buyer.token,cashNotice[1]),403);
+  await check(commit(buyer.token,...notification('cashAdvance',{method:'automatic'})),403);
+  await check(commit(buyer.token,...notification('cashAdvance',{notifiedName:' '})),403);
+  await check(commit(buyer.token,...cashNotice));
+  await check(commit(buyer.token,...cashNotice),403);
+  await check(commit(buyer.token,...notification('wetPickupCopy')));
   await check(commit(buyer.token,...save(code+'-wet-duplicate',assignment)),403);
   await check(commit(buyer.token,write(firstPath,{extractedBeanWeightG:9000},true)),403);
   await check(commit('owner', ...['a','b','c'].map(grade => ({

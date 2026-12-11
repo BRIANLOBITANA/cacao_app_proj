@@ -48,6 +48,13 @@ service cloud.firestore {
     function inspectionPath(inspectionId) {
       return /databases/$(database)/documents/inspections/$(inspectionId);
     }
+    function supplierNoticeAudit(log, notice, requisitionId, assignmentId, kind) {
+      return log.userId == notice.recordedBy && log.action == 'record_supplier_notice'
+        && log.entityType == 'supplierNotice' && log.entityId == assignmentId
+        && log.newValues.requisitionId == requisitionId && log.newValues.kind == kind
+        && log.newValues.supplierId == notice.supplierId
+        && log.newValues.notifiedName == notice.notifiedName && log.newValues.method == notice.method;
+    }
     function closedWithoutDryPurchase(assignment) {
       return 'dryItemId' in assignment && assignment.get('dryPaymentInspectionId', null) is string
         && assignment.get('receiptIds', []).size() == 0 && assignment.receiptTotalCentavos == 0;
@@ -798,6 +805,28 @@ service cloud.firestore {
                 && matchesAgreedQuote(getAfter(assignmentPath(assignmentId)).data, request.resource.data)));
         }
 
+        match /supplierNotices/{kind} {
+          function validNotice(data) {
+            let assignment = get(assignmentPath(assignmentId)).data;
+            let logId = 'supplier-notice_' + id + '_' + assignmentId + '_' + kind;
+            let log = /databases/$(database)/documents/activityLogs/$(logId);
+            return data.keys().hasOnly(['recordedBy','recordedAt','supplierId','notifiedName','method'])
+              && isOwner(data.recordedBy) && data.recordedAt == request.time
+              && receivingLabel(data.notifiedName) && data.notifiedName.matches('.*[^\\s].*')
+              && data.method in ['call','text','inPerson']
+              && data.supplierId == assignment.supplierId && data.supplierId != 'walkin'
+              && (kind == 'cashAdvance'
+                ? assignment.status in ['issued','reconciled'] && assignment.amountIssued is int
+                  && get(supplierPath(assignment.supplierId)).data.isRegular == true
+                : kind == 'wetPickupCopy'
+                  && exists(/databases/$(database)/documents/requisitions/$(id)/assignments/$(assignmentId)/purchaseEvidence/wetSupplierConfirmation))
+              && !exists(log)
+              && supplierNoticeAudit(getAfter(log).data, data, id, assignmentId, kind);
+          }
+          allow read: if isStaff();
+          allow create: if isStaff() && validNotice(request.resource.data);
+        }
+
         match /purchaseEvidence/{evidenceId} {
           function validImage(data) {
             return data.dataBase64 is string && data.dataBase64.size() >= 8
@@ -1290,6 +1319,13 @@ service cloud.firestore {
               && wetPickupAuditMatches(data, inspection, data.entityId)
               && inspection.grade == wetPickupGrade(inspection));
       }
+      function validSupplierNoticeLog(data) {
+        let source = data.newValues;
+        let path = /databases/$(database)/documents/requisitions/$(source.requisitionId)/assignments/$(data.entityId)/supplierNotices/$(source.kind);
+        return entry == 'supplier-notice_' + source.requisitionId + '_' + data.entityId + '_' + source.kind
+          && !exists(path)
+          && supplierNoticeAudit(data, getAfter(path).data, source.requisitionId, data.entityId, source.kind);
+      }
       function defectGradeCutoff(key, fallback) {
         let path = /databases/$(database)/documents/settings/$(key);
         let value = exists(path) ? get(path).data.get('value', null) : null;
@@ -1304,6 +1340,8 @@ service cloud.firestore {
       allow create: if isStaff() && validActivityLog(request.resource.data)
         && (request.resource.data.entityType != 'requisition' || validReqLog(request.resource.data))
         && (request.resource.data.entityType != 'requisitionAssignment' || validAssignmentLog(request.resource.data))
+        && (!entry.matches('^supplier-notice_.*') || validSupplierNoticeLog(request.resource.data))
+        && (request.resource.data.entityType != 'supplierNotice' || entry.matches('^supplier-notice_.*'))
         && (!entry.matches('^pickup_.*') || validPickupLog(request.resource.data));
       allow update, delete: if false;
     }

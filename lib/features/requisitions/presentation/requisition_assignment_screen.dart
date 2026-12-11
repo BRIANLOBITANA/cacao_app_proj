@@ -16,12 +16,14 @@ import '../../../models/assignment_receipt.dart';
 import '../../../models/firestore_enums.dart';
 import '../../../models/inventory_item.dart';
 import '../../../models/purchase_evidence.dart';
+import '../../../models/supplier_notice.dart';
 import '../../../models/requisition_assignment.dart';
 import '../requisition_providers.dart';
 import '../requisition_values.dart';
 import 'pickup_inspections_panel.dart';
 import 'purchase_evidence_button.dart';
 import 'supplier_quotes_panel.dart';
+import 'supplier_notice_button.dart';
 import 'wet_pickup_inspections_panel.dart';
 
 class RequisitionAssignmentScreen extends ConsumerStatefulWidget {
@@ -587,6 +589,27 @@ class _AssignmentState extends ConsumerState<RequisitionAssignmentScreen> {
                           requisitionId: widget.id,
                           assignment: a,
                           kind: PurchaseEvidenceKind.supplierAcknowledgment,
+                        ),
+                      if (a.amountIssued != null && supplier?.isRegular == true)
+                        SupplierNoticeButton(
+                          requisitionId: widget.id,
+                          assignment: a,
+                          kind: SupplierNoticeKind.cashAdvance,
+                          phone: supplier?.phone,
+                          message:
+                              '${a.consolidatorName} has a cash advance for purchase ${widget.id} from ${a.supplierName}.',
+                        ),
+                      if (wetPickup?.weights case final weights?)
+                        SupplierNoticeButton(
+                          requisitionId: widget.id,
+                          assignment: a,
+                          kind: SupplierNoticeKind.wetPickupCopy,
+                          phone: supplier?.phone,
+                          message:
+                              'Wet pickup ${widget.id}. Initially good pods ${formatKg(weights.goodPodWeightG)} kg. '
+                              'Initially defective pods ${formatKg(weights.defectivePodWeightG)} kg. '
+                              'Hidden defects ${formatKg(weights.hiddenDefectWeightG)} kg. '
+                              'Extracted beans ${formatKg(weights.extractedBeanWeightG)} kg.',
                         ),
                       if (a.wetPickupInspectionId != null)
                         PurchaseEvidenceButton(

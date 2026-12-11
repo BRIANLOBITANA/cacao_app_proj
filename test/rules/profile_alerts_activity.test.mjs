@@ -187,3 +187,51 @@ test('activityLogs are owner-scoped for read and append-only for create', async 
   await check(commit(alice.token, write(logPath, { description: 'Edited' }, true)), 403);
   await check(commit(alice.token, { delete: root + logPath }), 403);
 });
+
+test('admin manages all staff roles and deactivation takes effect on an existing session', async () => {
+  const headers = { Authorization: 'Bearer ' + bob.token };
+  const profile = 'users/' + bob.uid;
+  const update = (fields, token = admin.token) => commit(token, write(profile, fields, true));
+  const username = 'officer_' + suffix;
+  const reservation = 'usernames/' + username;
+  const email = 'bob-' + suffix + '@example.test';
+  await check(commit(admin.token, write(profile, { username }, true),
+    write(reservation, { uid: bob.uid, email })));
+  await check(update({ role: 'manager' }));
+  await check(commit(bob.token, write('users/' + alice.uid, { isActive: false }, true)), 403);
+  await check(update({ role: 'admin' }));
+  await check(fetch(db + '/users?pageSize=10', {headers}));
+  await check(update({ isActive: false }));
+  await check(fetch(db + '/users?pageSize=10', {headers}), 403);
+  await check(fetch(db + '/inventoryItems?pageSize=1', {headers}), 403);
+  await check(commit(bob.token, write(profile, { isActive: true }, true)), 403);
+  await check(update({ isActive: true }));
+  await check(fetch(db + '/users?pageSize=10', {headers}));
+  await check(update({ role: 'procurement_officer' }));
+  await check(fetch(db + '/users?pageSize=10', {headers}), 403);
+  await check(update({ email: 'changed@example.test' }), 403);
+  await check(commit(admin.token, { delete: root + profile }), 403);
+  await check(commit(admin.token, { delete: root + reservation }), 403);
+  await check(commit(admin.token, write('users/' + alice.uid, { username }, true)), 403);
+  const renamed = 'renamed_' + suffix;
+  await check(commit(admin.token, write(profile, { username: renamed }, true),
+    write('usernames/' + renamed, { uid: bob.uid, email })), 403);
+  await check(commit(admin.token, write(profile, { username: renamed }, true),
+    write('usernames/' + renamed, { uid: bob.uid, email }), { delete: root + reservation }));
+  for (const fields of [{ isActive: false }, { role: 'manager' }]) {
+    await check(commit(admin.token, write('users/' + admin.uid, fields, true)), 403);
+  }
+});
+
+test('creating a staff profile requires an admin and its matching username reservation', async () => {
+  for (const role of ['procurement_officer', 'manager', 'admin']) {
+    const username = 'new_' + role + suffix;
+    const uid = username;
+    const email = username + '@example.test';
+    const profile = write('users/' + uid, {name: role, username, email, role, createdAt: ts, isActive: true});
+    const index = write('usernames/' + username, {uid, email});
+    await check(commit(admin.token, profile), 403);
+    await check(commit(alice.token, profile, index), 403);
+    await check(commit(admin.token, profile, index));
+  }
+});

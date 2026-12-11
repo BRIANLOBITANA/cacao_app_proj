@@ -17,6 +17,12 @@ enum UserRole implements FirestoreEnum {
 
   const UserRole(this.wireValue);
 
+  String get label => switch (this) {
+    admin => 'Administrator',
+    manager => 'Manager',
+    procurementOfficer => 'Procurement Officer',
+  };
+
   bool get canReviewRequisitions => this == admin || this == manager;
 
   @override

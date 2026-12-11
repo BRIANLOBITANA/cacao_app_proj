@@ -170,7 +170,9 @@ class StaffGate extends ConsumerWidget {
                 body: AppAsyncState('Loading staff profile…', loading: true),
               );
             }
-            if (staff.hasValue && staff.value != null && !staff.hasError) {
+            if (staff.hasValue &&
+                staff.value?.isActive == true &&
+                !staff.hasError) {
               ref.watch(purchasingPlanningRefreshProvider);
               return const HomeScreen();
             }

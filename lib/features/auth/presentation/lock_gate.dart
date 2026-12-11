@@ -41,10 +41,10 @@ class _LockGateState extends ConsumerState<LockGate>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     final lock = ref.read(lockServiceProvider);
-    if (state == AppLifecycleState.paused) backgroundAt = DateTime.now();
+    if (state == AppLifecycleState.paused) backgroundAt = lock.clock();
     if (state == AppLifecycleState.resumed) {
       if (backgroundAt != null &&
-          DateTime.now().difference(backgroundAt!) >=
+          lock.clock().difference(backgroundAt!) >=
               const Duration(minutes: 1)) {
         lock.lock();
       }
@@ -86,7 +86,16 @@ class _LockGateState extends ConsumerState<LockGate>
       ),
     );
     if (confirmed == true && mounted) {
-      await ref.read(lockServiceProvider).switchAccount();
+      try {
+        await ref.read(lockServiceProvider).switchAccount();
+      } catch (_) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Reconnect and try switching accounts again.'),
+          ),
+        );
+      }
     }
   }
 
@@ -132,14 +141,11 @@ class _LockGateState extends ConsumerState<LockGate>
       );
     }
     if (lock.state == LockState.needsReauth) {
-      return Column(
-        children: [
-          const Expanded(child: SplashScreen()),
-          TextButton(
-            onPressed: lock.signOut,
-            child: const Text('Use another account'),
-          ),
-        ],
+      final email = lock.auth.currentUser?.email ?? '';
+      return SplashScreen(
+        key: ValueKey(email),
+        verifyEmail: email,
+        onSwitchAccount: () => _accountAction(forgot: false, identity: email),
       );
     }
     if (lock.state == LockState.needsPinSetup) {
@@ -174,7 +180,10 @@ class _LockGateState extends ConsumerState<LockGate>
     if (staff.isLoading && !_profileTimedOut) {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
-    if (!staff.hasValue || staff.value == null) {
+    if (staff.hasError ||
+        !staff.hasValue ||
+        staff.value == null ||
+        staff.value!.uid != lock.auth.currentUser?.uid) {
       return Scaffold(
         body: Center(
           child: Column(
@@ -197,6 +206,28 @@ class _LockGateState extends ConsumerState<LockGate>
         ),
       );
     }
-    return widget.protectedApp;
+    if (!staff.value!.isActive) {
+      appContentUnlocked = false;
+      return Scaffold(
+        body: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(
+                'Your staff account is inactive. Contact an administrator.',
+              ),
+              TextButton(
+                onPressed: lock.signOut,
+                child: const Text('Sign out'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    return KeyedSubtree(
+      key: ValueKey((staff.value!.uid, staff.value!.role)),
+      child: widget.protectedApp,
+    );
   }
 }

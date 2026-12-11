@@ -29,26 +29,32 @@ class UsersRepository {
   Stream<AppUser?> watchUser(String uid) =>
       users.doc(uid).snapshots().map((snapshot) => snapshot.data());
 
-  Stream<List<AppUser>> watchUsers({int limit = 50}) => users
-      .orderBy('name')
-      .limit(limit)
-      .snapshots()
-      .map((snapshot) => snapshot.docs.map((doc) => doc.data()).toList());
+  Stream<List<AppUser>> watchUsers({int? limit}) {
+    final ordered = users.orderBy('name');
+    return (limit == null ? ordered : ordered.limit(limit)).snapshots().map(
+      (snapshot) => snapshot.docs.map((doc) => doc.data()).toList(),
+    );
+  }
 
-  Future<void> createOfficerProfile({
+  Future<void> _checkLegacyUsername(String username, String uid) async {
+    final matches = await users
+        .where('username', isEqualTo: username)
+        .limit(2)
+        .get(const GetOptions(source: Source.server));
+    if (matches.docs.any((doc) => doc.id != uid)) {
+      throw StateError('Username is already in use.');
+    }
+  }
+
+  Future<void> createStaffProfile({
     required String uid,
     required String name,
     required String username,
     required String email,
+    required UserRole role,
   }) async {
     final normalizedUsername = username.trim().toLowerCase();
-    final legacyUsers = await users
-        .where('username', isEqualTo: normalizedUsername)
-        .limit(1)
-        .get();
-    if (legacyUsers.docs.isNotEmpty) {
-      throw StateError('Username is already in use.');
-    }
+    await _checkLegacyUsername(normalizedUsername, uid);
     final profile = users.doc(uid);
     final usernameEntry = usernames.doc(normalizedUsername);
     await _firestore.runTransaction((transaction) async {
@@ -61,7 +67,7 @@ class UsersRepository {
           name: name.trim(),
           username: normalizedUsername,
           email: email.trim().toLowerCase(),
-          role: UserRole.procurementOfficer,
+          role: role,
           createdAt: Timestamp.now(),
         ),
       );
@@ -73,6 +79,68 @@ class UsersRepository {
           uid: uid,
         ),
       );
+    });
+  }
+
+  Future<void> manageUser({
+    required String adminUid,
+    required AppUser original,
+    required String name,
+    required String username,
+    required UserRole role,
+    required bool isActive,
+  }) async {
+    final trimmedName = name.trim();
+    final normalized = username == original.username
+        ? username
+        : username.trim().toLowerCase();
+    if (trimmedName.isEmpty ||
+        trimmedName.length > 120 ||
+        (normalized != original.username &&
+            !RegExp(r'^[a-z0-9_]{3,30}$').hasMatch(normalized))) {
+      throw ArgumentError('Enter a valid name and username.');
+    }
+    final rename = normalized != original.username;
+    if (rename) await _checkLegacyUsername(normalized, original.uid);
+    final target = users.doc(original.uid);
+    await _firestore.runTransaction((tx) async {
+      // Reading both profiles serializes competing changes to admin access.
+      final actor = (await tx.get(users.doc(adminUid))).data();
+      if (actor == null || !actor.isActive || actor.role != UserRole.admin) {
+        throw StateError('Administrator access required.');
+      }
+      final current = (await tx.get(target)).data();
+      if (current == null ||
+          current.name != original.name ||
+          current.username != original.username ||
+          current.role != original.role ||
+          current.isActive != original.isActive) {
+        throw StateError(
+          'This account changed. Reopen it to see the latest details.',
+        );
+      }
+      if (rename) {
+        final next = usernames.doc(normalized);
+        final old = usernames.doc(current.username);
+        final reserved = await tx.get(next);
+        final previous = await tx.get(old);
+        if (reserved.exists) throw StateError('Username is already in use.');
+        if (previous.data()?.uid == original.uid) tx.delete(old);
+        tx.set(
+          next,
+          UsernameEntry(
+            username: normalized,
+            email: current.email,
+            uid: current.uid,
+          ),
+        );
+      }
+      tx.update(target, {
+        'name': trimmedName,
+        'username': normalized,
+        'role': role.wireValue,
+        'isActive': isActive,
+      });
     });
   }
 

@@ -31,8 +31,10 @@ class LockService extends ChangeNotifier {
     _startupTimer = Timer(startupTimeout, () => _set(LockState.unavailable));
     _authSubscription = auth.authStateChanges().listen(
       (user) {
+        if (_submittingPassword || user?.uid != auth.currentUser?.uid) return;
         if (!_receivedAuthEvent || user?.uid != _uid) {
           _receivedAuthEvent = true;
+          _verificationUid = null;
           _uid = user?.uid;
           _checking();
           unawaited(restore());
@@ -60,6 +62,8 @@ class LockService extends ChangeNotifier {
   PinRecord? record;
   int? pendingAuthTime;
   String? _uid;
+  String? _verificationUid;
+  bool _submittingPassword = false;
   bool _receivedAuthEvent = false;
   int _revision = 0;
   Timer? _expiry;
@@ -109,8 +113,12 @@ class LockService extends ChangeNotifier {
   }
 
   void retry() {
-    _checking();
-    unawaited(restore());
+    final user = auth.currentUser;
+    if (user != null && _verificationUid == user.uid) {
+      unawaited(_finishPasswordSignIn(user));
+    } else {
+      unawaited(restore());
+    }
   }
 
   void _scheduleExpiry() {
@@ -241,7 +249,34 @@ class LockService extends ChangeNotifier {
     }
   }
 
-  Future<void> passwordSignedIn(User user) async {
+  Future<void> signIn(String email, String password) async {
+    if (_submittingPassword) return;
+    _submittingPassword = true;
+    ++_revision;
+    try {
+      final credential = await auth.signInWithEmailAndPassword(
+        email: email,
+        password: password,
+      );
+      final user = credential.user;
+      if (user == null || auth.currentUser?.uid != user.uid) {
+        throw StateError('Account changed during sign-in.');
+      }
+      _receivedAuthEvent = true;
+      _uid = user.uid;
+      _verificationUid = user.uid;
+      await _finishPasswordSignIn(user);
+    } finally {
+      _submittingPassword = false;
+      if (auth.currentUser?.uid != _uid) {
+        _verificationUid = null;
+        _uid = auth.currentUser?.uid;
+        await restore();
+      }
+    }
+  }
+
+  Future<void> _finishPasswordSignIn(User user) async {
     final revision = ++_revision;
     _uid = user.uid;
     _checking();
@@ -252,8 +287,12 @@ class LockService extends ChangeNotifier {
       final time = claims['auth_time'];
       if (claims['sub'] != user.uid ||
           (claims['firebase'] as Map?)?['sign_in_provider'] != 'password' ||
-          time is! num) {
-        throw StateError('Password sign-in could not be verified');
+          time is! num ||
+          secondsNow >= time + window.inSeconds ||
+          secondsNow < time - 300) {
+        _verificationUid = null;
+        _set(LockState.needsReauth);
+        return;
       }
       PinRecord? existing;
       try {
@@ -277,17 +316,29 @@ class LockService extends ChangeNotifier {
         await pins.save(checked).timeout(startupTimeout);
         if (revision != _revision || auth.currentUser?.uid != user.uid) return;
         record = checked;
-        _set(LockState.locked);
+        _set(LockState.unlocked);
         _scheduleExpiry();
       } else {
         record = null;
         pendingAuthTime = time.toInt();
         _set(LockState.needsPinSetup);
       }
-    } catch (_) {
+      _verificationUid = null;
+    } on FirebaseAuthException catch (error) {
       if (revision != _revision) return;
-      _set(LockState.needsReauth);
-      rethrow;
+      if ([
+        'user-disabled',
+        'user-not-found',
+        'user-token-expired',
+        'invalid-user-token',
+      ].contains(error.code)) {
+        _verificationUid = null;
+        _set(LockState.needsReauth);
+      } else {
+        _set(LockState.unavailable);
+      }
+    } catch (_) {
+      if (revision == _revision) _set(LockState.unavailable);
     }
   }
 
@@ -371,6 +422,7 @@ class LockService extends ChangeNotifier {
 
   Future<void> signOut() async {
     ++_revision;
+    _verificationUid = null;
     final signedOutUid = auth.currentUser?.uid;
     _checking();
     _expiry?.cancel();

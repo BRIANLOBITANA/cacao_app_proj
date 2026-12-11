@@ -8,6 +8,7 @@ import 'package:cacao_app_prototype/core/security/pin_service.dart';
 import 'package:cacao_app_prototype/core/widgets/app_feedback.dart';
 import 'package:cacao_app_prototype/data/users_repository.dart';
 import 'package:cacao_app_prototype/features/profile/presentation/profile_screen.dart';
+import 'package:cacao_app_prototype/features/profile/presentation/manage_users_screen.dart';
 import 'package:cacao_app_prototype/models/app_user.dart';
 import 'package:cacao_app_prototype/models/firestore_enums.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -17,6 +18,21 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 class _FakeUsersRepository extends Fake implements UsersRepository {
+  bool? active;
+  UserRole? managedRole;
+  @override
+  Future<void> manageUser({
+    required String adminUid,
+    required AppUser original,
+    required String name,
+    required String username,
+    required UserRole role,
+    required bool isActive,
+  }) async {
+    active = isActive;
+    managedRole = role;
+  }
+
   String? savedName;
   String? savedCoOpName;
   String? savedPhone;
@@ -81,7 +97,7 @@ void main() {
     phone: '+63 917 000 0000',
   );
 
-  testWidgets('only administrators see Add user', (tester) async {
+  testWidgets('only administrators see Manage users', (tester) async {
     Future<void> show(AppUser user) async {
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pumpWidget(
@@ -94,7 +110,7 @@ void main() {
     }
 
     await show(sampleUser);
-    expect(find.text('Add user'), findsNothing);
+    expect(find.text('Manage users'), findsNothing);
     await show(
       AppUser(
         uid: 'admin',
@@ -106,11 +122,58 @@ void main() {
       ),
     );
     await tester.scrollUntilVisible(
-      find.text('Add user'),
+      find.text('Manage users'),
       250,
       scrollable: find.byType(Scrollable).first,
     );
-    expect(find.text('Add user'), findsOneWidget);
+    expect(find.text('Manage users'), findsOneWidget);
+  });
+
+  testWidgets('admin can view a staff profile and confirm deactivation', (
+    tester,
+  ) async {
+    final repo = _FakeUsersRepository();
+    final admin = AppUser(
+      uid: 'admin',
+      name: 'Admin',
+      username: 'admin',
+      email: 'admin@example.test',
+      role: UserRole.admin,
+      createdAt: sampleUser.createdAt,
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          staffProvider.overrideWith((_) => Stream.value(admin)),
+          staffDirectoryProvider.overrideWith(
+            (_) => Stream.value([admin, sampleUser]),
+          ),
+          usersRepositoryProvider.overrideWithValue(repo),
+        ],
+        child: const MaterialApp(home: ManageUsersScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Admin'));
+    await tester.pumpAndSettle();
+    expect(find.text('Deactivate account'), findsNothing);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(sampleUser.name));
+    await tester.pumpAndSettle();
+    final emailField = tester
+        .widgetList<TextField>(find.byType(TextField))
+        .singleWhere((field) => field.controller?.text == sampleUser.email);
+    expect(emailField.readOnly, isTrue);
+    await tester.tap(find.text('Deactivate account'));
+    await tester.pumpAndSettle();
+    expect(find.text('Deactivate ${sampleUser.name}?'), findsOneWidget);
+    expect(repo.active, isNull);
+    await tester.tap(find.text('Deactivate'));
+    await tester.pumpAndSettle();
+    expect(repo.active, isFalse);
+    expect(repo.managedRole, sampleUser.role);
+    expect(find.text('Manage users'), findsOneWidget);
   });
 
   testWidgets('ProfileScreen displays user data, validates, and saves edits', (

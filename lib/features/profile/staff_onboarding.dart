@@ -4,14 +4,18 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 
 import '../../data/users_repository.dart';
+import '../../models/firestore_enums.dart';
 
 class StaffOnboarding {
-  const StaffOnboarding(this.auth, this.users);
+  const StaffOnboarding(this.auth, this.users, {this.configureSecondaryAuth});
+
+  final Future<void> Function(FirebaseAuth)? configureSecondaryAuth;
 
   final FirebaseAuth auth;
   final UsersRepository users;
 
-  Future<bool> createOfficer({
+  Future<bool> createStaff({
+    required UserRole role,
     required String name,
     required String username,
     required String email,
@@ -33,6 +37,7 @@ class StaffOnboarding {
     );
     try {
       final secondaryAuth = FirebaseAuth.instanceFor(app: app);
+      await configureSecondaryAuth?.call(secondaryAuth);
       final random = Random.secure();
       final password = List.generate(
         32,
@@ -44,7 +49,8 @@ class StaffOnboarding {
       );
       final createdUser = credential.user!;
       try {
-        await users.createOfficerProfile(
+        await users.createStaffProfile(
+          role: role,
           uid: createdUser.uid,
           name: normalizedName,
           username: normalizedUsername,
@@ -55,7 +61,7 @@ class StaffOnboarding {
         rethrow;
       }
       try {
-        await auth.sendPasswordResetEmail(email: normalizedEmail);
+        await resendSetupEmail(normalizedEmail);
         return true;
       } catch (_) {
         return false;

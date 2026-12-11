@@ -24,7 +24,8 @@ service cloud.firestore {
       allow read: if isStaff();
     }
     function role() {
-      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+      let profile = get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+      return profile.get('isActive', true) == true ? profile.role : null;
     }
 
     function isStaff() {
@@ -455,7 +456,8 @@ service cloud.firestore {
 
     function validSelfProfileUpdate(next, prev) {
       return next.keys().hasAll(['name', 'username', 'email', 'role', 'createdAt'])
-        && next.keys().hasOnly(['name', 'username', 'email', 'role', 'createdAt', 'phone', 'coOpName', 'avatarBase64', 'notificationPreferences'])
+        && next.keys().hasOnly(['name', 'username', 'email', 'role', 'createdAt', 'phone', 'coOpName', 'avatarBase64', 'notificationPreferences', 'isActive'])
+        && !next.diff(prev).affectedKeys().hasAny(['isActive'])
         && next.username == prev.username
         && next.email == prev.email
         && next.role == prev.role
@@ -468,10 +470,31 @@ service cloud.firestore {
     }
 
     match /users/{uid} {
-      allow get: if isStaff() && (isOwner(uid) || isAdmin());
+      function validIdentity(data) {
+        return data.name is string && data.name.size() > 0 && data.name.size() <= 120
+          && data.username is string
+          && data.role in ['admin', 'manager', 'procurement_officer']
+          && data.get('isActive', true) is bool;
+      }
+      function usernameReserved(data) {
+        let lookup = getAfter(/databases/$(database)/documents/usernames/$(data.username)).data;
+        return data.username.matches('^[a-z0-9_]{3,30}$') && lookup.uid == uid && lookup.email == data.email;
+      }
+      function releasedPreviousUsername() {
+        let old = /databases/$(database)/documents/usernames/$(resource.data.username);
+        return !exists(old) || get(old).data.uid != uid || !existsAfter(old);
+      }
+      allow get: if isOwner(uid) || isAdmin();
       allow list: if isAdmin();
-      allow create, delete: if isAdmin();
-      allow update: if isAdmin() || (isStaff() && isOwner(uid) && validSelfProfileUpdate(request.resource.data, resource.data));
+      allow create: if isAdmin() && validIdentity(request.resource.data)
+        && request.resource.data.createdAt is timestamp && request.resource.data.email is string
+        && usernameReserved(request.resource.data);
+      allow update: if (isStaff() && isOwner(uid) && validSelfProfileUpdate(request.resource.data, resource.data))
+        || (isAdmin() && validIdentity(request.resource.data)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','username','role','isActive'])
+          && (!isOwner(uid) || (request.resource.data.role == 'admin' && request.resource.data.get('isActive', true)))
+          && (request.resource.data.username == resource.data.username
+            || (usernameReserved(request.resource.data) && releasedPreviousUsername())));
     }
 
     function validDirectoryEntry(data) {
@@ -508,8 +531,13 @@ service cloud.firestore {
     }
 
     match /usernames/{username} {
-      allow get: if true;
-      allow write: if isAdmin();
+      allow get: if isStaff();
+      allow create: if isAdmin()
+        && request.resource.data.keys().hasOnly(['uid', 'email'])
+        && getAfter(/databases/$(database)/documents/users/$(request.resource.data.uid)).data.username == username
+        && getAfter(/databases/$(database)/documents/users/$(request.resource.data.uid)).data.email == request.resource.data.email;
+      allow delete: if isAdmin()
+        && getAfter(/databases/$(database)/documents/users/$(resource.data.uid)).data.username != username;
     }
 
     function canReviewRequisitions() {

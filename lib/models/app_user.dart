@@ -74,6 +74,7 @@ class AppUser {
     required this.email,
     required this.role,
     required this.createdAt,
+    this.isActive = true,
     this.phone,
     this.coOpName,
     this.avatarBase64,
@@ -86,6 +87,7 @@ class AppUser {
   final String email;
   final UserRole role;
   final Timestamp createdAt;
+  final bool isActive;
   final String? phone;
   final String? coOpName;
   String get displayCoOpName =>
@@ -108,6 +110,7 @@ class AppUser {
     email: email,
     role: role,
     createdAt: createdAt,
+    isActive: isActive,
     phone: clearPhone ? null : (phone ?? this.phone),
     coOpName: coOpName ?? this.coOpName,
     avatarBase64: clearAvatar ? null : (avatarBase64 ?? this.avatarBase64),
@@ -127,6 +130,7 @@ class AppUser {
       email: data['email'] as String,
       role: UserRole.values.byWireValue(data['role'] as String),
       createdAt: data['createdAt'] as Timestamp,
+      isActive: data['isActive'] as bool? ?? true,
       phone: data['phone'] as String?,
       coOpName: data['coOpName'] as String?,
       avatarBase64: data['avatarBase64'] as String?,
@@ -141,6 +145,7 @@ class AppUser {
     'username': username,
     'email': email,
     'role': role.wireValue,
+    'isActive': isActive,
     'createdAt': createdAt,
     if (phone != null) 'phone': phone,
     if (coOpName != null) 'coOpName': coOpName,

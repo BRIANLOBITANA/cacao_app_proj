@@ -22,7 +22,10 @@ import '../../../core/widgets/app_feedback.dart';
 ///    timeline progression, and cleanup via dispose(), which is more reliable for multi-stage
 ///    onboarding animations than multiple disconnected ImplicitlyAnimated widgets.
 class SplashScreen extends ConsumerStatefulWidget {
-  const SplashScreen({super.key});
+  const SplashScreen({super.key, this.verifyEmail, this.onSwitchAccount});
+
+  final String? verifyEmail;
+  final VoidCallback? onSwitchAccount;
 
   @override
   ConsumerState<SplashScreen> createState() => _SplashScreenState();
@@ -44,6 +47,7 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
   @override
   void initState() {
     super.initState();
+    _emailController.text = widget.verifyEmail ?? '';
 
     // The total animation duration covers the 800ms seed movement
     // and the 600ms login form fade-in.
@@ -88,7 +92,11 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
         );
 
     // Wait about 1 second on the large centered seed before animating
-    _startAnimationWithDelay();
+    if (widget.verifyEmail == null) {
+      _startAnimationWithDelay();
+    } else {
+      _controller.value = 1;
+    }
   }
 
   Future<void> _startAnimationWithDelay() async {
@@ -107,6 +115,7 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
   }
 
   Future<void> _signIn() async {
+    if (_busy) return;
     if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) {
       appMessage('This platform is not configured for sign-in.');
       return;
@@ -118,15 +127,9 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
     }
     setState(() => _busy = true);
     try {
-      final credential = await ref
-          .read(authProvider)
-          .signInWithEmailAndPassword(
-            email: _emailController.text.trim(),
-            password: _passwordController.text,
-          );
-      if (credential.user != null) {
-        await ref.read(lockServiceProvider).passwordSignedIn(credential.user!);
-      }
+      await ref
+          .read(lockServiceProvider)
+          .signIn(_emailController.text.trim(), _passwordController.text);
     } catch (_) {
       appMessage('Sign-in failed. Check your credentials and connection.');
     } finally {
@@ -190,7 +193,9 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            'Cacao Management Portal',
+                            widget.verifyEmail == null
+                                ? 'Cacao Management Portal'
+                                : 'Verify your account',
                             style: TextStyle(
                               fontSize: 13,
                               fontWeight: FontWeight.w500,
@@ -225,6 +230,7 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
                             const SizedBox(height: 6),
                             TextField(
                               controller: _emailController,
+                              readOnly: widget.verifyEmail != null,
                               keyboardType: TextInputType.emailAddress,
                               decoration: const InputDecoration(
                                 prefixIcon: Icon(
@@ -304,10 +310,14 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
                             // Log In Button
                             ElevatedButton(
                               onPressed: _busy ? null : _signIn,
-                              child: const Row(
+                              child: Row(
                                 mainAxisAlignment: MainAxisAlignment.center,
                                 children: [
-                                  Text('Log in'),
+                                  Text(
+                                    widget.verifyEmail == null
+                                        ? 'Log in'
+                                        : 'Verify account',
+                                  ),
                                   SizedBox(width: 8),
                                   Icon(Icons.arrow_forward_rounded, size: 18),
                                 ],
@@ -316,6 +326,13 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
 
                             const SizedBox(height: 16),
 
+                            if (widget.onSwitchAccount != null)
+                              TextButton(
+                                onPressed: _busy
+                                    ? null
+                                    : widget.onSwitchAccount,
+                                child: const Text('Switch account'),
+                              ),
                             // Cooperative Badge Footer
                             Center(
                               child: Row(

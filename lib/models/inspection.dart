@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import 'firestore_enums.dart';
+import 'pickup_inspection.dart';
 
 class Inspection {
   const Inspection({
@@ -9,6 +10,7 @@ class Inspection {
     required this.supplierName,
     this.receiptPath,
     this.defectRateBps,
+    this.pickup,
     required this.inspectedBy,
     required this.totalWeightG,
     required this.defectiveWeightG,
@@ -21,6 +23,7 @@ class Inspection {
   final String supplierName;
   final String? receiptPath;
   final int? defectRateBps;
+  final PickupInspection? pickup;
   final String inspectedBy;
   final int totalWeightG;
   final int defectiveWeightG;
@@ -38,6 +41,9 @@ class Inspection {
       supplierName: data['supplierName'] as String,
       receiptPath: data['receiptPath'] as String?,
       defectRateBps: data['defectRateBps'] as int?,
+      pickup: data['stage'] == 'pickup' && data['beanType'] == 'dry'
+          ? PickupInspection.fromMap(data)
+          : null,
       inspectedBy: data['inspectedBy'] as String,
       totalWeightG: data['totalWeightG'] as int,
       defectiveWeightG: data['defectiveWeightG'] as int,
@@ -56,5 +62,6 @@ class Inspection {
     'defectiveWeightG': defectiveWeightG,
     'grade': grade.wireValue,
     'inspectedAt': inspectedAt,
+    ...?pickup?.toFirestore(),
   };
 }

@@ -14,12 +14,14 @@ import 'package:cacao_app_prototype/main.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:cacao_app_prototype/data/requisitions_repository.dart';
 import 'package:cacao_app_prototype/data/inventory_repository.dart';
+import 'package:cacao_app_prototype/data/quality_repository.dart';
 import 'package:cacao_app_prototype/data/users_repository.dart';
 import 'package:cacao_app_prototype/features/requisitions/requisition_number.dart';
 import 'package:cacao_app_prototype/features/requisitions/scan_capture_service.dart';
 import 'package:cacao_app_prototype/models/firestore_enums.dart';
 import 'package:cacao_app_prototype/models/requisition_item.dart';
 import 'package:cacao_app_prototype/models/assignment_receipt.dart';
+import 'package:cacao_app_prototype/models/pickup_inspection.dart';
 import 'package:cacao_app_prototype/models/consolidator.dart';
 import 'package:cacao_app_prototype/models/supplier.dart';
 import 'package:cacao_app_prototype/models/supplier_quote.dart';
@@ -479,8 +481,8 @@ void main() {
         pricingUnit: 'kg',
         kind: 'dryBeans',
       );
-      const drySeller = Supplier(
-        id: 'android-dry-seller',
+      final drySeller = Supplier(
+        id: 'android-dry-seller-$stamp',
         name: 'Santiago Cacao Farm',
         isRegular: false,
         isApproved: true,
@@ -573,9 +575,66 @@ void main() {
         amountIssued: 180000,
         issuedByName: 'Paper cashier',
       );
+      final pickupAssignment = (await repo.getAssignment(
+        quoteNumber,
+        dryAssignment.id,
+      ))!;
+      final pickup = PickupInspectionResult(
+        totalWeightG: 18000,
+        rejectedWeightG: 1000,
+        moldWeightG: 500,
+        insectWeightG: 300,
+        foreignMatterWeightG: 200,
+        moistureIssue: true,
+        replacementRequired: true,
+        supplierSignatureName: 'Pickup seller',
+        signatureJpeg: compressed,
+      );
+      await repo.recordPickupInspection(
+        quoteNumber,
+        pickupAssignment,
+        actor,
+        pickup,
+      );
+      await expectLater(
+        repo.recordPickupInspection(
+          quoteNumber,
+          pickupAssignment,
+          actor,
+          pickup,
+        ),
+        throwsStateError,
+      );
+      final inspectionAssignment = (await repo.getAssignment(
+        quoteNumber,
+        dryAssignment.id,
+      ))!;
+      final originalPickup =
+          (await repo
+                  .watchPickupInspections(quoteNumber, dryAssignment.id)
+                  .firstWhere((entries) => entries.isNotEmpty))
+              .single;
+      expect(inspectionAssignment.latestPickupInspectionId, originalPickup.id);
+      expect(originalPickup.pickup?.quoteId, requestedQuote.id);
+      expect(originalPickup.pickup?.result.moldWeightG, 500);
+      expect(originalPickup.pickup?.result.insectWeightG, 300);
+      expect(originalPickup.pickup?.result.foreignMatterWeightG, 200);
+      expect(originalPickup.pickup?.result.moistureIssue, isTrue);
+      expect(originalPickup.pickup?.result.acceptedWeightG, 17000);
+      expect(
+        originalPickup.pickup?.result.outcome,
+        PickupOutcome.partiallyAccepted,
+      );
+      expect(originalPickup.defectRateBps, 555);
+      expect(
+        await repo.loadPickupAcknowledgment(originalPickup.id),
+        compressed,
+      );
+      expect(originalPickup.receiptPath, isNull);
+
       await repo.addReceipts(
         quoteNumber,
-        (await repo.getAssignment(quoteNumber, dryAssignment.id))!,
+        inspectionAssignment,
         actor: actor,
         receiptNo: 'OR-27',
         lines: [
@@ -590,6 +649,33 @@ void main() {
           ),
         ],
       );
+
+      await repo.recordPickupInspection(
+        quoteNumber,
+        (await repo.getAssignment(quoteNumber, dryAssignment.id))!,
+        actor,
+        const PickupInspectionResult(totalWeightG: 1000, rejectedWeightG: 0),
+      );
+      final history = await repo
+          .watchPickupInspections(quoteNumber, dryAssignment.id)
+          .firstWhere((entries) => entries.length == 2);
+      expect(history, hasLength(2));
+      expect(history.first.pickup?.reinspectionOf, originalPickup.id);
+      expect(history.first.pickup?.previousInspectionId, originalPickup.id);
+      expect(history.first.pickup?.receiptId, requestedQuote.id);
+      expect(history.first.pickup?.result.outcome, PickupOutcome.accepted);
+      final samples = await QualityRepository(db).recentSamples(drySeller.id);
+      expect(samples, hasLength(2));
+      final sellerData =
+          (await db.collection('suppliers').doc(drySeller.id).get()).data()!;
+      expect(sellerData['defectRateBps'], 526);
+      expect(sellerData['lastQualityWriteId'], history.first.id);
+      final pickupLog = await db
+          .collection('activityLogs')
+          .doc('pickup_${originalPickup.id}')
+          .get();
+      expect(pickupLog.data()?['newValues']['quoteId'], requestedQuote.id);
+
       final dryReceipt = await repo.getReceipt(
         quoteNumber,
         dryAssignment.id,

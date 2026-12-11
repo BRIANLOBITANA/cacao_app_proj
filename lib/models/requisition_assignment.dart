@@ -31,6 +31,7 @@ class RequisitionAssignment {
     this.agreedQuoteId,
     this.agreedPricePerKg,
     this.agreedQuantityG,
+    this.latestPickupInspectionId,
   });
 
   final String id;
@@ -60,8 +61,13 @@ class RequisitionAssignment {
   final String? agreedQuoteId;
   final int? agreedPricePerKg;
   final int? agreedQuantityG;
+  final String? latestPickupInspectionId;
 
   bool get isDryPurchase => dryItemId != null;
+  bool get canRecordPickupInspection =>
+      isDryPurchase &&
+      agreedQuoteId != null &&
+      status != AssignmentStatus.reconciled;
 
   factory RequisitionAssignment.fromFirestore(
     DocumentSnapshot<Map<String, dynamic>> snapshot, [
@@ -97,6 +103,7 @@ class RequisitionAssignment {
       agreedQuoteId: data['agreedQuoteId'] as String?,
       agreedPricePerKg: data['agreedPricePerKg'] as int?,
       agreedQuantityG: data['agreedQuantityG'] as int?,
+      latestPickupInspectionId: data['latestPickupInspectionId'] as String?,
     );
   }
 
@@ -130,5 +137,7 @@ class RequisitionAssignment {
     if (agreedQuoteId != null) 'agreedQuoteId': agreedQuoteId,
     if (agreedPricePerKg != null) 'agreedPricePerKg': agreedPricePerKg,
     if (agreedQuantityG != null) 'agreedQuantityG': agreedQuantityG,
+    if (latestPickupInspectionId != null)
+      'latestPickupInspectionId': latestPickupInspectionId,
   };
 }

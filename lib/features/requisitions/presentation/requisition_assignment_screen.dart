@@ -18,6 +18,7 @@ import '../../../models/inventory_item.dart';
 import '../../../models/requisition_assignment.dart';
 import '../requisition_providers.dart';
 import '../requisition_values.dart';
+import 'pickup_inspections_panel.dart';
 import 'supplier_quotes_panel.dart';
 
 class RequisitionAssignmentScreen extends ConsumerStatefulWidget {
@@ -391,6 +392,11 @@ class _AssignmentState extends ConsumerState<RequisitionAssignmentScreen> {
                             .where((line) => line.id == a.dryLineId)
                             .firstOrNull
                             ?.quantityRequested,
+                      ),
+                    if (a.isDryPurchase && a.agreedQuoteId != null)
+                      PickupInspectionsPanel(
+                        requisitionId: widget.id,
+                        assignment: a,
                       ),
                     Text(switch (a.status) {
                       AssignmentStatus.assigned =>

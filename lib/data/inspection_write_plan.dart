@@ -5,6 +5,7 @@ import '../core/weights.dart';
 import '../models/activity_log.dart';
 import '../models/firestore_enums.dart';
 import '../models/inspection.dart';
+import '../models/pickup_inspection.dart';
 import '../models/supplier.dart';
 
 class InspectionValidationException implements Exception {
@@ -37,6 +38,14 @@ class InspectionWritePlan {
   final int defectSampleCount;
   final Timestamp lastInspectionAt;
   final ActivityLog activityLog;
+
+  Map<String, dynamic> get supplierSummary => {
+    'currentGrade': supplierGrade.wireValue,
+    'defectRateBps': supplierDefectRateBps,
+    'defectSampleCount': defectSampleCount,
+    'lastInspectionAt': lastInspectionAt,
+    'lastQualityWriteId': inspection.id,
+  };
 }
 
 InspectionWritePlan planInspection({
@@ -50,6 +59,7 @@ InspectionWritePlan planInspection({
   required DateTime now,
   required List<InspectionSample> existingRecent,
   String? receiptPath,
+  PickupInspection? pickup,
   GradeCutoffs cutoffs = GradeCutoffs.standard,
 }) {
   final error = validateInspectionWeights(
@@ -83,6 +93,7 @@ InspectionWritePlan planInspection({
     supplierId: supplier.id,
     supplierName: supplier.name,
     receiptPath: receiptPath,
+    pickup: pickup,
     inspectedBy: inspectedBy,
     totalWeightG: totalWeightG,
     defectiveWeightG: defectiveWeightG,
@@ -103,9 +114,15 @@ InspectionWritePlan planInspection({
       'totalWeightG': totalWeightG,
       'defectiveWeightG': defectiveWeightG,
       'grade': deliveryGrade.wireValue,
+      if (pickup != null) ...{
+        'requisitionId': pickup.requisitionId,
+        'assignmentId': pickup.assignmentId,
+        'quoteId': pickup.quoteId,
+        'outcome': pickup.result.outcome.name,
+      },
     },
     description:
-        'Inspected ${supplier.name}: $percent defective, '
+        '${pickup == null ? 'Inspected' : 'Recorded dried-bean pickup QA for'} ${supplier.name}: $percent defective, '
         'grade ${deliveryGrade.wireValue}',
     createdAt: Timestamp.fromDate(now),
   );

@@ -535,3 +535,126 @@ test('dry quotes require approved sellers, paired signed selection, and receipt 
   await check(fetch(db+'/'+quote,{headers:{Authorization:'Bearer '+buyer.token}}));
   await check(fetch(db+'/'+quote),403);
 });
+
+test('pickup QA requires an agreed dry quote, consistent weights and a linked replacement history', async () => {
+  const rid = id + '-pickup';
+  const path = 'requisitions/' + rid;
+  const assignment = path + '/assignments/dry';
+  const wetAssignment = path + '/assignments/wet';
+  const legacyInspection = 'inspections/' + rid;
+  const qa = 'inspections/';
+  const seller = {supplierId:'pickup-seller-'+code,supplierName:'Pickup seller'};
+  const supplierPath = 'suppliers/'+seller.supplierId;
+  const firstId = code+'-initial';
+  const replacementId = code+'-replacement';
+  const finalId = code+'-final';
+  const lateId = code+'-late';
+  const receiptPath = assignment+'/receipts/selected';
+  const terms = {agreedQuoteId:'selected',agreedQuantityG:20000,agreedPricePerKg:10000};
+  const assigned = {...seller,consolidatorId:'buyer',consolidatorName:'Buyer',status:'issued',
+    assignedAt:ts,receiptIds:[]};
+  const quote = {...seller,status:'agreed',quantityG:20000,pricePerKg:10000,
+    recordedBy:buyer.uid,createdAt:ts,agreedAt:ts,notes:'',agreementReference:'Signed'};
+  await check(commit('owner',
+    write(path,{...header(),requisitionNo:rid,status:'approved',assignmentIds:['dry','wet']}),
+    write(supplierPath,{name:seller.supplierName,isRegular:false,isApproved:true}),
+    write(assignment,{...assigned,dryLineId:'line',dryItemId:'beans'}),
+    write(assignment+'/quotes/selected',{...quote,status:'requested'}),
+    write(wetAssignment,{...assigned,...terms}),
+    write(wetAssignment+'/quotes/selected',quote),
+    write(legacyInspection,{...seller,totalWeightG:1000,defectiveWeightG:0,
+      grade:'A',inspectedBy:buyer.uid,inspectedAt:ts}),
+    write(wetAssignment+'/receipts/legacy',{receiptNo:'OR-1',itemId:'beans',
+      itemName:'Beans',quantity:1000,unitPrice:10000,pricingUnit:'kg'}),
+  ));
+  const result = {
+    ...seller,quoteId:'selected',inspectedBy:buyer.uid,
+    requisitionId:rid,consolidatorName:'Buyer',stage:'pickup',beanType:'dry',
+    totalWeightG:21000,acceptedWeightG:20000,rejectedWeightG:1000,defectiveWeightG:1000,
+    defectRateBps:476,grade:'A',outcome:'partiallyAccepted',
+    moldWeightG:500,insectWeightG:300,moistureIssue:true,foreignMatterWeightG:200,
+    replacementRequired:true,notes:'Replace affected beans',
+  };
+  const append = (inspectionId, changes = {}, purchase = assignment) => {
+    const data = {...result,assignmentId:purchase.split('/').at(-1),...changes};
+    const inspection = write(qa+inspectionId,data);
+    inspection.updateTransforms = [{fieldPath:'inspectedAt',setToServerValue:'REQUEST_TIME'}];
+    if (data.previousInspectionId) {
+      inspection.updateTransforms.push({fieldPath:'replacedAt',setToServerValue:'REQUEST_TIME'});
+    }
+    const summary = write(supplierPath,{lastQualityWriteId:inspectionId,currentGrade:'A',
+      defectRateBps:454,defectSampleCount:2},true);
+    summary.updateTransforms = [{fieldPath:'lastInspectionAt',setToServerValue:'REQUEST_TIME'}];
+    const log = write('activityLogs/pickup_'+inspectionId,{userId:buyer.uid,action:'create',
+      entityType:'Inspection',entityId:inspectionId,description:'Pickup inspection',createdAt:ts,
+      newValues: Object.fromEntries(['requisitionId','assignmentId','quoteId','supplierId',
+        'outcome','totalWeightG','defectiveWeightG','grade'].map(key => [key,data[key]]))});
+    return [inspection,write(purchase,{latestPickupInspectionId:inspectionId},true),summary,log];
+  };
+  await check(commit(buyer.token,...append(firstId)),403);
+  await check(commit('owner',write(assignment,terms,true)));
+  await check(commit(buyer.token,...append(firstId)),403);
+  await check(commit('owner',write(assignment+'/quotes/selected',quote)));
+  await check(commit(buyer.token,...append(firstId,{},wetAssignment)),403);
+  for (const changes of [
+    {quoteId:'other'}, {supplierId:'wrong-seller'}, {inspectedBy:admin.uid},
+    {acceptedWeightG:20001}, {rejectedWeightG:-1}, {outcome:'accepted'}, {defectRateBps:477},
+    {moldWeightG:-1}, {insectWeightG:301}, {moistureIssue:'false'}, {extra:true},
+    {reinspectionOf:'some-other-pickup'}, {receiptId:'selected',receiptPath},
+    {rejectedWeightG:0,defectiveWeightG:0,defectRateBps:0,acceptedWeightG:21000,
+      moldWeightG:0,insectWeightG:0,foreignMatterWeightG:0,outcome:'accepted'},
+  ]) {
+    await check(commit(buyer.token,...append(firstId,changes)),403);
+  }
+  const initial = append(firstId,{supplierSignatureName:'Seller',signatureScanId:'signature'});
+  const evidencePath = qa+firstId+'/evidence/signature';
+  const evidence = write(evidencePath,{mimeType:'image/jpeg',dataBase64:'/9j/2Q=='});
+  await check(commit(buyer.token,...initial),403);
+  await check(commit(buyer.token,evidence),403);
+  for (const missing of initial.keys()) {
+    await check(commit(buyer.token,...initial.filter((_,index) => index !== missing),evidence),403);
+  }
+  await check(commit(buyer.token,...initial,write(evidencePath,{mimeType:'image/jpeg',dataBase64:'QUJDRA=='})),403);
+  await check(commit(buyer.token,...initial,evidence));
+  await check(commit(buyer.token,...initial,evidence),403);
+  await check(commit(buyer.token,write(qa+firstId,{moldWeightG:0},true)),403);
+
+  // The unchanged quote-based receipt flow can still record a receipt after QA.
+  await check(commit(buyer.token,
+    write(assignment,{receiptIds:['selected'],receiptTotalCentavos:200000},true),
+    write(receiptPath,{receiptNo:'OR-PICKUP',itemId:'beans',itemName:'Beans',
+      quantity:20000,unitPrice:10000,pricingUnit:'kg',quoteId:'selected'}),
+    assignmentLog(rid,'dry',buyer,'record_receipts','receipts_1',
+      {receiptNo:'OR-PICKUP',lineCount:1,receiptTotalCentavos:200000}),
+  ));
+
+  const replacement = {
+    reinspectionOf:firstId,previousInspectionId:firstId,receiptId:'selected',receiptPath,
+    totalWeightG:1000,acceptedWeightG:0,rejectedWeightG:1000,defectiveWeightG:1000,
+    defectRateBps:10000,grade:'D',outcome:'rejected',
+  };
+  await check(commit(buyer.token,...append(replacementId,{...replacement,reinspectionOf:'elsewhere'})),403);
+  await check(commit(buyer.token,...append(replacementId,{...replacement,previousInspectionId:'elsewhere'})),403);
+  await check(commit(buyer.token,...append(replacementId,{...replacement,receiptPath:'elsewhere'})),403);
+  await check(commit(buyer.token,...append(replacementId,{...replacement,totalWeightG:1001,
+    rejectedWeightG:1001,defectiveWeightG:1001})),403);
+  await check(commit(buyer.token,
+    ...append(replacementId,{...replacement,supplierSignatureName:'Seller',signatureScanId:'signature'}),
+    write(qa+replacementId+'/evidence/signature',{mimeType:'image/jpeg',dataBase64:'/9j/2Q=='}),
+  ));
+  const accepted = {...replacement,previousInspectionId:replacementId,acceptedWeightG:1000,
+    rejectedWeightG:0,defectiveWeightG:0,defectRateBps:0,grade:'A',outcome:'accepted',
+    replacementRequired:false,moldWeightG:0,insectWeightG:0,foreignMatterWeightG:0,moistureIssue:false};
+  await check(commit(buyer.token,...append(finalId,{...accepted,previousInspectionId:firstId})),403);
+  await check(commit(buyer.token,...append(finalId,accepted)));
+  await check(commit(buyer.token,...append(lateId,{...accepted,previousInspectionId:finalId})),403);
+
+  const headers = {Authorization:'Bearer '+buyer.token};
+  for (const doc of [qa+firstId,qa+replacementId,qa+finalId,evidencePath,legacyInspection,
+    wetAssignment,wetAssignment+'/receipts/legacy', 'activityLogs/pickup_'+firstId]) {
+    await check(fetch(db+'/'+doc,{headers}));
+  }
+  const supplier = await (await fetch(db+'/'+supplierPath,{headers})).json();
+  assert.equal(supplier.fields.lastQualityWriteId.stringValue,finalId);
+  await check(fetch(db+'/'+qa+firstId),403);
+});

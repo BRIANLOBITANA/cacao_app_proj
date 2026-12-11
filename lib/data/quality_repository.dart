@@ -72,8 +72,13 @@ class QualityRepository {
       .map((snapshot) => snapshot.docs.map((doc) => doc.data()).toList());
 
   /// Newest inspections with their pending-sync flag.
-  Stream<List<InspectionEntry>> watchRecentInspectionEntries({int limit = 10}) =>
-      inspections
+  Stream<List<InspectionEntry>> watchRecentInspectionEntries({
+    int limit = 10,
+    String? supplierId,
+  }) =>
+      (supplierId == null
+              ? inspections
+              : inspections.where('supplierId', isEqualTo: supplierId))
           .orderBy('inspectedAt', descending: true)
           .limit(limit)
           .snapshots(includeMetadataChanges: true)
@@ -123,27 +128,33 @@ class QualityRepository {
   Future<List<InspectionSample>> recentSamples(
     String supplierId, {
     int limit = recentInspectionCount,
+    bool serverOnly = false,
   }) async {
     final query = inspections
         .where('supplierId', isEqualTo: supplierId)
         .orderBy('inspectedAt', descending: true)
         .limit(limit);
     QuerySnapshot<Inspection> snapshot;
-    try {
-      snapshot = await query.get().timeout(serverWait);
-    } on TimeoutException {
-      snapshot = await query.get(const GetOptions(source: Source.cache));
-    } on FirebaseException catch (error) {
-      if (error.code != 'unavailable') rethrow;
-      snapshot = await query.get(const GetOptions(source: Source.cache));
+    if (serverOnly) {
+      snapshot = await query.get(const GetOptions(source: Source.server));
+    } else {
+      try {
+        snapshot = await query.get().timeout(serverWait);
+      } on TimeoutException {
+        snapshot = await query.get(const GetOptions(source: Source.cache));
+      } on FirebaseException catch (error) {
+        if (error.code != 'unavailable') rethrow;
+        snapshot = await query.get(const GetOptions(source: Source.cache));
+      }
     }
     return [
       for (final doc in snapshot.docs)
-        InspectionSample(
-          inspectedAt: doc.data().inspectedAt.toDate(),
-          totalWeightG: doc.data().totalWeightG,
-          defectiveWeightG: doc.data().defectiveWeightG,
-        ),
+        if (!serverOnly || !doc.metadata.hasPendingWrites)
+          InspectionSample(
+            inspectedAt: doc.data().inspectedAt.toDate(),
+            totalWeightG: doc.data().totalWeightG,
+            defectiveWeightG: doc.data().defectiveWeightG,
+          ),
     ];
   }
 
@@ -183,13 +194,10 @@ class QualityRepository {
 
     final batch = _firestore.batch()
       ..set(inspectionRef, plan.inspection)
-      ..update(_firestore.collection('suppliers').doc(supplier.id), {
-        'currentGrade': plan.supplierGrade.wireValue,
-        'defectRateBps': plan.supplierDefectRateBps,
-        'defectSampleCount': plan.defectSampleCount,
-        'lastInspectionAt': plan.lastInspectionAt,
-        'lastQualityWriteId': inspectionRef.id,
-      })
+      ..update(
+        _firestore.collection('suppliers').doc(supplier.id),
+        plan.supplierSummary,
+      )
       ..set(logRef, plan.activityLog);
 
     if (plan.inspection.grade == SupplierGrade.c ||

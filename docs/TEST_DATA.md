@@ -110,9 +110,9 @@ Preconditions for this set. Approved seller Shop A and dried assignment exist. A
 
 | Case | Set | Input or action | Expected result |
 | --- | --- | --- | --- |
-| F05-V01 | Valid | 20 kg quoted and accepted | Pending clarification. Accepted weight alone is paid; seller defect history updated |
-| F05-V02 | Valid | 20 kg offered, 1 kg rejected | Pending clarification. Accepted weight alone is paid; seller defect history updated |
-| F05-V03 | Valid | replacement passes reinspection | Pending clarification. Accepted weight alone is paid; seller defect history updated |
+| F05-V01 | Valid | 20 kg quoted and accepted at pickup | Record 20 kg accepted and zero rejected with an accepted outcome. The seller’s inspection history and pooled defect rate update. |
+| F05-V02 | Valid | 20 kg offered, 1 kg rejected | Record 19 kg accepted and 1 kg rejected with a partially accepted outcome. Mold, insect, and foreign matter weights may sum to at most 1 kg. Moisture is recorded separately. |
+| F05-V03 | Valid | Replacement passes re-inspection | Record the replacement as accepted and link it to the original pickup. Both inspections remain visible in purchase and seller history. |
 | F05-V04 | Valid | seller B chosen after quote declined | Pending clarification. Accepted weight alone is paid; seller defect history updated |
 | F05-V05 | Valid | receipt for 19 kg accepted | Pending clarification. Accepted weight alone is paid; seller defect history updated |
 | F05-I01 | Invalid | unapproved seller | Pending clarification. Seller is not approved; no operational write |
@@ -120,11 +120,11 @@ Preconditions for this set. Approved seller Shop A and dried assignment exist. A
 | F05-I03 | Invalid | negative quoted price | Pending clarification. Quote must be nonnegative; no operational write |
 | F05-I04 | Invalid | rejected beans paid for | Pending clarification. Payment exceeds accepted quantity; no operational write |
 | F05-I05 | Invalid | replacement without reinspection | Pending clarification. Reinspect replacement first; no operational write |
-| F05-E01 | Edge | zero defects | Pending clarification. Accept entire inspected lot |
-| F05-E02 | Edge | all beans rejected | Pending clarification. Pay ₱0 when all beans fail QA |
-| F05-E03 | Edge | 0.001 kg rejected | Pending clarification. Log a 0.001 kg rejected share if precision supports it |
-| F05-E04 | Edge | quote changed before agreement | Pending clarification. Use the final agreed quote only |
-| F05-E05 | Edge | repeat pickup inspection | Pending clarification. Keep two inspection records with their own timestamps |
+| F05-E01 | Edge | Zero rejected weight | Record the entire inspected lot as accepted. A replacement request requires rejected weight. |
+| F05-E02 | Edge | All beans rejected | Record zero accepted weight with a rejected outcome. |
+| F05-E03 | Edge | 0.001 kg rejected | Record exactly 1 g as rejected and subtract it from accepted weight. |
+| F05-E04 | Edge | Quote changed before agreement | Require the agreed quote on the same purchase assignment. |
+| F05-E05 | Edge | Repeat inspection of a requested replacement | Keep an append-only history. Each re-inspection references the original pickup and the preceding request. |
 
 ## F06 Wet receiving
 

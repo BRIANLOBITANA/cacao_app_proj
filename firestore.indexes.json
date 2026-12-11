@@ -67,6 +67,14 @@
       ]
     },
     {
+      "collectionGroup": "inspections",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "assignmentId", "order": "ASCENDING" },
+        { "fieldPath": "inspectedAt", "order": "DESCENDING" }
+      ]
+    },
+    {
       "collectionGroup": "alerts",
       "queryScope": "COLLECTION",
       "fields": [
@@ -112,6 +120,11 @@
   "fieldOverrides": [
     {
       "collectionGroup": "scans",
+      "fieldPath": "dataBase64",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "evidence",
       "fieldPath": "dataBase64",
       "indexes": []
     }

@@ -10,6 +10,7 @@ import '../../../data/quality_repository.dart';
 import '../../../data/suppliers_repository.dart';
 import '../../../models/firestore_enums.dart';
 import '../../../models/supplier.dart';
+import '../../requisitions/presentation/requisition_assignment_screen.dart';
 import 'new_inspection_screen.dart';
 import 'supplier_contacts.dart';
 
@@ -99,10 +100,32 @@ class _SuppliersScreenState extends State<SuppliersScreen> {
               for (final supplier in suppliers) ...[
                 _SupplierCard(
                   supplier: supplier,
-                  onTap: () => _openInspection(
-                    services,
-                    supplierId: supplier.id,
-                  ),
+                  onTap: () =>
+                      _openInspection(services, supplierId: supplier.id),
+                  onHistory: services == null
+                      ? null
+                      : () => Navigator.push(
+                          context,
+                          MaterialPageRoute<void>(
+                            builder: (_) => Scaffold(
+                              appBar: AppBar(
+                                title: Text('${supplier.name} inspections'),
+                              ),
+                              body: ListView(
+                                padding: const EdgeInsets.all(AppSpacing.lg),
+                                children: [
+                                  _RecentInspections(
+                                    stream: services.quality
+                                        .watchRecentInspectionEntries(
+                                          supplierId: supplier.id,
+                                          limit: 50,
+                                        ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
                 ),
                 const SizedBox(height: 10),
               ],
@@ -126,10 +149,15 @@ class _SuppliersScreenState extends State<SuppliersScreen> {
 }
 
 class _SupplierCard extends StatelessWidget {
-  const _SupplierCard({required this.supplier, required this.onTap});
+  const _SupplierCard({
+    required this.supplier,
+    required this.onTap,
+    this.onHistory,
+  });
 
   final Supplier supplier;
   final VoidCallback onTap;
+  final VoidCallback? onHistory;
 
   @override
   Widget build(BuildContext context) {
@@ -149,9 +177,7 @@ class _SupplierCard extends StatelessWidget {
           padding: const EdgeInsets.all(AppSpacing.lg),
           child: Row(
             children: [
-              const CircleAvatar(
-                child: Icon(Icons.agriculture_outlined),
-              ),
+              const CircleAvatar(child: Icon(Icons.agriculture_outlined)),
               const SizedBox(width: AppSpacing.md),
               Expanded(
                 child: Column(
@@ -183,9 +209,17 @@ class _SupplierCard extends StatelessWidget {
               ),
               const SizedBox(width: AppSpacing.sm),
               StatusBadge(
-                label: grade == null ? 'Not yet graded' : 'Grade ${grade.wireValue}',
+                label: grade == null
+                    ? 'Not yet graded'
+                    : 'Grade ${grade.wireValue}',
                 type: gradeType,
               ),
+              if (onHistory != null)
+                IconButton(
+                  tooltip: 'Inspection history',
+                  onPressed: onHistory,
+                  icon: const Icon(Icons.history),
+                ),
             ],
           ),
         ),
@@ -218,12 +252,27 @@ class _RecentInspections extends StatelessWidget {
               child: ListTile(
                 title: Text(entry.inspection.supplierName),
                 subtitle: Text(
+                  '${entry.inspection.pickup == null ? '' : 'Dried-bean pickup · '}'
                   '${_formatDate(entry.inspection.inspectedAt.toDate())} Â· '
                   '${formatKg(entry.inspection.defectiveWeightG)} of '
                   '${formatKg(entry.inspection.totalWeightG)} kg defective '
                   '(${formatDefectPercent(entry.inspection.defectiveWeightG, entry.inspection.totalWeightG)})'
                   '${entry.pendingSync ? ' Â· Pending sync' : ''}',
                 ),
+                onTap: entry.inspection.pickup == null
+                    ? null
+                    : () {
+                        final pickup = entry.inspection.pickup!;
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute<void>(
+                            builder: (_) => RequisitionAssignmentScreen(
+                              pickup.requisitionId,
+                              pickup.assignmentId,
+                            ),
+                          ),
+                        );
+                      },
                 trailing: StatusBadge(
                   label: 'Grade ${entry.inspection.grade.wireValue}',
                   type: entry.inspection.grade == SupplierGrade.a

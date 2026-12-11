@@ -12,7 +12,9 @@ import '../models/requisition_item.dart';
 import '../models/requisition_review.dart';
 import '../models/scan.dart';
 import '../models/purchase_receiving.dart';
+import '../models/pickup_inspection.dart';
 import '../models/fermentation_batch.dart';
+import '../models/inspection.dart';
 
 import '../models/firestore_enums.dart';
 import '../models/app_user.dart';
@@ -22,6 +24,8 @@ import '../models/supplier_quote.dart';
 import 'activity_log_service.dart';
 import 'alerts_repository.dart';
 import 'inventory_repository.dart';
+import 'inspection_write_plan.dart';
+import 'quality_repository.dart';
 
 typedef RequisitionEntry = ({Requisition requisition, bool pending});
 typedef ReceivingQueueEntry = ({
@@ -738,6 +742,169 @@ class RequisitionsRepository {
       'agreedPricePerKg': pricePerKg,
     });
     await batch.commit();
+  }
+
+  Stream<List<Inspection>> watchPickupInspections(
+    String requisitionId,
+    String assignmentId,
+  ) => QualityRepository(_firestore).inspections
+      .where('assignmentId', isEqualTo: assignmentId)
+      .orderBy('inspectedAt', descending: true)
+      .snapshots()
+      .map(
+        (snapshot) => [
+          for (final doc in snapshot.docs)
+            if (doc.data().pickup?.requisitionId == requisitionId) doc.data(),
+        ],
+      );
+
+  Future<Uint8List?> loadPickupAcknowledgment(String inspectionId) async {
+    final snapshot = await _pickupAcknowledgment(inspectionId).get();
+    final data = snapshot.data()?['dataBase64'] as String?;
+    return data == null ? null : base64Decode(data);
+  }
+
+  DocumentReference<Map<String, dynamic>> _pickupAcknowledgment(
+    String inspectionId,
+  ) => _firestore
+      .collection('inspections')
+      .doc(inspectionId)
+      .collection('evidence')
+      .doc(PickupInspection.signatureEvidenceId);
+
+  Future<void> recordPickupInspection(
+    String requisitionId,
+    RequisitionAssignment assignment,
+    AppUser actor,
+    PickupInspectionResult result,
+  ) async {
+    final assignmentRef = assignments(requisitionId).doc(assignment.id);
+    final quality = QualityRepository(_firestore);
+    final inspectionRef = quality.inspections.doc();
+    final logRef = ActivityLogService(_firestore).collection
+        .doc('pickup_${inspectionRef.id}');
+    final cutoffs = await quality.loadGradeCutoffs();
+
+    await _firestore.runTransaction((transaction) async {
+      final current = (await transaction.get(assignmentRef)).data();
+      final quoteId = current?.agreedQuoteId;
+      if (current == null ||
+          !current.canRecordPickupInspection ||
+          quoteId == null ||
+          quoteId != assignment.agreedQuoteId ||
+          current.latestPickupInspectionId !=
+              assignment.latestPickupInspectionId) {
+        throw StateError(
+          'The purchase changed. Reload before recording pickup QA.',
+        );
+      }
+      final quote = (await transaction.get(
+        _quotes(requisitionId, current.id).doc(quoteId),
+      )).data();
+      if (quote == null ||
+          quote.status != QuoteStatus.agreed ||
+          quote.supplierId != current.supplierId ||
+          quote.supplierName != current.supplierName ||
+          quote.quantityG != current.agreedQuantityG ||
+          quote.pricePerKg != current.agreedPricePerKg) {
+        throw StateError(
+          'Pickup QA requires the agreed quote for this purchase.',
+        );
+      }
+
+      final previousId = current.latestPickupInspectionId;
+      Inspection? previous;
+      if (previousId != null) {
+        previous = (await transaction.get(quality.inspections.doc(previousId)))
+            .data();
+        final pickup = previous?.pickup;
+        if (previous == null ||
+            pickup == null ||
+            pickup.requisitionId != requisitionId ||
+            pickup.assignmentId != current.id ||
+            pickup.quoteId != quoteId ||
+            previous.supplierId != current.supplierId ||
+            !pickup.result.replacementRequired) {
+          throw StateError('There is no replacement awaiting re-inspection.');
+        }
+      }
+
+      final error = result.validate(
+        maxWeightG:
+            previous?.pickup?.result.rejectedWeightG ??
+            PickupInspectionResult.maxInspectedWeightG,
+      );
+      if (error != null) throw ArgumentError(error);
+
+      final receiptRef = receipts(requisitionId, current.id).doc(quoteId);
+      final hasReceipt = current.receiptIds?.contains(quoteId) == true;
+      if (hasReceipt) {
+        final receipt = (await transaction.get(receiptRef)).data();
+        if (receipt?.quoteId != quoteId ||
+            receipt?.itemId != current.dryItemId) {
+          throw StateError(
+            'The purchase receipt does not match the agreed quote.',
+          );
+        }
+      }
+
+      final supplierRef = _firestore
+          .collection('suppliers')
+          .doc(quote.supplierId);
+      final supplierSnapshot = await transaction.get(supplierRef);
+      if (!supplierSnapshot.exists) {
+        throw StateError('The seller record is unavailable.');
+      }
+      final supplier = Supplier.fromFirestore(supplierSnapshot);
+      // A concurrent inspection also changes this supplier document. Firestore
+      // retries the transaction and reloads the sample set in that case.
+      final recent = await quality.recentSamples(supplier.id, serverOnly: true);
+      final now = DateTime.now();
+      final previousDate = previous?.inspectedAt.toDate();
+      final inspectedAt = previousDate != null && !now.isAfter(previousDate)
+          ? previousDate.add(const Duration(microseconds: 1))
+          : now;
+      final signature = result.signatureJpeg;
+      final plan = planInspection(
+        inspectionId: inspectionRef.id,
+        activityLogId: logRef.id,
+        supplier: supplier,
+        inspectedBy: actor.uid,
+        totalWeightG: result.totalWeightG,
+        defectiveWeightG: result.rejectedWeightG,
+        inspectedAt: inspectedAt,
+        now: now,
+        existingRecent: recent,
+        receiptPath: hasReceipt ? receiptRef.path : null,
+        pickup: PickupInspection(
+          requisitionId: requisitionId,
+          assignmentId: current.id,
+          quoteId: quoteId,
+          consolidatorName: current.consolidatorName,
+          result: result,
+          receiptId: hasReceipt ? receiptRef.id : null,
+          reinspectionOf: previous?.pickup?.reinspectionOf ?? previous?.id,
+          previousInspectionId: previous?.id,
+          replacedAt: previous == null ? null : Timestamp.fromDate(inspectedAt),
+          signatureScanId: signature == null
+              ? null
+              : PickupInspection.signatureEvidenceId,
+        ),
+        cutoffs: cutoffs,
+      );
+
+      transaction
+        ..set(inspectionRef, plan.inspection)
+        ..update(assignmentRef, {'latestPickupInspectionId': inspectionRef.id})
+        ..update(supplierRef, plan.supplierSummary)
+        ..set(logRef, plan.activityLog);
+      if (signature != null) {
+        transaction.set(_pickupAcknowledgment(inspectionRef.id), {
+          'mimeType': 'image/jpeg',
+          'dataBase64': base64Encode(signature),
+        });
+      }
+    });
   }
 
   Future<void> issueCash(

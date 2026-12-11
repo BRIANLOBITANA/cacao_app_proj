@@ -2,7 +2,7 @@
 
 TSAMSI is an Android Flutter app for staff at a cacao cooperative or tablea producer. It tracks purchases from requisition through cash reconciliation and physical delivery. Staff can follow wet beans through fermentation and drying, record finished tablea and packaging use, inspect suppliers, and estimate future harvests from recorded history.
 
-[Run the app](#run-the-app) · [Staff workflows](#staff-workflows) · [Architecture](#architecture) · [Firestore model reference](#firestore-model-reference) · [Tests](#tests)
+[Run the app](#run-the-app) · [Staff workflows](#staff-workflows) · [Architecture](#architecture) · [Firestore model reference](#firestore-model-reference) · [Tests](#tests) · [Dry run kit](docs/dry-run/README.md)
 
 ## Run the app
 
@@ -15,7 +15,7 @@ flutter devices
 flutter run -d ANDROID_DEVICE_ID
 ```
 
-Android initializes Firebase project `cacao-app-9e4c8` for package `com.example.cacao_app_prototype`, using the `(default)` Firestore database in `asia-southeast1`. The checkout also contains iOS, macOS, Windows and web runners. Android is the configured Firebase target. [Firebase setup for collaborators](FIREBASE_SETUP.md) · [Project configuration](firebase.json) · [Startup](lib/main.dart)
+Android initializes Firebase project `cacao-app-9e4c8` for package `com.example.cacao_app_prototype`, using the `(default)` Firestore database in `asia-southeast1`. The checkout also contains iOS, macOS, Windows and web runners. Android is the configured Firebase target. [Firebase setup for collaborators](docs/getting-started/firebase-setup.md) · [Project configuration](firebase.json) · [Startup](lib/main.dart)
 
 Sign in with the email and password of a Firebase Authentication account that has a matching `users/{uid}` staff profile. The gate restores an existing session and offers retry or sign-out if the profile cannot load. An existing administrator can invite a procurement officer from **Profile → Add user**. The app creates the Auth account in a secondary Firebase app, writes the profile and username lookup, and sends a password setup email. The first administrator needs an existing account and an admin profile. [Staff gate](lib/main.dart) · [Onboarding implementation](lib/features/profile/staff_onboarding.dart)
 
@@ -57,10 +57,10 @@ The inventory landing screen has **Summary**, **In progress**, **Alerts** and **
 | Manual movement | Staff record a positive quantity, direction and reason. A dispatch is limited by stock on hand. Undoing an eligible movement writes a linked movement in the opposite direction and preserves the original entry. Low stock includes equality with the reorder level. |
 | Fermentation | Wet beans stay in a timed batch with a display code and box. Staff see due batches in the app, and Android can schedule a local reminder. Completion records final weight, credits the selected fermented bean item and links the stock movement to its batch. |
 | Sun drying | Starting a drying run consumes fermented stock. Completing it credits dried beans, records output weight and makes weight loss traceable. Output cannot exceed input. |
-| Tablea production | One posting consumes dried beans, pouches and stickers and credits finished pieces. For sized products, 75 g or 120 g packaging must match the tablea, with one pouch and one matching regular or fermented sticker per piece. The matcher also supports legacy unsized sets. Production is recorded as a completed run. |
+| Tablea production | Starting a run consumes allocated beans. Finishing it consumes matching pouches and stickers and credits finished pieces. For sized products, 75 g or 120 g packaging must match the tablea, with one pouch and one matching regular or fermented sticker per piece. The matcher also supports legacy unsized sets. Runs have in-progress and completed states. |
 | Monthly count | The checklist compares counts against the current catalog. Staff enter physical quantities and explain variances. A difference creates a linked adjustment movement. The checklist shows completion once each current item has a count for the month. |
 
-Balances are tracked per catalog item. The movement history provides traceability, while lot-level FIFO allocation and individual rack balances remain outside the implemented inventory model. [Inventory writes](lib/data/inventory_repository.dart) · [Product matching](lib/features/inventory/product_match.dart) · [Counts, production and drying screens](lib/features/inventory/presentation/inventory_workflows_screen.dart)
+Balances are tracked per catalog item. The movement history provides traceability, with FIFO source-lot allocation for production and storage batch locations for dried beans. [Inventory writes](lib/data/inventory_repository.dart) · [Product matching](lib/features/inventory/product_match.dart) · [Counts, production and drying screens](lib/features/inventory/presentation/inventory_workflows_screen.dart)
 
 ### Suppliers, inspections and harvest outlook
 
@@ -68,7 +68,7 @@ Balances are tracked per catalog item. The movement history provides traceabilit
 
 **Harvest Outlook.** Staff enter a combined monthly harvest total in kilograms. For each of the next three calendar months, the calculator sums observations by historical month, then averages totals for that calendar month across prior years. It excludes the current, incomplete month. A recorded zero contributes to the average, missing history yields no estimate, and one matching year is flagged as low confidence. Staff can save eligible months. An administrator can override a saved prediction and set purchasing demand and season. Recalculation preserves manual predictions. During a staff session, a lean forecast below planned demand raises a stockpile alert in Purchasing reminders. [Calculator](lib/features/forecast/domain/harvest_forecast_calculator.dart) · [Outlook screen](lib/features/forecast/presentation/forecast_screen.dart) · [Forecast repository](lib/data/forecasting_repository.dart)
 
-**Standalone prototypes.** The process-entry and telemetry screens demonstrate local form feedback and sample sensor readings. Neither screen is registered in app navigation. Operational fermentation, drying and production use the inventory workflows above. [Prototype notes](docs/process-and-telemetry-prototypes.md)
+**Standalone prototypes.** The process-entry and telemetry screens demonstrate local form feedback and sample sensor readings. Neither screen is registered in app navigation. Operational fermentation, drying and production use the inventory workflows above. [Prototype notes](docs/archive/process-and-telemetry-prototypes.md)
 
 ## Architecture
 
@@ -218,7 +218,7 @@ flutter test
 | [Auth and Firestore rule suites](test/rules/) | Requisition transitions, inventory writes, staff profile changes, alerts and activity access. | Run with the Firebase CLI, Node.js and Auth/Firestore emulators. Use a fresh emulator session per suite to isolate fixtures. See the example below. |
 | [Forecast rules](test/firestore/forecast_rules.test.cjs) | Forecast creation, recalculation and role restrictions on overrides. | Uses project `demo-cacao-forecast`. The suite requires `firebase` and `@firebase/rules-unit-testing` on Node's module path. |
 | [Example-data test](test/replace_demo_with_examples.test.mjs) | Replacement and preservation of example records in the Firestore emulator. | Run with `node --test test/replace_demo_with_examples.test.mjs` inside a fresh Firestore emulator session for `demo-cacao-req`. |
-| [Android integration tests](integration_test/) | Offline numbering, requisition and dry purchasing flows, wet purchasing, receiving, and fermentation completion. | Run `flutter test integration_test -d ANDROID_DEVICE_ID` with Auth and Firestore emulators for `demo-cacao-req`. See the [Infinix PowerShell setup](docs/TEST_DATA.md#final-infinix-verification) for a physical device. |
+| [Android integration tests](integration_test/) | Offline numbering, requisition and dry purchasing flows, wet purchasing, receiving, and fermentation completion. | Run `flutter test integration_test -d ANDROID_DEVICE_ID` with Auth and Firestore emulators for `demo-cacao-req`. See the [Infinix PowerShell setup](docs/archive/test-data.md#final-infinix-verification) for a physical device. |
 
 For example, this runs the requisition rules suite against isolated emulator data. Auth uses port 9099 and Firestore uses 8080. The Android requisition integration test reaches the host at `10.0.2.2` by default and accepts an `EMULATOR_HOST` Dart define. [Emulator configuration](firebase.json)
 
@@ -228,7 +228,7 @@ firebase emulators:exec --only auth,firestore --project demo-cacao-req "node --t
 
 ## Project guides and example data
 
-- **Firebase access and configuration.** Project access, Android configuration, staff sign-in prerequisites and rules deployment are documented in the [collaborator setup guide](FIREBASE_SETUP.md).
-- **Feature history and scenarios.** The feature audit records the implementation and the latest local verification. Its test-data companion lists scenarios, expected results, and pending manual checks. [Feature audit](docs/FEATURE_AUDIT.md) · [Test scenarios](docs/TEST_DATA.md)
-- **Workflow notes.** The project includes guides for [stock movements](docs/manual-stock-movements.md), [scanning and reports](docs/inventory-scan-and-reports.md), [drying](docs/drying-runs.md), [supplier quality](docs/supplier-contacts-and-quality.md), [harvest forecasting](docs/harvest-history-and-forecast.md), [staff profiles](docs/staff-access-and-profile.md), [alerts](docs/alerts-inbox-and-preferences.md) and [activity history](docs/activity-history.md).
+- **Firebase access and configuration.** Project access, Android configuration, staff sign-in prerequisites and rules deployment are documented in the [collaborator setup guide](docs/getting-started/firebase-setup.md).
+- **Feature history and scenarios.** The feature audit records the implementation and the latest local verification. Its test-data companion lists scenarios, expected results, and pending manual checks. [Feature audit](docs/archive/feature-audit.md) · [Test scenarios](docs/archive/test-data.md)
+- **Workflow notes.** The project includes guides for [stock movements](docs/features/manual-stock-movements.md), [scanning and reports](docs/features/inventory-scan-and-reports.md), [drying](docs/features/drying-runs.md), [supplier quality](docs/features/supplier-contacts-and-quality.md), [harvest forecasting](docs/features/harvest-history-and-forecast.md), [staff profiles](docs/features/staff-access-and-profile.md), [alerts](docs/features/alerts-inbox-and-preferences.md) and [activity history](docs/features/activity-history.md).
 - **Example-data maintenance.** One tool previews replacement of demo records and requires the preview digest to apply it. A separate reset tool replaces business records while preserving staff accounts and profiles. The Android cleanup script clears local Firestore cache, numbering and review drafts. These are maintenance operations on existing data, independent of app setup and testing. [Demo replacement](tool/replace_demo_with_examples.mjs) · [Business-data reset](tool/reset_with_examples.mjs) · [Android local cleanup](scripts/clear_example_local_data.ps1)

@@ -1,6 +1,6 @@
 # Cacao flowcharts pre-push app checklist
 
-Use test records on the Infinix. Check each box once you see the expected result. This checklist covers the app screens for F01–F08. [Detailed acceptance cases](TEST_DATA.md#f01-requisition-triggers-and-filing)
+Use test records on the Infinix. Check each box once you see the expected result. This checklist covers the app screens for F01–F08. [Detailed acceptance cases](test-data.md#f01-requisition-triggers-and-filing)
 
 Sign in as a **procurement officer** to file requests, a **manager** or **admin** to review them, and an **admin** to approve dried-bean sellers and set purchasing demand. Signed-in staff can open **Purchasing**, **Receiving**, and **Supplier Quality**. Suppliers, consolidators, and cashiers are selected by name inside the workflow.
 
@@ -68,4 +68,4 @@ Sign in as a **procurement officer** to file requests, a **manager** or **admin*
 - [ ] Move the linked drying record to the Fermented Beans Rack with its after-drying weight. Verify History shows both stages and stock increases exactly once by the after-drying weight. A duplicate finish and direct fermentation-to-stock attempt must be rejected.
 - [ ] Open an older fermentation batch in **History**, then open an older purchase from **Home → Requisitions → request → Purchasing**. Verify the records retain their historical totals and weights. A receipt already posted to stock should stay out of the receiving queue.
 
-Use the new screens to identify the installed build. For hands-on write tests, use a test-configured build with the updated Firestore rules. [Infinix emulator setup](TEST_DATA.md#final-infinix-verification)
+Use the new screens to identify the installed build. For hands-on write tests, use a test-configured build with the updated Firestore rules. [Infinix emulator setup](test-data.md#final-infinix-verification)

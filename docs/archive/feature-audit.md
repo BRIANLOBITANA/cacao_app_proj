@@ -1,6 +1,6 @@
 # Proposed system feature audit
 
-This checklist covers the text and all eight diagrams in `Proposed_System.docx`. Status describes the code before this audit. “Partial” includes a workflow whose app record does not establish every step in the proposal. The last column records the result of this work. Feature IDs link to `TEST_DATA.md`.
+This checklist covers the text and all eight diagrams in `Proposed_System.docx`. Status describes the code before this audit. “Partial” includes a workflow whose app record does not establish every step in the proposal. The last column records the result of this work. Feature IDs link to `test-data.md`.
 
 | ID | Feature or process and expected behavior | Initial status | Code evidence | Result |
 | --- | --- | --- | --- | --- |
@@ -56,7 +56,7 @@ All three automated integration tests passed on the Infinix. The run covered off
 - For purchasing reminders (F01), admins set positive demand and purchasing season on a saved forecast in Harvest Outlook. Staff sessions check for a lean-season shortfall and the current week's Monday 9 a.m. Manila reminder at startup and every 15 minutes. Staff can refresh from Purchasing reminders. A procurement officer explicitly starts and saves each draft.
 - Standalone and pickup inspections (F04/F05) update the supplier's five-inspection pooled rate, grade, sample count, and last inspection time. Pickup history opens the related assignment. Payment uses an inspected weight for each new wet or dried purchase.
 - Older purchases, suppliers, and batches remain readable. `tool/backfill_flowchart_records.mjs` previews changes by default and can apply them to a loopback demo emulator. It supplies a missing seller approval default, rebuilds incomplete quality caches from persisted weights, and marks fermentation records with missing receiving details.
-- Manual device verification follows the Infinix checklist in `TEST_DATA.md`, including physical signatures and receipt photos, notification permission handling, and observed supplier contact.
+- Manual device verification follows the Infinix checklist in `test-data.md`, including physical signatures and receipt photos, notification permission handling, and observed supplier contact.
 - Live SMS setup still needs a provider, credentials, and a hosted sender. The app uses the manual fallback.
 - The upgraded app and Firestore rules are local. Staging, production rollout, and any live-data backfill are pending.
 

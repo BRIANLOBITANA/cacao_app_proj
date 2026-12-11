@@ -1,0 +1,115 @@
+# Approved Firebase reset record
+
+Project `cacao-app-9e4c8` and Firestore `(default)`. The project owner approved the 98 paths below. They were deleted after separate Auth, Firestore, and Android backups, and 91 fictional business documents were seeded. The original snapshot was taken on 2026-12-11 at 20:19 UTC. For any future reset, re-run inspect and obtain approval for the new path list.
+
+## Preserve exactly
+
+- `users/65S2bdzHdZbwDkGTkC7EOOblSNx2` — procurement_officer
+- `users/eh6LXAmTjNSb2rBTHj3tHZzAmot2` — procurement_officer
+- `users/rYvhlR5VA4bcYiTdgNXHe0Or8Gi1` — admin
+- Every Firebase Authentication account, including passwords, claims, and emails.
+- Any `usernames/{username}` account link that exists at execution time. None appeared in this snapshot.
+- All descendants of `users/{uid}` and `usernames/{username}`. None appeared in this snapshot.
+
+## Removed in the approved reset
+
+Exactly 98 Firestore business documents were removed. Protected user paths were preserved. The Android Firestore cache and inventory checklist databases were cleared after their private-files backup.
+
+- `activityLogs/IJDFmXmyjyATK7Iy3QIr`
+- `activityLogs/REQ-Q5B5R34B-20261212-0002_create_1`
+- `activityLogs/REQ-Q5B5R34B-20261212-0003_create_1`
+- `activityLogs/REQ-Q5B5R34B-20261212-0003_submit_2`
+- `activityLogs/U0fmrPEYSYwpYCAtYodz`
+- `activityLogs/X9pgDufv0Z3tEyoQTKnm`
+- `activityLogs/example_reset`
+- `activityLogs/xbbZ8bacFwGIWIKmIwzx`
+- `alerts/9ZvHiijY1TJIuedFzjw3`
+- `alerts/W2ixtmR7qmNkTeIqHdV1`
+- `alerts/batch_due_box2_rYvhlR5VA4bcYiTdgNXHe0Or8Gi1`
+- `alerts/example_due_eh6LXAmTjNSb2rBTHj3tHZzAmot2`
+- `alerts/example_low_eh6LXAmTjNSb2rBTHj3tHZzAmot2`
+- `cashiers/main`
+- `consolidators/north`
+- `consolidators/south`
+- `deviceCodes/Q5B5R34B`
+- `dryingRuns/2M0Wiv5A5k4jopOtVYjg`
+- `fermentationBatches/box1`
+- `fermentationBatches/box2`
+- `fermentationBatches/box3`
+- `forecasts/2026-10`
+- `forecasts/2026-11`
+- `forecasts/2026-12`
+- `harvestRecords/RUKGY8PlvVFGcpc0gW0i`
+- `harvestRecords/example_2026-10`
+- `harvestRecords/example_2026-11`
+- `harvestRecords/example_2026-12`
+- `harvestRecords/htlhDLbziwuy849e2rfi`
+- `inspections/example_juan`
+- `inspections/example_maria`
+- `inspections/example_pedro`
+- `inventoryItems/dried`
+- `inventoryItems/fermented`
+- `inventoryItems/ft120`
+- `inventoryItems/ft75`
+- `inventoryItems/pack120`
+- `inventoryItems/pack75`
+- `inventoryItems/stft120`
+- `inventoryItems/stft75`
+- `inventoryItems/sttb120`
+- `inventoryItems/sttb75`
+- `inventoryItems/tb120`
+- `inventoryItems/tb75`
+- `inventoryItems/wet`
+- `productionRuns/example_tablea120`
+- `requisitions/REQ-EXAMPLE-20261211-01`
+- `requisitions/REQ-EXAMPLE-20261211-01/items/line`
+- `requisitions/REQ-EXAMPLE-20261211-02`
+- `requisitions/REQ-EXAMPLE-20261211-02/items/line`
+- `requisitions/REQ-EXAMPLE-20261211-03`
+- `requisitions/REQ-EXAMPLE-20261211-03/items/line`
+- `requisitions/REQ-EXAMPLE-20261211-03/reviews/round-1`
+- `requisitions/REQ-EXAMPLE-20261211-04`
+- `requisitions/REQ-EXAMPLE-20261211-04/assignments/delivery`
+- `requisitions/REQ-EXAMPLE-20261211-04/assignments/delivery/receipts/receipt`
+- `requisitions/REQ-EXAMPLE-20261211-04/assignments/delivery/receipts/receipt/receivings/arrival`
+- `requisitions/REQ-EXAMPLE-20261211-04/items/line`
+- `requisitions/REQ-EXAMPLE-20261211-04/reviews/round-1`
+- `requisitions/REQ-EXAMPLE-20261211-05`
+- `requisitions/REQ-EXAMPLE-20261211-05/assignments/delivery`
+- `requisitions/REQ-EXAMPLE-20261211-05/assignments/delivery/receipts/receipt`
+- `requisitions/REQ-EXAMPLE-20261211-05/assignments/delivery/receipts/receipt/receivings/arrival`
+- `requisitions/REQ-EXAMPLE-20261211-05/items/line`
+- `requisitions/REQ-EXAMPLE-20261211-05/reviews/round-1`
+- `requisitions/REQ-EXAMPLE-20261211-06`
+- `requisitions/REQ-EXAMPLE-20261211-06/assignments/delivery`
+- `requisitions/REQ-EXAMPLE-20261211-06/assignments/delivery/receipts/receipt`
+- `requisitions/REQ-EXAMPLE-20261211-06/assignments/delivery/receipts/receipt/receivings/arrival`
+- `requisitions/REQ-EXAMPLE-20261211-06/items/line`
+- `requisitions/REQ-EXAMPLE-20261211-06/reviews/round-1`
+- `requisitions/REQ-Q5B5R34B-20261212-0002`
+- `requisitions/REQ-Q5B5R34B-20261212-0002/items/Dy5vzK4RapeA5IVBgP25`
+- `requisitions/REQ-Q5B5R34B-20261212-0003`
+- `requisitions/REQ-Q5B5R34B-20261212-0003/items/80BzhsbEnZNANxUB7hAJ`
+- `stockCounts/example_pack120`
+- `stockMovements/ZZZx0j3zhIcPAUEHojCM`
+- `stockMovements/count_pack120`
+- `stockMovements/opening_dried`
+- `stockMovements/opening_fermented`
+- `stockMovements/opening_ft120`
+- `stockMovements/opening_pack120`
+- `stockMovements/opening_pack75`
+- `stockMovements/opening_stft120`
+- `stockMovements/opening_stft75`
+- `stockMovements/opening_sttb120`
+- `stockMovements/opening_sttb75`
+- `stockMovements/opening_tb120`
+- `stockMovements/opening_tb75`
+- `stockMovements/produce_example_dried`
+- `stockMovements/produce_example_pack120`
+- `stockMovements/produce_example_sttb120`
+- `stockMovements/produce_example_tb120`
+- `suppliers/juan`
+- `suppliers/lina`
+- `suppliers/maria`
+- `suppliers/pedro`
+- `weeklyPurchaseReminders/week-1796572800000`

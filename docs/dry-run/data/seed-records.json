@@ -1,0 +1,1262 @@
+{
+  "project": "cacao-app-9e4c8",
+  "fictional": true,
+  "existingUserRoles": [
+    {
+      "uid": "65S2bdzHdZbwDkGTkC7EOOblSNx2",
+      "role": "procurement_officer"
+    },
+    {
+      "uid": "eh6LXAmTjNSb2rBTHj3tHZzAmot2",
+      "role": "procurement_officer"
+    },
+    {
+      "uid": "rYvhlR5VA4bcYiTdgNXHe0Or8Gi1",
+      "role": "admin"
+    }
+  ],
+  "records": [
+    {
+      "path": "inventoryItems/dry-beans",
+      "data": {
+        "name": "Dried cacao beans",
+        "category": "bean",
+        "variant": "dried",
+        "unit": "g",
+        "quantityOnHand": 42000,
+        "reorderLevel": 15000,
+        "isDemo": true,
+        "lastMovementId": "dryrun-opening-dry-beans"
+      }
+    },
+    {
+      "path": "inventoryItems/fermented-beans",
+      "data": {
+        "name": "Fermented cacao beans",
+        "category": "bean",
+        "variant": "fermented",
+        "unit": "g",
+        "quantityOnHand": 18000,
+        "reorderLevel": 12000,
+        "isDemo": true,
+        "lastMovementId": "dryrun-opening-fermented-beans"
+      }
+    },
+    {
+      "path": "inventoryItems/wet-beans",
+      "data": {
+        "name": "Fresh wet cacao beans",
+        "category": "bean",
+        "variant": "fermented",
+        "unit": "g",
+        "quantityOnHand": 0,
+        "reorderLevel": 10000,
+        "isDemo": true
+      }
+    },
+    {
+      "path": "inventoryItems/tablea-120",
+      "data": {
+        "name": "Tablea 120 g",
+        "category": "tablea",
+        "variant": "regular_tablea",
+        "unit": "pcs",
+        "quantityOnHand": 36,
+        "reorderLevel": 24,
+        "isDemo": true,
+        "lastMovementId": "dryrun-opening-tablea-120",
+        "sizeG": 120
+      }
+    },
+    {
+      "path": "inventoryItems/tablea-75",
+      "data": {
+        "name": "Tablea 75 g",
+        "category": "tablea",
+        "variant": "regular_tablea",
+        "unit": "pcs",
+        "quantityOnHand": 70,
+        "reorderLevel": 35,
+        "isDemo": true,
+        "lastMovementId": "dryrun-opening-tablea-75",
+        "sizeG": 75
+      }
+    },
+    {
+      "path": "inventoryItems/fermented-tablea-120",
+      "data": {
+        "name": "Fermented Tablea 120 g",
+        "category": "tablea",
+        "variant": "fermented_tablea",
+        "unit": "pcs",
+        "quantityOnHand": 24,
+        "reorderLevel": 24,
+        "isDemo": true,
+        "lastMovementId": "dryrun-opening-fermented-tablea-120",
+        "sizeG": 120
+      }
+    },
+    {
+      "path": "inventoryItems/pouch-120",
+      "data": {
+        "name": "Kraft pouch 120 g",
+        "category": "packaging",
+        "variant": "pouch",
+        "unit": "pcs",
+        "quantityOnHand": 180,
+        "reorderLevel": 60,
+        "isDemo": true,
+        "lastMovementId": "dryrun-opening-pouch-120",
+        "sizeG": 120
+      }
+    },
+    {
+      "path": "inventoryItems/pouch-75",
+      "data": {
+        "name": "Kraft pouch 75 g",
+        "category": "packaging",
+        "variant": "pouch",
+        "unit": "pcs",
+        "quantityOnHand": 220,
+        "reorderLevel": 60,
+        "isDemo": true,
+        "lastMovementId": "dryrun-opening-pouch-75",
+        "sizeG": 75
+      }
+    },
+    {
+      "path": "inventoryItems/sticker-tablea-120",
+      "data": {
+        "name": "Tablea sticker 120 g",
+        "category": "packaging",
+        "variant": "sticker",
+        "unit": "pcs",
+        "quantityOnHand": 180,
+        "reorderLevel": 60,
+        "isDemo": true,
+        "lastMovementId": "dryrun-opening-sticker-tablea-120",
+        "sizeG": 120,
+        "productVariant": "regular_tablea"
+      }
+    },
+    {
+      "path": "inventoryItems/sticker-tablea-75",
+      "data": {
+        "name": "Tablea sticker 75 g",
+        "category": "packaging",
+        "variant": "sticker",
+        "unit": "pcs",
+        "quantityOnHand": 220,
+        "reorderLevel": 60,
+        "isDemo": true,
+        "lastMovementId": "dryrun-opening-sticker-tablea-75",
+        "sizeG": 75,
+        "productVariant": "regular_tablea"
+      }
+    },
+    {
+      "path": "inventoryItems/sticker-fermented-120",
+      "data": {
+        "name": "Fermented Tablea sticker 120 g",
+        "category": "packaging",
+        "variant": "sticker",
+        "unit": "pcs",
+        "quantityOnHand": 80,
+        "reorderLevel": 40,
+        "isDemo": true,
+        "lastMovementId": "dryrun-opening-sticker-fermented-120",
+        "sizeG": 120,
+        "productVariant": "fermented_tablea"
+      }
+    },
+    {
+      "path": "suppliers/amihan",
+      "data": {
+        "name": "Amihan Cacao Farm",
+        "phone": null,
+        "isRegular": true,
+        "currentGrade": null,
+        "isDemo": true
+      }
+    },
+    {
+      "path": "suppliers/silangan",
+      "data": {
+        "name": "Silangan Grove Cooperative",
+        "phone": null,
+        "isRegular": true,
+        "currentGrade": null,
+        "isDemo": true
+      }
+    },
+    {
+      "path": "suppliers/habagat",
+      "data": {
+        "name": "Habagat Hills Cacao",
+        "phone": null,
+        "isRegular": false,
+        "currentGrade": null,
+        "isDemo": true
+      }
+    },
+    {
+      "path": "suppliers/daluyong",
+      "data": {
+        "name": "Daluyong Growers Collective",
+        "phone": null,
+        "isRegular": true,
+        "currentGrade": null,
+        "isDemo": true
+      }
+    },
+    {
+      "path": "suppliers/ulap",
+      "data": {
+        "name": "Ulap Valley Cacao",
+        "phone": null,
+        "isRegular": false,
+        "currentGrade": null,
+        "isDemo": true
+      }
+    },
+    {
+      "path": "cashiers/dry-run-desk",
+      "data": {
+        "name": "Fictional cooperative cash desk",
+        "isActive": true,
+        "isDemo": true
+      }
+    },
+    {
+      "path": "consolidators/dry-run-route",
+      "data": {
+        "name": "Fictional north route consolidator",
+        "phone": null,
+        "isActive": true,
+        "isDemo": true
+      }
+    },
+    {
+      "path": "activityLogs/dryrun-001",
+      "data": {
+        "userId": "65S2bdzHdZbwDkGTkC7EOOblSNx2",
+        "action": "stock_count",
+        "entityType": "inventoryItem",
+        "entityId": "dry-beans",
+        "oldValues": null,
+        "newValues": null,
+        "description": "Fictional cooperative operation 1 for dry run paging.",
+        "createdAt": "2026-11-01T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "activityLogs/dryrun-002",
+      "data": {
+        "userId": "65S2bdzHdZbwDkGTkC7EOOblSNx2",
+        "action": "receiving",
+        "entityType": "inventoryItem",
+        "entityId": "fermented-beans",
+        "oldValues": null,
+        "newValues": null,
+        "description": "Fictional cooperative operation 2 for dry run paging.",
+        "createdAt": "2026-11-02T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "activityLogs/dryrun-003",
+      "data": {
+        "userId": "65S2bdzHdZbwDkGTkC7EOOblSNx2",
+        "action": "inspection",
+        "entityType": "inventoryItem",
+        "entityId": "wet-beans",
+        "oldValues": null,
+        "newValues": null,
+        "description": "Fictional cooperative operation 3 for dry run paging.",
+        "createdAt": "2026-11-03T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "activityLogs/dryrun-004",
+      "data": {
+        "userId": "65S2bdzHdZbwDkGTkC7EOOblSNx2",
+        "action": "drying_start",
+        "entityType": "inventoryItem",
+        "entityId": "tablea-120",
+        "oldValues": null,
+        "newValues": null,
+        "description": "Fictional cooperative operation 4 for dry run paging.",
+        "createdAt": "2026-11-04T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "activityLogs/dryrun-005",
+      "data": {
+        "userId": "65S2bdzHdZbwDkGTkC7EOOblSNx2",
+        "action": "production_finish",
+        "entityType": "inventoryItem",
+        "entityId": "tablea-75",
+        "oldValues": null,
+        "newValues": null,
+        "description": "Fictional cooperative operation 5 for dry run paging.",
+        "createdAt": "2026-11-05T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "activityLogs/dryrun-006",
+      "data": {
+        "userId": "65S2bdzHdZbwDkGTkC7EOOblSNx2",
+        "action": "requisition_submit",
+        "entityType": "inventoryItem",
+        "entityId": "fermented-tablea-120",
+        "oldValues": null,
+        "newValues": null,
+        "description": "Fictional cooperative operation 6 for dry run paging.",
+        "createdAt": "2026-11-06T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "activityLogs/dryrun-007",
+      "data": {
+        "userId": "65S2bdzHdZbwDkGTkC7EOOblSNx2",
+        "action": "stock_count",
+        "entityType": "inventoryItem",
+        "entityId": "pouch-120",
+        "oldValues": null,
+        "newValues": null,
+        "description": "Fictional cooperative operation 7 for dry run paging.",
+        "createdAt": "2026-11-07T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "activityLogs/dryrun-008",
+      "data": {
+        "userId": "65S2bdzHdZbwDkGTkC7EOOblSNx2",
+        "action": "receiving",
+        "entityType": "inventoryItem",
+        "entityId": "pouch-75",
+        "oldValues": null,
+        "newValues": null,
+        "description": "Fictional cooperative operation 8 for dry run paging.",
+        "createdAt": "2026-11-08T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "activityLogs/dryrun-009",
+      "data": {
+        "userId": "65S2bdzHdZbwDkGTkC7EOOblSNx2",
+        "action": "inspection",
+        "entityType": "inventoryItem",
+        "entityId": "sticker-tablea-120",
+        "oldValues": null,
+        "newValues": null,
+        "description": "Fictional cooperative operation 9 for dry run paging.",
+        "createdAt": "2026-11-09T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "activityLogs/dryrun-010",
+      "data": {
+        "userId": "65S2bdzHdZbwDkGTkC7EOOblSNx2",
+        "action": "drying_start",
+        "entityType": "inventoryItem",
+        "entityId": "sticker-tablea-75",
+        "oldValues": null,
+        "newValues": null,
+        "description": "Fictional cooperative operation 10 for dry run paging.",
+        "createdAt": "2026-11-10T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "activityLogs/dryrun-011",
+      "data": {
+        "userId": "65S2bdzHdZbwDkGTkC7EOOblSNx2",
+        "action": "production_finish",
+        "entityType": "inventoryItem",
+        "entityId": "sticker-fermented-120",
+        "oldValues": null,
+        "newValues": null,
+        "description": "Fictional cooperative operation 11 for dry run paging.",
+        "createdAt": "2026-11-11T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "activityLogs/dryrun-012",
+      "data": {
+        "userId": "65S2bdzHdZbwDkGTkC7EOOblSNx2",
+        "action": "requisition_submit",
+        "entityType": "inventoryItem",
+        "entityId": "dry-beans",
+        "oldValues": null,
+        "newValues": null,
+        "description": "Fictional cooperative operation 12 for dry run paging.",
+        "createdAt": "2026-11-12T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "activityLogs/dryrun-013",
+      "data": {
+        "userId": "65S2bdzHdZbwDkGTkC7EOOblSNx2",
+        "action": "stock_count",
+        "entityType": "inventoryItem",
+        "entityId": "fermented-beans",
+        "oldValues": null,
+        "newValues": null,
+        "description": "Fictional cooperative operation 13 for dry run paging.",
+        "createdAt": "2026-11-13T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "activityLogs/dryrun-014",
+      "data": {
+        "userId": "65S2bdzHdZbwDkGTkC7EOOblSNx2",
+        "action": "receiving",
+        "entityType": "inventoryItem",
+        "entityId": "wet-beans",
+        "oldValues": null,
+        "newValues": null,
+        "description": "Fictional cooperative operation 14 for dry run paging.",
+        "createdAt": "2026-11-14T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "activityLogs/dryrun-015",
+      "data": {
+        "userId": "65S2bdzHdZbwDkGTkC7EOOblSNx2",
+        "action": "inspection",
+        "entityType": "inventoryItem",
+        "entityId": "tablea-120",
+        "oldValues": null,
+        "newValues": null,
+        "description": "Fictional cooperative operation 15 for dry run paging.",
+        "createdAt": "2026-11-15T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "activityLogs/dryrun-016",
+      "data": {
+        "userId": "65S2bdzHdZbwDkGTkC7EOOblSNx2",
+        "action": "drying_start",
+        "entityType": "inventoryItem",
+        "entityId": "tablea-75",
+        "oldValues": null,
+        "newValues": null,
+        "description": "Fictional cooperative operation 16 for dry run paging.",
+        "createdAt": "2026-11-16T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "activityLogs/dryrun-017",
+      "data": {
+        "userId": "65S2bdzHdZbwDkGTkC7EOOblSNx2",
+        "action": "production_finish",
+        "entityType": "inventoryItem",
+        "entityId": "fermented-tablea-120",
+        "oldValues": null,
+        "newValues": null,
+        "description": "Fictional cooperative operation 17 for dry run paging.",
+        "createdAt": "2026-11-17T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "activityLogs/dryrun-018",
+      "data": {
+        "userId": "65S2bdzHdZbwDkGTkC7EOOblSNx2",
+        "action": "requisition_submit",
+        "entityType": "inventoryItem",
+        "entityId": "pouch-120",
+        "oldValues": null,
+        "newValues": null,
+        "description": "Fictional cooperative operation 18 for dry run paging.",
+        "createdAt": "2026-11-18T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "activityLogs/dryrun-019",
+      "data": {
+        "userId": "65S2bdzHdZbwDkGTkC7EOOblSNx2",
+        "action": "stock_count",
+        "entityType": "inventoryItem",
+        "entityId": "pouch-75",
+        "oldValues": null,
+        "newValues": null,
+        "description": "Fictional cooperative operation 19 for dry run paging.",
+        "createdAt": "2026-11-19T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "activityLogs/dryrun-020",
+      "data": {
+        "userId": "65S2bdzHdZbwDkGTkC7EOOblSNx2",
+        "action": "receiving",
+        "entityType": "inventoryItem",
+        "entityId": "sticker-tablea-120",
+        "oldValues": null,
+        "newValues": null,
+        "description": "Fictional cooperative operation 20 for dry run paging.",
+        "createdAt": "2026-11-20T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "activityLogs/dryrun-021",
+      "data": {
+        "userId": "65S2bdzHdZbwDkGTkC7EOOblSNx2",
+        "action": "inspection",
+        "entityType": "inventoryItem",
+        "entityId": "sticker-tablea-75",
+        "oldValues": null,
+        "newValues": null,
+        "description": "Fictional cooperative operation 21 for dry run paging.",
+        "createdAt": "2026-11-21T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "activityLogs/dryrun-022",
+      "data": {
+        "userId": "65S2bdzHdZbwDkGTkC7EOOblSNx2",
+        "action": "drying_start",
+        "entityType": "inventoryItem",
+        "entityId": "sticker-fermented-120",
+        "oldValues": null,
+        "newValues": null,
+        "description": "Fictional cooperative operation 22 for dry run paging.",
+        "createdAt": "2026-11-22T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "activityLogs/dryrun-023",
+      "data": {
+        "userId": "65S2bdzHdZbwDkGTkC7EOOblSNx2",
+        "action": "production_finish",
+        "entityType": "inventoryItem",
+        "entityId": "dry-beans",
+        "oldValues": null,
+        "newValues": null,
+        "description": "Fictional cooperative operation 23 for dry run paging.",
+        "createdAt": "2026-11-23T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "activityLogs/dryrun-024",
+      "data": {
+        "userId": "65S2bdzHdZbwDkGTkC7EOOblSNx2",
+        "action": "requisition_submit",
+        "entityType": "inventoryItem",
+        "entityId": "fermented-beans",
+        "oldValues": null,
+        "newValues": null,
+        "description": "Fictional cooperative operation 24 for dry run paging.",
+        "createdAt": "2026-11-24T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "activityLogs/dryrun-025",
+      "data": {
+        "userId": "65S2bdzHdZbwDkGTkC7EOOblSNx2",
+        "action": "stock_count",
+        "entityType": "inventoryItem",
+        "entityId": "wet-beans",
+        "oldValues": null,
+        "newValues": null,
+        "description": "Fictional cooperative operation 25 for dry run paging.",
+        "createdAt": "2026-11-25T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "activityLogs/dryrun-026",
+      "data": {
+        "userId": "65S2bdzHdZbwDkGTkC7EOOblSNx2",
+        "action": "receiving",
+        "entityType": "inventoryItem",
+        "entityId": "tablea-120",
+        "oldValues": null,
+        "newValues": null,
+        "description": "Fictional cooperative operation 26 for dry run paging.",
+        "createdAt": "2026-11-26T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "activityLogs/dryrun-027",
+      "data": {
+        "userId": "65S2bdzHdZbwDkGTkC7EOOblSNx2",
+        "action": "inspection",
+        "entityType": "inventoryItem",
+        "entityId": "tablea-75",
+        "oldValues": null,
+        "newValues": null,
+        "description": "Fictional cooperative operation 27 for dry run paging.",
+        "createdAt": "2026-11-27T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "activityLogs/dryrun-028",
+      "data": {
+        "userId": "65S2bdzHdZbwDkGTkC7EOOblSNx2",
+        "action": "drying_start",
+        "entityType": "inventoryItem",
+        "entityId": "fermented-tablea-120",
+        "oldValues": null,
+        "newValues": null,
+        "description": "Fictional cooperative operation 28 for dry run paging.",
+        "createdAt": "2026-11-28T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "activityLogs/dryrun-029",
+      "data": {
+        "userId": "65S2bdzHdZbwDkGTkC7EOOblSNx2",
+        "action": "production_finish",
+        "entityType": "inventoryItem",
+        "entityId": "pouch-120",
+        "oldValues": null,
+        "newValues": null,
+        "description": "Fictional cooperative operation 29 for dry run paging.",
+        "createdAt": "2026-11-01T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "activityLogs/dryrun-030",
+      "data": {
+        "userId": "65S2bdzHdZbwDkGTkC7EOOblSNx2",
+        "action": "requisition_submit",
+        "entityType": "inventoryItem",
+        "entityId": "pouch-75",
+        "oldValues": null,
+        "newValues": null,
+        "description": "Fictional cooperative operation 30 for dry run paging.",
+        "createdAt": "2026-11-02T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "activityLogs/dryrun-031",
+      "data": {
+        "userId": "65S2bdzHdZbwDkGTkC7EOOblSNx2",
+        "action": "stock_count",
+        "entityType": "inventoryItem",
+        "entityId": "sticker-tablea-120",
+        "oldValues": null,
+        "newValues": null,
+        "description": "Fictional cooperative operation 31 for dry run paging.",
+        "createdAt": "2026-11-03T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "activityLogs/dryrun-032",
+      "data": {
+        "userId": "65S2bdzHdZbwDkGTkC7EOOblSNx2",
+        "action": "receiving",
+        "entityType": "inventoryItem",
+        "entityId": "sticker-tablea-75",
+        "oldValues": null,
+        "newValues": null,
+        "description": "Fictional cooperative operation 32 for dry run paging.",
+        "createdAt": "2026-11-04T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "activityLogs/dryrun-033",
+      "data": {
+        "userId": "65S2bdzHdZbwDkGTkC7EOOblSNx2",
+        "action": "inspection",
+        "entityType": "inventoryItem",
+        "entityId": "sticker-fermented-120",
+        "oldValues": null,
+        "newValues": null,
+        "description": "Fictional cooperative operation 33 for dry run paging.",
+        "createdAt": "2026-11-05T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "activityLogs/dryrun-034",
+      "data": {
+        "userId": "65S2bdzHdZbwDkGTkC7EOOblSNx2",
+        "action": "drying_start",
+        "entityType": "inventoryItem",
+        "entityId": "dry-beans",
+        "oldValues": null,
+        "newValues": null,
+        "description": "Fictional cooperative operation 34 for dry run paging.",
+        "createdAt": "2026-11-06T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "activityLogs/dryrun-035",
+      "data": {
+        "userId": "65S2bdzHdZbwDkGTkC7EOOblSNx2",
+        "action": "production_finish",
+        "entityType": "inventoryItem",
+        "entityId": "fermented-beans",
+        "oldValues": null,
+        "newValues": null,
+        "description": "Fictional cooperative operation 35 for dry run paging.",
+        "createdAt": "2026-11-07T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "activityLogs/dryrun-036",
+      "data": {
+        "userId": "65S2bdzHdZbwDkGTkC7EOOblSNx2",
+        "action": "requisition_submit",
+        "entityType": "inventoryItem",
+        "entityId": "wet-beans",
+        "oldValues": null,
+        "newValues": null,
+        "description": "Fictional cooperative operation 36 for dry run paging.",
+        "createdAt": "2026-11-08T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "activityLogs/dryrun-037",
+      "data": {
+        "userId": "65S2bdzHdZbwDkGTkC7EOOblSNx2",
+        "action": "stock_count",
+        "entityType": "inventoryItem",
+        "entityId": "tablea-120",
+        "oldValues": null,
+        "newValues": null,
+        "description": "Fictional cooperative operation 37 for dry run paging.",
+        "createdAt": "2026-11-09T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "activityLogs/dryrun-038",
+      "data": {
+        "userId": "65S2bdzHdZbwDkGTkC7EOOblSNx2",
+        "action": "receiving",
+        "entityType": "inventoryItem",
+        "entityId": "tablea-75",
+        "oldValues": null,
+        "newValues": null,
+        "description": "Fictional cooperative operation 38 for dry run paging.",
+        "createdAt": "2026-11-10T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "activityLogs/dryrun-039",
+      "data": {
+        "userId": "65S2bdzHdZbwDkGTkC7EOOblSNx2",
+        "action": "inspection",
+        "entityType": "inventoryItem",
+        "entityId": "fermented-tablea-120",
+        "oldValues": null,
+        "newValues": null,
+        "description": "Fictional cooperative operation 39 for dry run paging.",
+        "createdAt": "2026-11-11T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "activityLogs/dryrun-040",
+      "data": {
+        "userId": "65S2bdzHdZbwDkGTkC7EOOblSNx2",
+        "action": "drying_start",
+        "entityType": "inventoryItem",
+        "entityId": "pouch-120",
+        "oldValues": null,
+        "newValues": null,
+        "description": "Fictional cooperative operation 40 for dry run paging.",
+        "createdAt": "2026-11-12T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "activityLogs/dryrun-041",
+      "data": {
+        "userId": "65S2bdzHdZbwDkGTkC7EOOblSNx2",
+        "action": "production_finish",
+        "entityType": "inventoryItem",
+        "entityId": "pouch-75",
+        "oldValues": null,
+        "newValues": null,
+        "description": "Fictional cooperative operation 41 for dry run paging.",
+        "createdAt": "2026-11-13T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "activityLogs/dryrun-042",
+      "data": {
+        "userId": "65S2bdzHdZbwDkGTkC7EOOblSNx2",
+        "action": "requisition_submit",
+        "entityType": "inventoryItem",
+        "entityId": "sticker-tablea-120",
+        "oldValues": null,
+        "newValues": null,
+        "description": "Fictional cooperative operation 42 for dry run paging.",
+        "createdAt": "2026-11-14T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "activityLogs/dryrun-043",
+      "data": {
+        "userId": "65S2bdzHdZbwDkGTkC7EOOblSNx2",
+        "action": "stock_count",
+        "entityType": "inventoryItem",
+        "entityId": "sticker-tablea-75",
+        "oldValues": null,
+        "newValues": null,
+        "description": "Fictional cooperative operation 43 for dry run paging.",
+        "createdAt": "2026-11-15T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "activityLogs/dryrun-044",
+      "data": {
+        "userId": "65S2bdzHdZbwDkGTkC7EOOblSNx2",
+        "action": "receiving",
+        "entityType": "inventoryItem",
+        "entityId": "sticker-fermented-120",
+        "oldValues": null,
+        "newValues": null,
+        "description": "Fictional cooperative operation 44 for dry run paging.",
+        "createdAt": "2026-11-16T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "activityLogs/dryrun-045",
+      "data": {
+        "userId": "65S2bdzHdZbwDkGTkC7EOOblSNx2",
+        "action": "inspection",
+        "entityType": "inventoryItem",
+        "entityId": "dry-beans",
+        "oldValues": null,
+        "newValues": null,
+        "description": "Fictional cooperative operation 45 for dry run paging.",
+        "createdAt": "2026-11-17T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "activityLogs/dryrun-046",
+      "data": {
+        "userId": "65S2bdzHdZbwDkGTkC7EOOblSNx2",
+        "action": "drying_start",
+        "entityType": "inventoryItem",
+        "entityId": "fermented-beans",
+        "oldValues": null,
+        "newValues": null,
+        "description": "Fictional cooperative operation 46 for dry run paging.",
+        "createdAt": "2026-11-18T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "activityLogs/dryrun-047",
+      "data": {
+        "userId": "65S2bdzHdZbwDkGTkC7EOOblSNx2",
+        "action": "production_finish",
+        "entityType": "inventoryItem",
+        "entityId": "wet-beans",
+        "oldValues": null,
+        "newValues": null,
+        "description": "Fictional cooperative operation 47 for dry run paging.",
+        "createdAt": "2026-11-19T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "activityLogs/dryrun-048",
+      "data": {
+        "userId": "65S2bdzHdZbwDkGTkC7EOOblSNx2",
+        "action": "requisition_submit",
+        "entityType": "inventoryItem",
+        "entityId": "tablea-120",
+        "oldValues": null,
+        "newValues": null,
+        "description": "Fictional cooperative operation 48 for dry run paging.",
+        "createdAt": "2026-11-20T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "activityLogs/dryrun-049",
+      "data": {
+        "userId": "65S2bdzHdZbwDkGTkC7EOOblSNx2",
+        "action": "stock_count",
+        "entityType": "inventoryItem",
+        "entityId": "tablea-75",
+        "oldValues": null,
+        "newValues": null,
+        "description": "Fictional cooperative operation 49 for dry run paging.",
+        "createdAt": "2026-11-21T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "activityLogs/dryrun-050",
+      "data": {
+        "userId": "65S2bdzHdZbwDkGTkC7EOOblSNx2",
+        "action": "receiving",
+        "entityType": "inventoryItem",
+        "entityId": "fermented-tablea-120",
+        "oldValues": null,
+        "newValues": null,
+        "description": "Fictional cooperative operation 50 for dry run paging.",
+        "createdAt": "2026-11-22T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "activityLogs/dryrun-051",
+      "data": {
+        "userId": "65S2bdzHdZbwDkGTkC7EOOblSNx2",
+        "action": "inspection",
+        "entityType": "inventoryItem",
+        "entityId": "pouch-120",
+        "oldValues": null,
+        "newValues": null,
+        "description": "Fictional cooperative operation 51 for dry run paging.",
+        "createdAt": "2026-11-23T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "activityLogs/dryrun-052",
+      "data": {
+        "userId": "65S2bdzHdZbwDkGTkC7EOOblSNx2",
+        "action": "drying_start",
+        "entityType": "inventoryItem",
+        "entityId": "pouch-75",
+        "oldValues": null,
+        "newValues": null,
+        "description": "Fictional cooperative operation 52 for dry run paging.",
+        "createdAt": "2026-11-24T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "activityLogs/dryrun-053",
+      "data": {
+        "userId": "eh6LXAmTjNSb2rBTHj3tHZzAmot2",
+        "action": "production_finish",
+        "entityType": "inventoryItem",
+        "entityId": "sticker-tablea-120",
+        "oldValues": null,
+        "newValues": null,
+        "description": "Fictional cooperative operation 53 for dry run paging.",
+        "createdAt": "2026-11-25T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "activityLogs/dryrun-054",
+      "data": {
+        "userId": "eh6LXAmTjNSb2rBTHj3tHZzAmot2",
+        "action": "requisition_submit",
+        "entityType": "inventoryItem",
+        "entityId": "sticker-tablea-75",
+        "oldValues": null,
+        "newValues": null,
+        "description": "Fictional cooperative operation 54 for dry run paging.",
+        "createdAt": "2026-11-26T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "activityLogs/dryrun-055",
+      "data": {
+        "userId": "eh6LXAmTjNSb2rBTHj3tHZzAmot2",
+        "action": "stock_count",
+        "entityType": "inventoryItem",
+        "entityId": "sticker-fermented-120",
+        "oldValues": null,
+        "newValues": null,
+        "description": "Fictional cooperative operation 55 for dry run paging.",
+        "createdAt": "2026-11-27T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "activityLogs/dryrun-056",
+      "data": {
+        "userId": "eh6LXAmTjNSb2rBTHj3tHZzAmot2",
+        "action": "receiving",
+        "entityType": "inventoryItem",
+        "entityId": "dry-beans",
+        "oldValues": null,
+        "newValues": null,
+        "description": "Fictional cooperative operation 56 for dry run paging.",
+        "createdAt": "2026-11-28T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "activityLogs/dryrun-057",
+      "data": {
+        "userId": "rYvhlR5VA4bcYiTdgNXHe0Or8Gi1",
+        "action": "inspection",
+        "entityType": "inventoryItem",
+        "entityId": "fermented-beans",
+        "oldValues": null,
+        "newValues": null,
+        "description": "Fictional cooperative operation 57 for dry run paging.",
+        "createdAt": "2026-11-01T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "activityLogs/dryrun-058",
+      "data": {
+        "userId": "rYvhlR5VA4bcYiTdgNXHe0Or8Gi1",
+        "action": "drying_start",
+        "entityType": "inventoryItem",
+        "entityId": "wet-beans",
+        "oldValues": null,
+        "newValues": null,
+        "description": "Fictional cooperative operation 58 for dry run paging.",
+        "createdAt": "2026-11-02T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "activityLogs/dryrun-059",
+      "data": {
+        "userId": "rYvhlR5VA4bcYiTdgNXHe0Or8Gi1",
+        "action": "production_finish",
+        "entityType": "inventoryItem",
+        "entityId": "tablea-120",
+        "oldValues": null,
+        "newValues": null,
+        "description": "Fictional cooperative operation 59 for dry run paging.",
+        "createdAt": "2026-11-03T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "activityLogs/dryrun-060",
+      "data": {
+        "userId": "rYvhlR5VA4bcYiTdgNXHe0Or8Gi1",
+        "action": "requisition_submit",
+        "entityType": "inventoryItem",
+        "entityId": "tablea-75",
+        "oldValues": null,
+        "newValues": null,
+        "description": "Fictional cooperative operation 60 for dry run paging.",
+        "createdAt": "2026-11-04T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "alerts/dryrun-1",
+      "data": {
+        "userId": "65S2bdzHdZbwDkGTkC7EOOblSNx2",
+        "type": "low_stock",
+        "title": "Fictional pouch reorder review",
+        "message": "Review the 120 g pouch count before the next tablea batch.",
+        "targetType": "inventoryItem",
+        "targetId": "pouch-120",
+        "isRead": false,
+        "createdAt": "2026-12-10T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "alerts/dryrun-2",
+      "data": {
+        "userId": "eh6LXAmTjNSb2rBTHj3tHZzAmot2",
+        "type": "low_stock",
+        "title": "Fictional pouch reorder review",
+        "message": "Review the 120 g pouch count before the next tablea batch.",
+        "targetType": "inventoryItem",
+        "targetId": "pouch-120",
+        "isRead": false,
+        "createdAt": "2026-12-10T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "alerts/dryrun-3",
+      "data": {
+        "userId": "rYvhlR5VA4bcYiTdgNXHe0Or8Gi1",
+        "type": "low_stock",
+        "title": "Fictional pouch reorder review",
+        "message": "Review the 120 g pouch count before the next tablea batch.",
+        "targetType": "inventoryItem",
+        "targetId": "pouch-120",
+        "isRead": false,
+        "createdAt": "2026-12-10T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "stockMovements/dryrun-opening-dry-beans",
+      "data": {
+        "itemId": "dry-beans",
+        "itemName": "Dried cacao beans",
+        "userId": "65S2bdzHdZbwDkGTkC7EOOblSNx2",
+        "type": "in",
+        "quantity": 42000,
+        "reason": "Fictional dry run opening stock",
+        "receiptPath": null,
+        "createdAt": "2026-11-01T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "stockMovements/dryrun-opening-fermented-beans",
+      "data": {
+        "itemId": "fermented-beans",
+        "itemName": "Fermented cacao beans",
+        "userId": "65S2bdzHdZbwDkGTkC7EOOblSNx2",
+        "type": "in",
+        "quantity": 18000,
+        "reason": "Fictional dry run opening stock",
+        "receiptPath": null,
+        "createdAt": "2026-11-01T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "stockMovements/dryrun-opening-tablea-120",
+      "data": {
+        "itemId": "tablea-120",
+        "itemName": "Tablea 120 g",
+        "userId": "65S2bdzHdZbwDkGTkC7EOOblSNx2",
+        "type": "in",
+        "quantity": 36,
+        "reason": "Fictional dry run opening stock",
+        "receiptPath": null,
+        "createdAt": "2026-11-01T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "stockMovements/dryrun-opening-tablea-75",
+      "data": {
+        "itemId": "tablea-75",
+        "itemName": "Tablea 75 g",
+        "userId": "65S2bdzHdZbwDkGTkC7EOOblSNx2",
+        "type": "in",
+        "quantity": 70,
+        "reason": "Fictional dry run opening stock",
+        "receiptPath": null,
+        "createdAt": "2026-11-01T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "stockMovements/dryrun-opening-fermented-tablea-120",
+      "data": {
+        "itemId": "fermented-tablea-120",
+        "itemName": "Fermented Tablea 120 g",
+        "userId": "65S2bdzHdZbwDkGTkC7EOOblSNx2",
+        "type": "in",
+        "quantity": 24,
+        "reason": "Fictional dry run opening stock",
+        "receiptPath": null,
+        "createdAt": "2026-11-01T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "stockMovements/dryrun-opening-pouch-120",
+      "data": {
+        "itemId": "pouch-120",
+        "itemName": "Kraft pouch 120 g",
+        "userId": "65S2bdzHdZbwDkGTkC7EOOblSNx2",
+        "type": "in",
+        "quantity": 180,
+        "reason": "Fictional dry run opening stock",
+        "receiptPath": null,
+        "createdAt": "2026-11-01T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "stockMovements/dryrun-opening-pouch-75",
+      "data": {
+        "itemId": "pouch-75",
+        "itemName": "Kraft pouch 75 g",
+        "userId": "65S2bdzHdZbwDkGTkC7EOOblSNx2",
+        "type": "in",
+        "quantity": 220,
+        "reason": "Fictional dry run opening stock",
+        "receiptPath": null,
+        "createdAt": "2026-11-01T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "stockMovements/dryrun-opening-sticker-tablea-120",
+      "data": {
+        "itemId": "sticker-tablea-120",
+        "itemName": "Tablea sticker 120 g",
+        "userId": "65S2bdzHdZbwDkGTkC7EOOblSNx2",
+        "type": "in",
+        "quantity": 180,
+        "reason": "Fictional dry run opening stock",
+        "receiptPath": null,
+        "createdAt": "2026-11-01T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "stockMovements/dryrun-opening-sticker-tablea-75",
+      "data": {
+        "itemId": "sticker-tablea-75",
+        "itemName": "Tablea sticker 75 g",
+        "userId": "65S2bdzHdZbwDkGTkC7EOOblSNx2",
+        "type": "in",
+        "quantity": 220,
+        "reason": "Fictional dry run opening stock",
+        "receiptPath": null,
+        "createdAt": "2026-11-01T08:00:00+08:00",
+        "isDemo": true
+      }
+    },
+    {
+      "path": "stockMovements/dryrun-opening-sticker-fermented-120",
+      "data": {
+        "itemId": "sticker-fermented-120",
+        "itemName": "Fermented Tablea sticker 120 g",
+        "userId": "65S2bdzHdZbwDkGTkC7EOOblSNx2",
+        "type": "in",
+        "quantity": 80,
+        "reason": "Fictional dry run opening stock",
+        "receiptPath": null,
+        "createdAt": "2026-11-01T08:00:00+08:00",
+        "isDemo": true
+      }
+    }
+  ]
+}

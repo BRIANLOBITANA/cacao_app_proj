@@ -17,6 +17,7 @@ class FermentationBatch {
     this.boxNumber,
     this.purchaseWeightG,
     this.varianceG,
+    this.fermentedRack,
     this.finalWeightG,
     this.completedAt,
     this.stockMovementId,
@@ -37,6 +38,7 @@ class FermentationBatch {
   final String? boxNumber;
   final int? purchaseWeightG;
   final int? varianceG;
+  final String? fermentedRack;
   final int? finalWeightG;
   final Timestamp? completedAt;
   final String? stockMovementId;
@@ -80,6 +82,7 @@ class FermentationBatch {
       boxNumber: data['boxNumber'] as String?,
       purchaseWeightG: data['purchaseWeightG'] as int?,
       varianceG: data['varianceG'] as int?,
+      fermentedRack: data['fermentedRack'] as String?,
       finalWeightG: data['finalWeightG'] as int?,
       completedAt: data['completedAt'] as Timestamp?,
       stockMovementId: data['stockMovementId'] as String?,
@@ -101,6 +104,7 @@ class FermentationBatch {
     if (boxNumber != null) 'boxNumber': boxNumber,
     if (purchaseWeightG != null) 'purchaseWeightG': purchaseWeightG,
     if (varianceG != null) 'varianceG': varianceG,
+    if (fermentedRack != null) 'fermentedRack': fermentedRack,
     'finalWeightG': finalWeightG,
     'completedAt': completedAt,
     'stockMovementId': stockMovementId,

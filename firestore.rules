@@ -57,7 +57,7 @@ service cloud.firestore {
     }
     function validMovement(data) {
       return data.keys().hasAll(['itemId', 'itemName', 'userId', 'type', 'quantity', 'reason', 'createdAt'])
-        && data.keys().hasOnly(['itemId', 'itemName', 'userId', 'type', 'quantity', 'reason', 'receiptPath', 'receivingId', 'purchaseTotal', 'createdAt', 'batchCode', 'fermentationBatchId', 'reversalOf', 'stockCountId', 'productionRunId', 'dryingRunId', 'isDemo'])
+        && data.keys().hasOnly(['itemId', 'itemName', 'userId', 'type', 'quantity', 'reason', 'receiptPath', 'receivingId', 'purchaseTotal', 'createdAt', 'batchCode', 'fermentationBatchId', 'reversalOf', 'stockCountId', 'productionRunId', 'dryingRunId', 'storageBatchId', 'isDemo'])
         && (!('reversalOf' in data) || (data.reversalOf is string && data.reversalOf.size() > 0))
         && (!('stockCountId' in data) || data.stockCountId is string)
         && (!('productionRunId' in data) || data.productionRunId is string)
@@ -73,10 +73,17 @@ service cloud.firestore {
         && data.createdAt is timestamp
         && (!('receiptPath' in data) || data.receiptPath == null || (data.receiptPath is string && data.receiptPath.size() <= 250))
         && (!('purchaseTotal' in data) || (data.purchaseTotal is int && data.purchaseTotal >= data.quantity))
-        && (!('receivingId' in data) || data.receivingId is string);
+        && (!('receivingId' in data) || data.receivingId is string)
+        && (!('storageBatchId' in data) || (data.storageBatchId is string
+          && data.storageBatchId == data.get('receivingId', null)
+          && data.get('receiptPath', null) is string));
     }
     function receivingLabel(value) {
       return value is string && value.size() > 0 && value.size() <= 120;
+    }
+    function isDriedBeans(itemId) {
+      let item = get(itemPath(itemId)).data;
+      return item.category == 'bean' && item.variant == 'dried' && item.unit == 'g';
     }
     function validReceiving(data) {
       return receivingLabel(data.supplier) && receivingLabel(data.purchaseRef)
@@ -86,7 +93,7 @@ service cloud.firestore {
     }
     function validBatch(data) {
       return data.keys().hasAll(['userId', 'wetWeightG', 'startedAt', 'durationHours', 'endsAt', 'status'])
-        && data.keys().hasOnly(['userId', 'wetWeightG', 'startedAt', 'durationHours', 'endsAt', 'status', 'finalWeightG', 'completedAt', 'stockMovementId', 'supplier', 'purchaseRef', 'receiptPath', 'boxNumber', 'purchaseWeightG', 'varianceG', 'batchCode', 'isDemo'])
+        && data.keys().hasOnly(['userId', 'wetWeightG', 'startedAt', 'durationHours', 'endsAt', 'status', 'finalWeightG', 'completedAt', 'stockMovementId', 'supplier', 'purchaseRef', 'receiptPath', 'boxNumber', 'purchaseWeightG', 'varianceG', 'batchCode', 'fermentedRack', 'isDemo'])
         && data.get('isDemo', false) is bool
         && (!('batchCode' in data) || (data.batchCode is string && data.batchCode.matches('^FB-[0-9]{6}-[A-Z][1-9][0-9]*$')))
         && data.userId is string && data.userId.size() > 0 && data.userId.size() <= 128
@@ -94,6 +101,7 @@ service cloud.firestore {
         && data.durationHours is int && data.durationHours > 0
         && data.startedAt is timestamp && data.endsAt is timestamp
         && data.status in ['fermenting', 'done']
+        && (!('fermentedRack' in data) || (data.status == 'done' && receivingLabel(data.fermentedRack)))
         && (!('finalWeightG' in data) || data.finalWeightG == null || (data.finalWeightG is int && data.finalWeightG > 0))
         && (!('completedAt' in data) || data.completedAt == null || data.completedAt is timestamp)
         && (!('stockMovementId' in data) || data.stockMovementId == null || (data.stockMovementId is string && data.stockMovementId.size() <= 128))
@@ -512,9 +520,8 @@ service cloud.firestore {
               && (data.get('kind', 'catalog') != 'wetBeans' || (data.itemId == 'wet_cacao_beans_purchase' && data.itemName == 'Wet cacao beans' && data.get('pricingUnit', '') == 'kg'))
               && data.get('receivedQuantity', 0) is int
               && data.get('receivedQuantity', 0) >= 0
-              && (data.get('kind', 'catalog') == 'wetBeans' || data.get('receivedQuantity', 0) <= data.quantity)
               && data.get('deliveryClosed', false) is bool
-              && (!data.get('deliveryClosed', false) || (data.get('kind', '') == 'wetBeans'
+              && (!data.get('deliveryClosed', false) || ((data.get('kind', '') == 'wetBeans' || isDriedBeans(data.itemId))
                 && data.get('deliveryCloseNote', '') is string && data.deliveryCloseNote.size() > 0 && data.deliveryCloseNote.size() <= 500
                 && data.deliveryClosedBy is string && data.deliveryClosedAt is timestamp));
           }
@@ -541,9 +548,12 @@ service cloud.firestore {
             && request.resource.data.receivedQuantity > resource.data.get('receivedQuantity', 0)
             && !exists(/databases/$(database)/documents/requisitions/$(id)/assignments/$(assignmentId)/receipts/$(receiptId)/receivings/$(request.resource.data.lastReceivingId))
             && getAfter(/databases/$(database)/documents/requisitions/$(id)/assignments/$(assignmentId)/receipts/$(receiptId)/receivings/$(request.resource.data.lastReceivingId)).data.quantity ==
-              request.resource.data.receivedQuantity - resource.data.get('receivedQuantity', 0);
+              request.resource.data.receivedQuantity - resource.data.get('receivedQuantity', 0)
+            && (request.resource.data.receivedQuantity <= resource.data.quantity
+              || resource.data.get('kind', '') == 'wetBeans'
+              || getAfter(/databases/$(database)/documents/requisitions/$(id)/assignments/$(assignmentId)/receipts/$(receiptId)/receivings/$(request.resource.data.lastReceivingId)).data.get('beanType', '') == 'dry');
           allow update: if isStaff() && validReceipt(request.resource.data)
-            && resource.data.get('kind', '') == 'wetBeans'
+            && (resource.data.get('kind', '') == 'wetBeans' || isDriedBeans(resource.data.itemId))
             && get(/databases/$(database)/documents/requisitions/$(id)).data.status in ['purchased','reconciled']
             && get(/databases/$(database)/documents/requisitions/$(id)/assignments/$(assignmentId)).data.status in ['issued','reconciled']
             && !resource.data.get('deliveryClosed', false)
@@ -554,10 +564,42 @@ service cloud.firestore {
             && request.resource.data.deliveryClosedBy == request.auth.uid;
 
           match /receivings/{receivingId} {
+            function validDeliveryVariance(data) {
+              let receipt = get(/databases/$(database)/documents/requisitions/$(id)/assignments/$(assignmentId)/receipts/$(receiptId)).data;
+              let wet = receipt.get('kind', '') == 'wetBeans';
+              let dry = !wet && isDriedBeans(receipt.itemId);
+              let shipment = get(/databases/$(database)/documents/requisitions/$(id)/assignments/$(assignmentId)).data;
+              return !(wet || dry)
+                ? !data.keys().hasAny(['beanType','supplierId','purchaseWeightG','varianceG','varianceType','discrepancyStatus','discrepancyNote','storageLocation','storageBatchId'])
+                : data.beanType == (wet ? 'wet' : 'dry')
+                  && data.supplierId == shipment.supplierId
+                  && data.purchaseWeightG is int && data.purchaseWeightG > 0
+                  && data.purchaseWeightG == receipt.quantity - receipt.get('receivedQuantity', 0)
+                  && data.varianceG is int && data.varianceG == data.quantity - data.purchaseWeightG
+                  && data.varianceType == (data.varianceG < 0 ? 'shortage' : (data.varianceG <= (wet ? 1 : 0) ? 'match' : 'excess'))
+                  && data.discrepancyStatus == (data.varianceType == 'match' ? 'none' : 'open')
+                  && (data.varianceType == 'match' ? !('discrepancyNote' in data) : data.discrepancyNote == data.note)
+                  && (wet
+                    ? !data.keys().hasAny(['storageLocation','storageBatchId'])
+                      && data.fermentationBatchId == receivingId
+                      && getAfter(/databases/$(database)/documents/fermentationBatches/$(receivingId)).data.purchaseWeightG == data.purchaseWeightG
+                      && getAfter(/databases/$(database)/documents/fermentationBatches/$(receivingId)).data.varianceG == data.varianceG
+                    : !('fermentationBatchId' in data) && receivingLabel(data.storageLocation)
+                      && data.storageBatchId == receivingId
+                      && !exists(/databases/$(database)/documents/storageBatches/$(receivingId))
+                      && existsAfter(/databases/$(database)/documents/storageBatches/$(receivingId)));
+            }
             allow read: if isStaff();
+            allow update: if isStaff() && resource.data.discrepancyStatus == 'open'
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['discrepancyStatus','resolvedBy','resolvedAt'])
+              && request.resource.data.discrepancyStatus == 'resolved'
+              && request.resource.data.resolvedBy == request.auth.uid
+              && request.resource.data.resolvedAt == request.time;
             allow create: if isStaff()
               && request.resource.data.keys().hasAll(['quantity','recordedBy','receivedAt','note'])
-              && request.resource.data.keys().hasOnly(['quantity','recordedBy','receivedAt','note','fermentationBatchId'])
+              && request.resource.data.keys().hasOnly(['quantity','recordedBy','receivedAt','note','fermentationBatchId','beanType','supplierId','purchaseWeightG','varianceG','varianceType','discrepancyStatus','discrepancyNote','storageLocation','storageBatchId'])
+              && get(/databases/$(database)/documents/requisitions/$(id)).data.status in ['purchased','reconciled']
+              && validDeliveryVariance(request.resource.data)
               && request.resource.data.quantity is int && request.resource.data.quantity > 0
               && request.resource.data.recordedBy == request.auth.uid
               && request.resource.data.receivedAt is timestamp
@@ -688,7 +730,8 @@ service cloud.firestore {
         && validReceiptLink(request.resource.data.receiptPath);
       allow update: if isStaff() && validBatch(request.resource.data)
         && resource.data.status == 'fermenting' && request.resource.data.status == 'done'
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'finalWeightG', 'completedAt', 'stockMovementId'])
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'finalWeightG', 'completedAt', 'stockMovementId', 'fermentedRack'])
+        && receivingLabel(request.resource.data.fermentedRack)
         && request.resource.data.finalWeightG is int && request.resource.data.finalWeightG > 0
         && request.resource.data.completedAt is timestamp
         && request.resource.data.stockMovementId is string
@@ -717,19 +760,49 @@ service cloud.firestore {
       allow update: if isStaff() && validDryingDone(request.resource.data, resource.data, id);
       allow delete: if isAdmin() && resource.data.get('isDemo', false) == true;
     }
+    match /{path=**}/receivings/{receivingId} {
+      allow read: if isStaff();
+    }
+    match /storageBatches/{batchId} {
+      function validStorageBatch(data) {
+        let parts = data.receiptPath.split('/');
+        let assignment = /databases/$(database)/documents/requisitions/$(parts[1])/assignments/$(parts[3]);
+        let receiving = /databases/$(database)/documents/requisitions/$(parts[1])/assignments/$(parts[3])/receipts/$(parts[5])/receivings/$(batchId);
+        let delivery = getAfter(receiving).data;
+        let movement = getAfter(movementPath(data.stockMovementId)).data;
+        return parts.size() == 6 && parts[0] == 'requisitions'
+          && parts[2] == 'assignments' && parts[4] == 'receipts'
+          && data.keys().hasOnly(['batchCode','supplierId','supplierName','receiptPath','receivingId','weightG','storageLocation','receivedAt','status','stockMovementId','discrepancyG','recordedBy'])
+          && data.batchCode == 'DR-' + batchId
+          && data.receivingId == batchId && !exists(receiving)
+          && data.recordedBy == request.auth.uid && data.recordedBy == delivery.recordedBy
+          && data.weightG == delivery.quantity && data.receivedAt == delivery.receivedAt
+          && data.supplierId == delivery.supplierId && data.supplierName == get(assignment).data.supplierName
+          && data.storageLocation == delivery.storageLocation && data.discrepancyG == delivery.varianceG
+          && data.status == 'stored' && delivery.beanType == 'dry' && delivery.storageBatchId == batchId
+          && data.stockMovementId == 'purchase_' + parts[3] + '_' + batchId
+          && movement.storageBatchId == batchId && movement.quantity == data.weightG;
+      }
+      allow read: if isStaff();
+      allow create: if isStaff() && validStorageBatch(request.resource.data);
+    }
     match /stockMovements/{movementId} {
       function validPurchaseMovement(data) {
         let segments = data.receiptPath.split('/');
         let assignmentPath = /databases/$(database)/documents/requisitions/$(segments[1])/assignments/$(segments[3]);
         let receiptPath = /databases/$(database)/documents/requisitions/$(segments[1])/assignments/$(segments[3])/receipts/$(segments[5]);
         let receipt = get(receiptPath).data;
+        let delivery = getAfter(/databases/$(database)/documents/requisitions/$(segments[1])/assignments/$(segments[3])/receipts/$(segments[5])/receivings/$(data.receivingId)).data;
         return validMovement(data)
           && segments.size() == 6 && segments[0] == 'requisitions'
           && segments[2] == 'assignments' && segments[4] == 'receipts'
           && data.receivingId is string
           && movementId == 'purchase_' + segments[3] + '_' + data.receivingId
           && get(assignmentPath).data.status in ['issued','reconciled']
-          && getAfter(/databases/$(database)/documents/requisitions/$(segments[1])/assignments/$(segments[3])/receipts/$(segments[5])/receivings/$(data.receivingId)).data.quantity == data.quantity
+          && delivery.quantity == data.quantity
+          && (delivery.get('beanType', '') == 'dry'
+            ? data.storageBatchId == delivery.storageBatchId
+            : !('storageBatchId' in data))
           && data.type == 'in' && data.userId == request.auth.uid
           && data.itemId == receipt.itemId && data.itemName == receipt.itemName
           && data.quantity is int && data.quantity > 0
@@ -855,6 +928,59 @@ service cloud.firestore {
       allow delete: if isStaff() && isOwner(resource.data.userId);
     }
 
+    match /suppliers/{supplierId} {
+      function contactFields(data) {
+        return receivingLabel(data.name) && data.isRegular is bool
+          && (data.get('phone', null) == null || (data.phone is string && data.phone.size() <= 50))
+          && (data.get('address', null) == null || (data.address is string && data.address.size() <= 250));
+      }
+      function validQualitySummary(data) {
+        let path = /databases/$(database)/documents/inspections/$(data.lastQualityWriteId);
+        let inspection = getAfter(path).data;
+        return !exists(path) && inspection.supplierId == supplierId
+          && inspection.inspectedBy == request.auth.uid
+          && data.currentGrade in ['A','B','C','D']
+          && data.defectRateBps is int && data.defectRateBps >= 0 && data.defectRateBps <= 10000
+          && data.defectSampleCount is int && data.defectSampleCount >= 1 && data.defectSampleCount <= 5
+          && data.lastInspectionAt is timestamp && data.lastInspectionAt >= inspection.inspectedAt
+          && data.lastInspectionAt >= resource.data.get('lastInspectionAt', inspection.inspectedAt);
+      }
+      allow read: if isStaff();
+      allow create: if isStaff() && contactFields(request.resource.data)
+        && request.resource.data.keys().hasOnly(['name','isRegular','phone','address','isApproved','currentGrade'])
+        && request.resource.data.get('isApproved', false) == false
+        && request.resource.data.get('currentGrade', null) == null;
+      allow update: if isStaff() && (
+        (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','phone','address','isRegular'])
+          && contactFields(request.resource.data))
+        || (isAdmin() && supplierId != 'walkin'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isApproved','approvedBy','approvedAt','approvalNote'])
+          && request.resource.data.isApproved is bool && isOwner(request.resource.data.approvedBy)
+          && request.resource.data.approvedAt == request.time
+          && request.resource.data.approvalNote is string
+          && request.resource.data.approvalNote.size() > 0 && request.resource.data.approvalNote.size() <= 500)
+        || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['currentGrade','defectRateBps','defectSampleCount','lastInspectionAt','lastQualityWriteId'])
+          && validQualitySummary(request.resource.data)));
+    }
+    match /inspections/{id} {
+      function validInspection(data) {
+        let supplier = /databases/$(database)/documents/suppliers/$(data.supplierId);
+        return data.keys().hasOnly(['supplierId','supplierName','receiptPath','inspectedBy','totalWeightG','defectiveWeightG','grade','inspectedAt','defectRateBps'])
+          && exists(supplier) && getAfter(supplier).data.lastQualityWriteId == id
+          && data.supplierName is string && data.supplierName.size() > 0 && data.supplierName.size() <= 120
+          && (data.get('receiptPath', null) == null || (data.receiptPath is string && data.receiptPath.size() <= 250))
+          && isOwner(data.inspectedBy) && data.inspectedAt is timestamp
+          && data.totalWeightG is int && data.totalWeightG > 0
+          && data.defectiveWeightG is int && data.defectiveWeightG >= 0 && data.defectiveWeightG <= data.totalWeightG
+          && data.defectRateBps is int && data.defectRateBps >= 0 && data.defectRateBps <= 10000
+          && data.defectRateBps * data.totalWeightG <= data.defectiveWeightG * 10000
+          && (data.defectRateBps + 1) * data.totalWeightG > data.defectiveWeightG * 10000
+          && data.grade in ['A','B','C','D'];
+      }
+      allow read: if isStaff();
+      allow create: if isStaff() && validInspection(request.resource.data);
+    }
+
     match /forecasts/{month} {
       allow read: if isStaff();
       allow create: if isStaff() && validForecastMonth(month)
@@ -868,7 +994,7 @@ service cloud.firestore {
     // Firestore grants access if any matching rule allows it.
     // Exclude the protected collections and everything beneath them.
     match /{collection}/{document=**} {
-      allow read, write: if !(collection in ['users', 'settings', 'usernames', 'activityLogs', 'alerts', 'deviceCodes', 'requisitions', 'scans', 'stockMovements', 'inventoryItems', 'fermentationBatches', 'stockCounts', 'productionRuns', 'dryingRuns', 'forecasts', 'consolidators', 'cashiers'])
+      allow read, write: if !(collection in ['users', 'settings', 'usernames', 'activityLogs', 'alerts', 'deviceCodes', 'requisitions', 'scans', 'stockMovements', 'inventoryItems', 'fermentationBatches', 'stockCounts', 'productionRuns', 'dryingRuns', 'forecasts', 'consolidators', 'cashiers', 'storageBatches', 'suppliers', 'inspections'])
                          && isStaff();
     }
   }

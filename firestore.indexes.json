@@ -1,6 +1,30 @@
 {
   "indexes": [
     {
+      "collectionGroup": "suppliers",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "isApproved", "order": "ASCENDING" },
+        { "fieldPath": "name", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "receivings",
+      "queryScope": "COLLECTION_GROUP",
+      "fields": [
+        { "fieldPath": "discrepancyStatus", "order": "ASCENDING" },
+        { "fieldPath": "receivedAt", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "storageBatches",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "storageLocation", "order": "ASCENDING" },
+        { "fieldPath": "receivedAt", "order": "DESCENDING" }
+      ]
+    },
+    {
       "collectionGroup": "fermentationBatches",
       "queryScope": "COLLECTION",
       "fields": [

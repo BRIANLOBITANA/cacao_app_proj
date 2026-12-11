@@ -19,17 +19,23 @@ class InspectionValidationException implements Exception {
 /// Everything one inspection save writes, computed without touching Firestore.
 ///
 /// The repository commits these three documents in a single `WriteBatch`:
-/// the new inspection, the supplier's `currentGrade` field only, and one
+/// the new inspection, the supplier's current quality summary, and one
 /// activity log entry.
 class InspectionWritePlan {
   const InspectionWritePlan({
     required this.inspection,
     required this.supplierGrade,
+    required this.supplierDefectRateBps,
+    required this.defectSampleCount,
+    required this.lastInspectionAt,
     required this.activityLog,
   });
 
   final Inspection inspection;
   final SupplierGrade supplierGrade;
+  final int supplierDefectRateBps;
+  final int defectSampleCount;
+  final Timestamp lastInspectionAt;
   final ActivityLog activityLog;
 }
 
@@ -65,10 +71,12 @@ InspectionWritePlan planInspection({
     totalWeightG: totalWeightG,
     defectiveWeightG: defectiveWeightG,
   );
-  final newSupplierGrade = supplierGrade([
-    ...existingRecent,
-    newSample,
-  ], cutoffs: cutoffs)!;
+  final recent = latestSamples([...existingRecent, newSample]);
+  final newSupplierGrade = supplierGrade(recent, cutoffs: cutoffs)!;
+  final pooledRate = defectRateBps(
+    recent.fold(0, (grams, sample) => grams + sample.defectiveWeightG),
+    recent.fold(0, (grams, sample) => grams + sample.totalWeightG),
+  );
 
   final inspection = Inspection(
     id: inspectionId,
@@ -79,6 +87,7 @@ InspectionWritePlan planInspection({
     totalWeightG: totalWeightG,
     defectiveWeightG: defectiveWeightG,
     grade: deliveryGrade,
+    defectRateBps: defectRateBps(defectiveWeightG, totalWeightG),
     inspectedAt: Timestamp.fromDate(inspectedAt),
   );
 
@@ -104,6 +113,9 @@ InspectionWritePlan planInspection({
   return InspectionWritePlan(
     inspection: inspection,
     supplierGrade: newSupplierGrade,
+    supplierDefectRateBps: pooledRate,
+    defectSampleCount: recent.length,
+    lastInspectionAt: Timestamp.fromDate(recent.first.inspectedAt),
     activityLog: activityLog,
   );
 }

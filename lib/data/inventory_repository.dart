@@ -24,8 +24,9 @@ class InventoryRepository {
     AssignmentReceipt receipt,
     String receivingId,
     int quantity,
-    String userId,
-  ) {
+    String userId, {
+    String? storageBatchId,
+  }) {
     final now = Timestamp.now();
     if (quantity <= 0) throw ArgumentError('Quantity must be positive.');
     final receiptPath =
@@ -45,6 +46,7 @@ class InventoryRepository {
         reason: 'Received purchase receipt ${receipt.receiptNo}',
         receiptPath: receiptPath,
         receivingId: receivingId,
+        storageBatchId: storageBatchId,
         createdAt: now,
       ),
     );
@@ -53,6 +55,12 @@ class InventoryRepository {
       'lastMovementId': movement.id,
     });
   }
+
+  Stream<QuerySnapshot<Map<String, dynamic>>> watchDryStorage() => _firestore
+      .collection('storageBatches')
+      .orderBy('receivedAt', descending: true)
+      .limit(100)
+      .snapshots();
 
   Stream<List<InventoryItem>> watchCatalog() => inventoryItems
       .orderBy('name')
@@ -774,7 +782,12 @@ class InventoryRepository {
     required String userId,
     required int finalWeightG,
     required FermentationBatch source,
+    required String fermentedRack,
   }) async {
+    final rack = fermentedRack.trim();
+    if (rack.isEmpty || rack.length > 120) {
+      throw ArgumentError('Enter a fermented-bean rack of up to 120 characters.');
+    }
     if (finalWeightG <= 0 ||
         destination.category != InventoryCategory.bean ||
         destination.variant != InventoryVariant.fermented ||
@@ -816,6 +829,7 @@ class InventoryRepository {
         'finalWeightG': finalWeightG,
         'completedAt': now,
         'stockMovementId': movement.id,
+        'fermentedRack': rack,
       });
       ActivityLogService(_firestore).addToBatch(
         write,
@@ -824,7 +838,7 @@ class InventoryRepository {
         entityType: 'fermentationBatch',
         entityId: batchId,
         description:
-            'Completed ${source.displayCode}, Done, ${_formatQty(finalWeightG, InventoryUnit.g)}, ${source.startedAt.toDate().toLocal().toString().substring(0, 10)} into ${destination.name}.',
+            'Completed ${source.displayCode}, Done, ${_formatQty(finalWeightG, InventoryUnit.g)}, ${source.startedAt.toDate().toLocal().toString().substring(0, 10)} into ${destination.name} at rack $rack.',
         createdAt: now,
       );
       final alert = AlertsRepository(_firestore).buildAlert(

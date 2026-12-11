@@ -1095,7 +1095,7 @@ class _BatchScreenState extends State<BatchScreen> {
     bool more,
   ) {
     final batches = source
-        .where((batch) => !widget.discrepancies || (batch.varianceG ?? 0) != 0)
+        .where((batch) => !widget.discrepancies || ((batch.varianceG ?? 0) < 0 || (batch.varianceG ?? 0) > 1))
         .where(
           (batch) =>
               !widget.activeOnly ||
@@ -1345,11 +1345,13 @@ class CompleteBatchScreen extends ConsumerStatefulWidget {
 
 class _CompleteBatchScreenState extends ConsumerState<CompleteBatchScreen> {
   final weight = TextEditingController();
+  final rack = TextEditingController();
   String? destinationId;
   bool saving = false;
   @override
   void dispose() {
     weight.dispose();
+    rack.dispose();
     super.dispose();
   }
 
@@ -1415,6 +1417,12 @@ class _CompleteBatchScreenState extends ConsumerState<CompleteBatchScreen> {
           Text(
             'Weight lost ${((widget.batch.wetWeightG - oneDecimalKgToGrams(weight.text)!) / 1000).toStringAsFixed(1)} kg',
           ),
+        const SizedBox(height: 12),
+        TextField(
+          controller: rack,
+          maxLength: 120,
+          decoration: const InputDecoration(labelText: 'Fermented-bean rack'),
+        ),
         const SizedBox(height: 18),
         FilledButton(
           onPressed: saving
@@ -1422,11 +1430,13 @@ class _CompleteBatchScreenState extends ConsumerState<CompleteBatchScreen> {
               : () async {
                   final grams = oneDecimalKgToGrams(weight.text) ?? 0;
                   if (destinationId == null ||
+                      rack.text.trim().isEmpty ||
+                      rack.text.trim().length > 120 ||
                       grams <= 0 ||
                       grams > widget.batch.wetWeightG) {
                     ScaffoldMessenger.of(context).showSnackBar(
                       const SnackBar(
-                        content: Text('Select an item and valid final weight.'),
+                        content: Text('Select an item, enter a rack, and check the final weight.'),
                       ),
                     );
                     return;
@@ -1447,6 +1457,7 @@ class _CompleteBatchScreenState extends ConsumerState<CompleteBatchScreen> {
                       destination: destination,
                       userId: actorId,
                       finalWeightG: grams,
+                      fermentedRack: rack.text,
                     );
                     try {
                       await ref

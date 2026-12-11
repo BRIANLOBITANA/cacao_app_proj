@@ -934,6 +934,7 @@ class RequisitionsRepository {
     String? boxNumber,
     int? durationHours,
     String? batchCode,
+    String? storageLocation,
   }) async {
     if (header.status != RequisitionStatus.purchased &&
         header.status != RequisitionStatus.reconciled) {
@@ -946,16 +947,44 @@ class RequisitionsRepository {
     if (quantity <= 0 || note.trim().length > 500 || receivingId.isEmpty) {
       throw ArgumentError('Check the delivery quantity and note.');
     }
-    final current = await receipts(
+    final inventory = InventoryRepository(_firestore);
+    final receiptRef = receipts(header.id, assignment.id).doc(receipt.id);
+    final receivingRef = receivings(
       header.id,
       assignment.id,
-    ).doc(receipt.id).get();
+      receipt.id,
+    ).doc(receivingId);
+    final current = await receiptRef.get();
     final saved = current.data();
-    if (saved == null ||
-        saved.itemId != receipt.itemId ||
-        saved.isFullyReceived ||
-        (!saved.isWetBeans &&
-            saved.receivedQuantity + quantity > saved.quantity)) {
+    final previous = (await receivingRef.get()).data();
+    if (previous != null) {
+      if (previous.quantity == quantity &&
+          previous.recordedBy == actor.uid &&
+          previous.note == note.trim() &&
+          previous.storageLocation == storageLocation?.trim()) {
+        return previous.fermentationBatchId;
+      }
+      throw StateError('This delivery reference has already been used.');
+    }
+    if (saved == null || saved.itemId != receipt.itemId || saved.isFullyReceived) {
+      throw StateError('Receipt line is missing or delivery is already complete.');
+    }
+    final item = saved.isWetBeans
+        ? null
+        : await inventory.getInventoryItem(saved.itemId);
+    final isDry = item?.category == InventoryCategory.bean &&
+        item?.variant == InventoryVariant.dried &&
+        item?.unit == InventoryUnit.g;
+    final rack = storageLocation?.trim();
+    if ((isDry && (rack == null || rack.isEmpty || rack.length > 120)) ||
+        (!isDry && rack != null)) {
+      throw ArgumentError('Record a storage rack of up to 120 characters for dried beans.');
+    }
+    if ((isDry || saved.isWetBeans) && fermentationBatchId != null) {
+      throw ArgumentError('This delivery cannot be linked to an existing fermentation batch.');
+    }
+    final isBean = saved.isWetBeans || isDry;
+    if (!isBean && quantity > saved.remainingQuantity) {
       throw StateError('Delivery exceeds the remaining receipt quantity.');
     }
     if (saved.isWetBeans &&
@@ -967,16 +996,25 @@ class RequisitionsRepository {
             batchCode.isEmpty)) {
       throw ArgumentError('Choose a fermentation box and 5, 6, or 7 days.');
     }
-    final legacy = await InventoryRepository(_firestore)
-        .getStockMovement('purchase_${assignment.id}_${receipt.id}');
+    if (isBean && (assignment.supplierId.isEmpty || assignment.supplierName.trim().isEmpty)) {
+      throw ArgumentError('A supplier is required for bean deliveries.');
+    }
+    final legacy = await inventory.getStockMovement(
+      'purchase_${assignment.id}_${receipt.id}',
+    );
     if (legacy != null) {
       throw StateError('This legacy purchase was already added to stock.');
     }
-    final inventory = InventoryRepository(_firestore);
     final now = Timestamp.now();
+    final purchaseWeight = isBean ? saved.remainingQuantity : null;
+    final variance = purchaseWeight == null ? null : quantity - purchaseWeight;
+    final varianceType = variance == null
+        ? null
+        : PurchaseReceiving.classifyVariance(variance, wet: saved.isWetBeans);
     final newBatch = saved.isWetBeans
-        ? inventory.fermentationBatches.doc()
+        ? inventory.fermentationBatches.doc(receivingId)
         : null;
+    final receiptPath = receiptRef.path;
     final event = PurchaseReceiving(
       id: receivingId,
       quantity: quantity,
@@ -984,6 +1022,19 @@ class RequisitionsRepository {
       receivedAt: now,
       note: note.trim(),
       fermentationBatchId: newBatch?.id ?? fermentationBatchId,
+      beanType: saved.isWetBeans ? 'wet' : isDry ? 'dry' : null,
+      supplierId: isBean ? assignment.supplierId : null,
+      purchaseWeightG: purchaseWeight,
+      varianceG: variance,
+      varianceType: varianceType,
+      discrepancyStatus: varianceType == null
+          ? null
+          : varianceType == 'match' ? 'none' : 'open',
+      discrepancyNote: varianceType != null && varianceType != 'match'
+          ? note.trim()
+          : null,
+      storageLocation: rack,
+      storageBatchId: isDry ? receivingId : null,
     );
     final batch = _firestore.batch();
     if (newBatch != null) {
@@ -994,8 +1045,9 @@ class RequisitionsRepository {
           userId: actor.uid,
           supplier: assignment.supplierName,
           purchaseRef: saved.receiptNo,
-          receiptPath:
-              'requisitions/${header.id}/assignments/${assignment.id}/receipts/${receipt.id}',
+          receiptPath: receiptPath,
+          purchaseWeightG: purchaseWeight,
+          varianceG: variance,
           boxNumber: boxNumber!.trim(),
           wetWeightG: quantity,
           startedAt: now,
@@ -1009,8 +1061,6 @@ class RequisitionsRepository {
       );
     }
     if (fermentationBatchId != null) {
-      final item = await InventoryRepository(_firestore)
-          .getInventoryItem(receipt.itemId);
       if (item?.category != InventoryCategory.bean) {
         throw StateError('Only bean purchases can enter fermentation.');
       }
@@ -1030,11 +1080,24 @@ class RequisitionsRepository {
         },
       );
     }
-    batch.set(
-      receivings(header.id, assignment.id, receipt.id).doc(receivingId),
-      event,
-    );
-    batch.update(receipts(header.id, assignment.id).doc(receipt.id), {
+    if (isDry) {
+      batch.set(_firestore.collection('storageBatches').doc(receivingId), {
+        'batchCode': 'DR-$receivingId',
+        'supplierId': assignment.supplierId,
+        'supplierName': assignment.supplierName,
+        'receiptPath': receiptPath,
+        'receivingId': receivingId,
+        'weightG': quantity,
+        'storageLocation': rack,
+        'receivedAt': now,
+        'status': 'stored',
+        'stockMovementId': 'purchase_${assignment.id}_$receivingId',
+        'discrepancyG': variance,
+        'recordedBy': actor.uid,
+      });
+    }
+    batch.set(receivingRef, event);
+    batch.update(receiptRef, {
       'receivedQuantity': FieldValue.increment(quantity),
       'lastReceivingId': receivingId,
     });
@@ -1043,10 +1106,11 @@ class RequisitionsRepository {
         batch,
         header.id,
         assignment.id,
-        receipt,
+        saved,
         receivingId,
         quantity,
         actor.uid,
+        storageBatchId: event.storageBatchId,
       );
     }
     ActivityLogService(_firestore).addToBatch(
@@ -1062,14 +1126,47 @@ class RequisitionsRepository {
     return newBatch?.id;
   }
 
-  Future<void> closeWetDelivery({
+  Future<void> resolveReceivingDiscrepancy({
+    required DocumentReference<Map<String, dynamic>> receiving,
+    required AppUser actor,
+  }) async {
+    final batch = _firestore.batch();
+    batch.update(receiving, {
+      'discrepancyStatus': 'resolved',
+      'resolvedBy': actor.uid,
+      'resolvedAt': FieldValue.serverTimestamp(),
+    });
+    ActivityLogService(_firestore).addToBatch(
+      batch,
+      userId: actor.uid,
+      action: 'resolve_discrepancy',
+      entityType: 'purchaseReceiving',
+      entityId: receiving.id,
+      description: 'Resolved delivery discrepancy ${receiving.id}.',
+    );
+    await batch.commit();
+  }
+
+  Stream<QuerySnapshot<Map<String, dynamic>>> watchOpenReceivingDiscrepancies() =>
+      _firestore.collectionGroup('receivings')
+          .where('discrepancyStatus', isEqualTo: 'open')
+          .orderBy('receivedAt', descending: true)
+          .snapshots();
+
+  Future<void> closeBeanDelivery({
     required Requisition header,
     required RequisitionAssignment assignment,
     required AssignmentReceipt receipt,
     required String note,
     required AppUser actor,
   }) async {
-    if (!receipt.isWetBeans ||
+    final item = receipt.isWetBeans
+        ? null
+        : await InventoryRepository(_firestore).getInventoryItem(receipt.itemId);
+    final isDry = item?.category == InventoryCategory.bean &&
+        item?.variant == InventoryVariant.dried &&
+        item?.unit == InventoryUnit.g;
+    if ((!receipt.isWetBeans && !isDry) ||
         (header.status != RequisitionStatus.purchased &&
             header.status != RequisitionStatus.reconciled) ||
         (assignment.status != AssignmentStatus.issued &&

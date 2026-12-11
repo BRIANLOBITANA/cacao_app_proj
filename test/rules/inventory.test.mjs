@@ -109,9 +109,9 @@ test('batch codes and demo marker are accepted; malformed labels and workflow wr
         updateMask: { fieldPaths: ['lastMovementId'] },
         updateTransforms: [{ fieldPath: 'quantityOnHand', increment: encode(4000) }] },
       { update: { name: batchPath, fields: {
-        status: encode('done'), finalWeightG: encode(4000),
+        status: encode('done'), finalWeightG: encode(4000), fermentedRack: encode('Rack F-01'),
         completedAt: encode(stamp), stockMovementId: encode(movementId),
-      } }, updateMask: { fieldPaths: ['status', 'finalWeightG', 'completedAt', 'stockMovementId'] } },
+      } }, updateMask: { fieldPaths: ['status', 'finalWeightG', 'completedAt', 'stockMovementId', 'fermentedRack'] } },
       write(`activityLogs/${randomUUID()}`, {
         userId: localId, action: 'complete', entityType: 'fermentationBatch',
         entityId: batchId, description: 'Completed fermentation batch', createdAt: stamp,

@@ -148,7 +148,7 @@ class QualityRepository {
   }
 
   /// Records an inspection in ONE batch: the inspection, the supplier's
-  /// `currentGrade` (only that field, via `update`) and an activity log.
+  /// quality summary and an activity log.
   ///
   /// Works offline: the batch is queued by the Firestore SDK. When the server
   /// does not answer within [serverWait] the result has `pendingSync: true`
@@ -185,6 +185,10 @@ class QualityRepository {
       ..set(inspectionRef, plan.inspection)
       ..update(_firestore.collection('suppliers').doc(supplier.id), {
         'currentGrade': plan.supplierGrade.wireValue,
+        'defectRateBps': plan.supplierDefectRateBps,
+        'defectSampleCount': plan.defectSampleCount,
+        'lastInspectionAt': plan.lastInspectionAt,
+        'lastQualityWriteId': inspectionRef.id,
       })
       ..set(logRef, plan.activityLog);
 

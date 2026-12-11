@@ -8,6 +8,7 @@ class Inspection {
     required this.supplierId,
     required this.supplierName,
     this.receiptPath,
+    this.defectRateBps,
     required this.inspectedBy,
     required this.totalWeightG,
     required this.defectiveWeightG,
@@ -19,6 +20,7 @@ class Inspection {
   final String supplierId;
   final String supplierName;
   final String? receiptPath;
+  final int? defectRateBps;
   final String inspectedBy;
   final int totalWeightG;
   final int defectiveWeightG;
@@ -35,6 +37,7 @@ class Inspection {
       supplierId: data['supplierId'] as String,
       supplierName: data['supplierName'] as String,
       receiptPath: data['receiptPath'] as String?,
+      defectRateBps: data['defectRateBps'] as int?,
       inspectedBy: data['inspectedBy'] as String,
       totalWeightG: data['totalWeightG'] as int,
       defectiveWeightG: data['defectiveWeightG'] as int,
@@ -47,6 +50,7 @@ class Inspection {
     'supplierId': supplierId,
     'supplierName': supplierName,
     'receiptPath': receiptPath,
+    if (defectRateBps != null) 'defectRateBps': defectRateBps,
     'inspectedBy': inspectedBy,
     'totalWeightG': totalWeightG,
     'defectiveWeightG': defectiveWeightG,

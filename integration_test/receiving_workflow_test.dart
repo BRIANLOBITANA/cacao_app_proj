@@ -1,0 +1,172 @@
+import 'package:cacao_app_prototype/data/inventory_repository.dart';
+import 'package:cacao_app_prototype/data/requisitions_repository.dart';
+import 'package:cacao_app_prototype/data/users_repository.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:integration_test/integration_test.dart';
+
+import 'requisition_workflow_test.dart' show host, integer, project, seed, str;
+
+void main() {
+  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets(
+    'receives wet and dry beans and records their physical locations',
+    (tester) async {
+      final app = await Firebase.initializeApp(
+        name: 'receiving-test',
+        options: const FirebaseOptions(
+          apiKey: 'demo-api-key',
+          appId: '1:123456789:android:abc123',
+          messagingSenderId: '123456789',
+          projectId: project,
+        ),
+      );
+      final auth = FirebaseAuth.instanceFor(app: app);
+      await auth.useAuthEmulator(host, 9099, automaticHostMapping: false);
+      final db = FirebaseFirestore.instanceFor(app: app);
+      db.useFirestoreEmulator(host, 8080, automaticHostMapping: false);
+      final suffix = DateTime.now().microsecondsSinceEpoch.toString();
+      final email = 'receiving-$suffix@example.test';
+      final user = (await auth.createUserWithEmailAndPassword(
+        email: email,
+        password: 'local-receiving-test',
+      )).user!;
+      final timestamp = {
+        'timestampValue': DateTime.now().toUtc().toIso8601String(),
+      };
+      final headerId = 'receiving-$suffix';
+      final assignmentId = 'buy-$suffix';
+      final supplierId = 'seller-$suffix';
+      final dryItem = 'dry-$suffix';
+      final fermentedItem = 'fermented-$suffix';
+      final headerPath = 'requisitions/$headerId';
+      final assignmentPath = '$headerPath/assignments/$assignmentId';
+      await seed({
+        'users/${user.uid}': {
+          'name': str('Receiving clerk'),
+          'role': str('procurement_officer'),
+          'email': str(email),
+          'username': str('clerk-$suffix'),
+          'createdAt': timestamp,
+        },
+        'suppliers/$supplierId': {
+          'name': str('Example receiving supplier'),
+          'isRegular': {'booleanValue': false},
+        },
+        for (final id in [dryItem, fermentedItem])
+          'inventoryItems/$id': {
+            'name': str(
+              id == dryItem ? 'Example dried beans' : 'Example fermented beans',
+            ),
+            'category': str('bean'),
+            'variant': str(id == dryItem ? 'dried' : 'fermented'),
+            'unit': str('g'),
+            'quantityOnHand': integer(0),
+            'reorderLevel': integer(0),
+          },
+        headerPath: {
+          'requisitionNo': str(headerId),
+          'preparedBy': str(user.uid),
+          'preparedByName': str('Receiving clerk'),
+          'status': str('purchased'),
+          'triggerType': str('urgent_request'),
+          'notes': str('Local phone test'),
+          'createdAt': timestamp,
+        },
+        assignmentPath: {
+          'consolidatorId': str('example'),
+          'consolidatorName': str('Example consolidator'),
+          'supplierId': str(supplierId),
+          'supplierName': str('Example receiving supplier'),
+          'assignedAt': timestamp,
+          'status': str('issued'),
+        },
+        '$assignmentPath/receipts/wet': {
+          'receiptNo': str('OR-WET'),
+          'itemId': str('wet_cacao_beans_purchase'),
+          'itemName': str('Wet cacao beans'),
+          'quantity': integer(5000),
+          'unitPrice': integer(12000),
+          'pricingUnit': str('kg'),
+          'kind': str('wetBeans'),
+        },
+        '$assignmentPath/receipts/dry': {
+          'receiptNo': str('OR-DRY'),
+          'itemId': str(dryItem),
+          'itemName': str('Example dried beans'),
+          'quantity': integer(3000),
+          'unitPrice': integer(16000),
+          'pricingUnit': str('kg'),
+        },
+      });
+
+      final repo = RequisitionsRepository(db);
+      final inventory = InventoryRepository(db);
+      final actor = (await UsersRepository(db).getUser(user.uid))!;
+      final header = (await repo.getRequisition(headerId))!;
+      final assignment = (await repo.getAssignment(headerId, assignmentId))!;
+      final wet = (await repo.getReceipt(headerId, assignmentId, 'wet'))!;
+      final dry = (await repo.getReceipt(headerId, assignmentId, 'dry'))!;
+      final wetId = 'wet-$suffix';
+      final dryId = 'dry-$suffix';
+      expect(
+        await repo.recordReceiving(
+          header: header,
+          assignment: assignment,
+          receipt: wet,
+          receivingId: wetId,
+          quantity: 4750,
+          note: 'Supplier confirmed shortage',
+          actor: actor,
+          boxNumber: 'B-03',
+          durationHours: 144,
+          batchCode: 'FB-261211-A1',
+        ),
+        wetId,
+      );
+      final wetDoc = db.doc('$assignmentPath/receipts/wet/receivings/$wetId');
+      final shortage = (await wetDoc.get()).data()!;
+      expect(shortage['varianceG'], -250);
+      expect(shortage['discrepancyStatus'], 'open');
+      await repo.resolveReceivingDiscrepancy(receiving: wetDoc, actor: actor);
+      expect((await wetDoc.get()).data()!['discrepancyStatus'], 'resolved');
+
+      await repo.recordReceiving(
+        header: header,
+        assignment: assignment,
+        receipt: dry,
+        receivingId: dryId,
+        quantity: 3000,
+        note: '',
+        actor: actor,
+        storageLocation: 'R-03',
+      );
+      final lot = (await db.doc('storageBatches/$dryId').get()).data()!;
+      expect(lot['storageLocation'], 'R-03');
+      expect(lot['weightG'], 3000);
+      expect(
+        (await inventory.getStockMovement(lot['stockMovementId'] as String))!
+            .storageBatchId,
+        dryId,
+      );
+
+      final batch = (await inventory.getFermentationBatch(wetId))!;
+      expect(batch.varianceG, -250);
+      await inventory.completeBatch(
+        batchId: wetId,
+        source: batch,
+        destination: (await inventory.getInventoryItem(fermentedItem))!,
+        userId: user.uid,
+        finalWeightG: 2500,
+        fermentedRack: 'F-01',
+      );
+      expect(
+        (await inventory.getFermentationBatch(wetId))!.fermentedRack,
+        'F-01',
+      );
+    },
+  );
+}

@@ -136,25 +136,25 @@ Preconditions for this set. Wet purchase P-W01 and box B-02 exist. Actor is logb
 
 ## F07 Dried receiving
 
-Preconditions for this set. Dried purchase P-D01 and rack R-03 exist. Actor is logbook keeper.
+Preconditions for this set. A purchased receipt for a catalog dried-bean item exists. A staff member records rack R-03 at receiving.
 
 | Case | Set | Input or action | Expected result |
 | --- | --- | --- | --- |
-| F07-V01 | Valid | Pending clarification. Save dried arrival with −0.500 kg shortage at rack R-03 |
-| F07-V02 | Valid | Pending clarification. Save dried arrival with 0 kg variance at rack R-03 |
-| F07-V03 | Valid | Pending clarification. Save dried arrival with +0.300 kg excess at rack R-03 |
-| F07-V04 | Valid | store on rack R-04 | Pending clarification. Arrival and rack saved with signed variance |
-| F07-V05 | Valid | second dried batch | Pending clarification. Arrival and rack saved with signed variance |
-| F07-I01 | Invalid | zero received weight | Pending clarification. Received weight must be positive; no operational write |
-| F07-I02 | Invalid | blank rack | Pending clarification. Enter storage rack; no operational write |
-| F07-I03 | Invalid | unknown seller | Pending clarification. Seller not found; no operational write |
-| F07-I04 | Invalid | duplicate receipt receiving | Pending clarification. Delivery already recorded; no operational write |
-| F07-I05 | Invalid | wet receipt sent to dry rack | Pending clarification. Select a dried-bean receipt; no operational write |
-| F07-E01 | Edge | 0.001 kg variance | Pending clarification. Show 0.001 kg variance |
-| F07-E02 | Edge | exact weight | Pending clarification. Record no discrepancy for exact match |
-| F07-E03 | Edge | rack label 120 characters | Pending clarification. Accept 120-character rack label |
-| F07-E04 | Edge | rack label 121 characters | Pending clarification. Reject 121-character rack label |
-| F07-E05 | Edge | offline retry | Pending clarification. Retry must leave one receiving record |
+| F07-V01 | Valid | Save dried arrival with −0.500 kg shortage at rack R-03 |
+| F07-V02 | Valid | Save dried arrival with 0 kg variance at rack R-03 |
+| F07-V03 | Valid | Save dried arrival with +0.300 kg excess at rack R-03 |
+| F07-V04 | Valid | store on rack R-04 | Arrival and rack saved with signed variance |
+| F07-V05 | Valid | second dried batch | Arrival and rack saved with signed variance |
+| F07-I01 | Invalid | zero received weight | Received weight must be positive; no operational write |
+| F07-I02 | Invalid | blank rack | Enter storage rack; no operational write |
+| F07-I03 | Invalid | unknown seller | Seller not found; no operational write |
+| F07-I04 | Invalid | duplicate receipt receiving | Delivery already recorded; no operational write |
+| F07-I05 | Invalid | wet receipt sent to dry rack | Select a dried-bean receipt; no operational write |
+| F07-E01 | Edge | 0.001 kg variance | Show 0.001 kg variance |
+| F07-E02 | Edge | exact weight | Record no discrepancy for exact match |
+| F07-E03 | Edge | rack label 120 characters | Accept 120-character rack label |
+| F07-E04 | Edge | rack label 121 characters | Reject 121-character rack label |
+| F07-E05 | Edge | offline retry | Retry must leave one receiving record |
 
 ## F08 Fermentation completion
 
